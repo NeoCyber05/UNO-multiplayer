@@ -404,6 +404,55 @@ static void testRejectConnectionReportsBrokenPeer(void) {
     assert(fcntl(socketPair[0], F_GETFD) == -1 && errno == EBADF);
 }
 
+/* Đọc một lần từ socket và giải mã các frame vào @p frame. */
+static void receiveFrames(int fd, RejectFrame *frame) {
+    uint8_t receiveBuffer[512];
+    ssize_t byteCount = recv(fd, receiveBuffer, sizeof(receiveBuffer), 0);
+    assert(byteCount > 0);
+    FrameReader reader;
+    frameReaderReset(&reader);
+    assert(frameFeed(&reader, receiveBuffer, (size_t)byteCount, onRejectFrame, frame) == OK);
+    assert(reader.used == 0);
+}
+
+static void testAppReplyError(void) {
+    int socketPair[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, socketPair) == 0);
+    App *app = calloc(1, sizeof(App));
+    assert(app != NULL);
+    AppConnSlot *slot = &app->slots[0];
+    slot->active = true;
+    slot->generation = 3;
+    assert(connInit(&slot->conn, socketPair[0], 0, 3) == OK);
+    ConnId conn = {0, 3};
+    ConnId staleConn = {0, 2}; /* socket cũ đã trả ô này lại */
+
+    assert(appLiveSlot(app, conn) == slot);
+    assert(appLiveSlot(app, staleConn) == NULL);
+    assert(appLiveSlot(NULL, conn) == NULL);
+
+    /* Socket cũ không được nhận gì; chỉ frame thứ hai tới nơi. */
+    appReplyError(app, staleConn, 6, BUSY, "ignored");
+    appReplyError(app, conn, 7, RATE_LIMITED, "Rate limit exceeded");
+    RejectFrame frame = {0};
+    receiveFrames(socketPair[1], &frame);
+    assert(frame.count == 1 && frame.version == PROTOCOL_VERSION && frame.id == 7);
+    assert(strcmp(frame.type, "ERROR") == 0);
+    assert(strcmp(frame.code, "RATE_LIMITED") == 0);
+    assert(strcmp(frame.message, "Rate limit exceeded") == 0);
+
+    /* appReplyStatus dùng thông báo mặc định của Status. */
+    appReplyStatus(app, conn, 8, NOT_FOUND);
+    receiveFrames(socketPair[1], &frame);
+    assert(frame.count == 2 && frame.id == 8);
+    assert(strcmp(frame.code, "NOT_FOUND") == 0);
+    assert(strcmp(frame.message, "Not found") == 0);
+
+    connClose(&slot->conn);
+    close(socketPair[1]);
+    free(app);
+}
+
 static void testNetSetNonBlocking(void) {
     int socketPair[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, socketPair) == 0);
@@ -450,6 +499,7 @@ int main(void) {
     testClientConnectStartFinish();
     testRejectConnectionSendsServerFull();
     testRejectConnectionReportsBrokenPeer();
+    testAppReplyError();
     puts("net: OK");
     return 0;
 }

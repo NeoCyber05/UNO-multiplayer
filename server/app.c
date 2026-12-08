@@ -87,9 +87,8 @@ static const char *statusMessage(Status status) {
     }
 }
 
-/* So generation để kết quả xử lý muộn không bị gửi cho socket dùng lại ô. */
-static AppConnSlot *liveSlot(App *app, ConnId conn) {
-    if (conn.slot >= APP_MAX_CONNS) return NULL;
+AppConnSlot *appLiveSlot(App *app, ConnId conn) {
+    if (!app || conn.slot >= APP_MAX_CONNS) return NULL;
     AppConnSlot *slot = &app->slots[conn.slot];
     if (!slot->active || slot->generation != conn.generation) return NULL;
     return slot;
@@ -107,35 +106,44 @@ Status appPush(App *app, UserId user, const char *type, json_object *payload) {
     if (!app || !user || !type || !payload) return BAD_REQUEST;
     ConnId conn;
     if (sessionsFindConn(app, user, &conn) != OK) return NOT_FOUND;
-    AppConnSlot *slot = liveSlot(app, conn);
+    AppConnSlot *slot = appLiveSlot(app, conn);
     if (!slot) return NOT_FOUND;
     /* Giao thức dành id 0 cho thông báo chủ động để client phân biệt với phản hồi. */
-    Envelope push = {1, 0, type, payload};
+    Envelope push = {PROTOCOL_VERSION, 0, type, payload};
     return sendEnvelope(slot, &push);
 }
 
-void appReplyStatus(App *app, ConnId conn, int32_t id, Status status) {
-    if (!app) return;
-    AppConnSlot *slot = liveSlot(app, conn);
+void appReplyError(App *app, ConnId conn, int32_t id, Status status, const char *message) {
+    AppConnSlot *slot = appLiveSlot(app, conn);
     if (!slot) return;
     json_object *payload = json_object_new_object();
     if (!payload) return;
-    if (status != OK) {
-        json_object_object_add(payload, "code", json_object_new_string(statusCode(status)));
-        json_object_object_add(payload, "message",
-                               json_object_new_string(statusMessage(status)));
-    }
-    Envelope reply = {1, id, status == OK ? "OK" : "ERROR", payload};
+    json_object_object_add(payload, "code", json_object_new_string(statusCode(status)));
+    json_object_object_add(payload, "message",
+                           json_object_new_string(message ? message : statusMessage(status)));
+    Envelope reply = {PROTOCOL_VERSION, id, "ERROR", payload};
     /* Lỗi I/O sẽ được vòng lặp xử lý qua cờ closing. */
     (void)sendEnvelope(slot, &reply);
     json_object_put(payload);
 }
 
+void appReplyStatus(App *app, ConnId conn, int32_t id, Status status) {
+    if (status != OK) {
+        appReplyError(app, conn, id, status, NULL);
+        return;
+    }
+    /* OK không có dữ liệu kết quả: payload là object rỗng {}. */
+    json_object *payload = json_object_new_object();
+    if (!payload) return;
+    appReplyOk(app, conn, id, payload);
+    json_object_put(payload);
+}
+
 void appReplyOk(App *app, ConnId conn, int32_t id, json_object *payload) {
-    if (!app || !payload) return;
-    AppConnSlot *slot = liveSlot(app, conn);
+    if (!payload) return;
+    AppConnSlot *slot = appLiveSlot(app, conn);
     if (!slot) return;
-    Envelope reply = {1, id, "OK", payload};
+    Envelope reply = {PROTOCOL_VERSION, id, "OK", payload};
     (void)sendEnvelope(slot, &reply);
 }
 
@@ -256,17 +264,28 @@ static Status openAuthPipe(App *app) {
     return OK;
 }
 
-/* Cài bộ xử lý tín hiệu cho cả tiến trình (slide Lec05). */
-static void installSignalHandlers(void) {
+/**
+ * @brief Cài bộ xử lý tín hiệu cho cả tiến trình (slide Lec05).
+ * @return OK, hoặc BUSY khi sigaction() lỗi.
+ */
+static Status installSignalHandlers(void) {
     /* Bỏ qua SIGPIPE để mất kết nối trong lúc gửi không làm dừng cả máy chủ. */
-    signal(SIGPIPE, SIG_IGN);
+    struct sigaction ignoreAction;
+    memset(&ignoreAction, 0, sizeof(ignoreAction));
+    ignoreAction.sa_handler = SIG_IGN;
 
     /* Ctrl-C (SIGINT) và SIGTERM chỉ đặt cờ; appRun tự thoát vòng lặp và dọn dẹp. */
     struct sigaction stopAction;
     memset(&stopAction, 0, sizeof(stopAction));
     stopAction.sa_handler = handleStopSignal;
-    sigaction(SIGINT, &stopAction, NULL);
-    sigaction(SIGTERM, &stopAction, NULL);
+
+    if (sigaction(SIGPIPE, &ignoreAction, NULL) < 0 ||
+        sigaction(SIGINT, &stopAction, NULL) < 0 ||
+        sigaction(SIGTERM, &stopAction, NULL) < 0) {
+        perror("sigaction");
+        return BUSY;
+    }
+    return OK;
 }
 
 /**
@@ -361,7 +380,8 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath, 
     status = openAuthPipe(app);
     if (status != OK) return status;
 
-    installSignalHandlers();
+    status = installSignalHandlers();
+    if (status != OK) return status;
 
     status = openListenSocket(app->bindIp, port, &app->listenFd, &app->boundPort);
     if (status != OK) return status;
@@ -423,7 +443,7 @@ Status appRejectConnection(int connectionSocket) {
     json_object_object_add(payload, "code", json_object_new_string("SERVER_FULL"));
     const char *fullMessage = "Server connection limit reached";
     json_object_object_add(payload, "message", json_object_new_string(fullMessage));
-    Envelope fullEnvelope = {1, 0, "ERROR", payload};
+    Envelope fullEnvelope = {PROTOCOL_VERSION, 0, "ERROR", payload};
     uint8_t fullFrame[SERVER_FULL_FRAME_SIZE];
     size_t frameLength = 0;
     Status status = frameEncode(&fullEnvelope, fullFrame, sizeof(fullFrame), &frameLength);
@@ -655,8 +675,9 @@ int appRun(const char *bindIp, uint16_t port, const char *dbPath, int authLimit,
         free(app);
         return 1;
     }
+    /* Test và script đọc dòng PORT để biết cổng thật, nên phải đẩy ra ngay. */
     printf("PORT %u\n", app->boundPort);
-    fflush(stdout);
+    if (fflush(stdout) != 0) perror("fflush");
 
     struct pollfd pollFds[FIRST_CLIENT_POLL_INDEX + APP_MAX_CONNS];
     int slotByPollIndex[FIRST_CLIENT_POLL_INDEX + APP_MAX_CONNS];

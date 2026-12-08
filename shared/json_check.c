@@ -6,6 +6,8 @@
 enum {
     /* Trong UTF-32 mỗi ký tự chiếm đúng 4 byte, nên số ký tự = số byte ra / 4. */
     UTF32_BYTES_PER_CHAR = 4,
+    /* Kích thước buffer đầu ra cho mỗi lượt iconv (64 ký tự UTF-32). */
+    ICONV_CHUNK_SIZE = 256,
     /* Byte nhỏ hơn 0x20 là ký tự điều khiển, JSON cấm xuất hiện thô trong chuỗi. */
     FIRST_PRINTABLE_BYTE = 0x20
 };
@@ -33,7 +35,7 @@ bool utf8Validate(const uint8_t *text, size_t length, size_t *outCharCount) {
     size_t charCount = 0;
     bool valid = true;
     while (inputLeft > 0) {
-        char output[256];
+        char output[ICONV_CHUNK_SIZE];
         char *outputPos = output;
         size_t outputLeft = sizeof output;
         size_t result = iconv(converter, &input, &inputLeft, &outputPos, &outputLeft);

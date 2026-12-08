@@ -168,40 +168,6 @@ static void formatUserId(UserId userId, char outText[USER_ID_TEXT_SIZE]) {
     snprintf(outText, USER_ID_TEXT_SIZE, "%llu", (unsigned long long)userId);
 }
 
-/* Slot của kết nối nếu nó vẫn là đúng socket đó (cùng generation), ngược lại NULL. */
-static AppConnSlot *liveSlot(App *app, ConnId connId) {
-    if (connId.slot >= APP_MAX_CONNS) return NULL;
-    AppConnSlot *slot = &app->slots[connId.slot];
-    if (!slot->active || slot->generation != connId.generation) return NULL;
-    return slot;
-}
-
-/**
- * @brief Gửi một phản hồi tới slot rồi giải phóng payload.
- *
- * Lỗi xếp hàng/gửi chỉ bật cờ closing của kết nối; vòng poll sẽ đóng nó sau, nên
- * ở đây không cần xử lý thêm.
- *
- * @param[in] payload Object JSON; hàm này chiếm quyền sở hữu.
- */
-static void replyToSlot(AppConnSlot *slot, int32_t requestId, const char *type,
-                        json_object *payload) {
-    Envelope response = {PROTOCOL_VERSION, requestId, type, payload};
-    Status queued = connQueue(&slot->conn, &response);
-    json_object_put(payload);
-    if (queued == OK) (void)connFlush(&slot->conn);
-}
-
-/* Trả ERROR {code, message} thẳng vào một slot đang hoạt động. */
-static void sendAccountError(App *app, uint32_t slotIndex, int32_t requestId, const char *code,
-                             const char *message) {
-    if (slotIndex >= APP_MAX_CONNS || !app->slots[slotIndex].active) return;
-    json_object *payload = json_object_new_object();
-    json_object_object_add(payload, "code", json_object_new_string(code));
-    json_object_object_add(payload, "message", json_object_new_string(message));
-    replyToSlot(&app->slots[slotIndex], requestId, "ERROR", payload);
-}
-
 /* Object "me" công khai của tài khoản; không chứa email, hash hay token. */
 static json_object *meJson(UserId userId, const char *name, const char *avatar, int elo) {
     char userIdText[USER_ID_TEXT_SIZE];
@@ -305,7 +271,7 @@ Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token) {
 
 Status sessionsUser(App *app, ConnId connId, UserId *outUserId) {
     if (!app || !app->sessions || !outUserId) return BAD_REQUEST;
-    if (!liveSlot(app, connId)) return UNAUTHENTICATED;
+    if (!appLiveSlot(app, connId)) return UNAUTHENTICATED;
 
     for (size_t i = 0; i < MAX_SESSIONS; i++) {
         const SessionEntry *entry = &app->sessions->entries[i];
@@ -348,7 +314,7 @@ static SessionEntry *findLiveToken(Sessions *sessions, const char *token) {
 
 Status sessionsResume(App *app, ConnId connId, const char *token) {
     if (!app || !app->sessions || !token) return BAD_REQUEST;
-    if (!liveSlot(app, connId)) return UNAUTHENTICATED;
+    if (!appLiveSlot(app, connId)) return UNAUTHENTICATED;
 
     SessionEntry *entry = findLiveToken(app->sessions, token);
     if (!entry) return UNAUTHENTICATED;
@@ -467,25 +433,25 @@ static void prepareAuthJob(AuthJob *job, AuthJobKind kind, ConnId connId, int32_
 static void submitAuthJob(App *app, ConnId connId, int32_t requestId, AuthJob *job) {
     Status submitted = authSubmit(app->authWorker, job);
     sodium_memzero(job->password, sizeof(job->password));
-    if (submitted != OK) sendAccountError(app, connId.slot, requestId, "BUSY", "Server is busy");
+    if (submitted != OK) appReplyError(app, connId, requestId, BUSY, "Server is busy");
 }
 
 static Status handleRegister(App *app, ConnId connId, const char *ip, const Envelope *envelope) {
     if (!accountsRateLimitCheck(app, ip)) {
-        sendAccountError(app, connId.slot, envelope->id, "RATE_LIMITED", "Rate limit exceeded");
+        appReplyError(app, connId, envelope->id, RATE_LIMITED, "Rate limit exceeded");
         return OK;
     }
     static const char *const KEYS[] = {"email", "password", "name", "avatar"};
     const char *values[ARRAY_LENGTH(KEYS)];
     if (!readStringFields(envelope->payload, KEYS, ARRAY_LENGTH(KEYS), values)) {
-        sendAccountError(app, connId.slot, envelope->id, "BAD_REQUEST", "Missing required fields");
+        appReplyError(app, connId, envelope->id, BAD_REQUEST, "Missing required fields");
         return OK;
     }
     if (!accountsValidateEmail(values[FIELD_EMAIL]) ||
         !accountsValidatePassword(values[FIELD_PASSWORD]) ||
         !accountsValidateName(values[FIELD_NAME]) ||
         !accountsValidateAvatar(values[FIELD_AVATAR])) {
-        sendAccountError(app, connId.slot, envelope->id, "BAD_REQUEST",
+        appReplyError(app, connId, envelope->id, BAD_REQUEST,
                          "Invalid registration input");
         return OK;
     }
@@ -500,19 +466,19 @@ static Status handleRegister(App *app, ConnId connId, const char *ip, const Enve
 
 static Status handleLogin(App *app, ConnId connId, const char *ip, const Envelope *envelope) {
     if (!accountsRateLimitCheck(app, ip)) {
-        sendAccountError(app, connId.slot, envelope->id, "RATE_LIMITED", "Rate limit exceeded");
+        appReplyError(app, connId, envelope->id, RATE_LIMITED, "Rate limit exceeded");
         return OK;
     }
     static const char *const KEYS[] = {"email", "password"};
     const char *values[ARRAY_LENGTH(KEYS)];
     if (!readStringFields(envelope->payload, KEYS, ARRAY_LENGTH(KEYS), values)) {
-        sendAccountError(app, connId.slot, envelope->id, "BAD_REQUEST",
+        appReplyError(app, connId, envelope->id, BAD_REQUEST,
                          "Missing email or password");
         return OK;
     }
     if (!accountsValidateEmail(values[FIELD_EMAIL]) ||
         !accountsValidatePassword(values[FIELD_PASSWORD])) {
-        sendAccountError(app, connId.slot, envelope->id, "BAD_REQUEST",
+        appReplyError(app, connId, envelope->id, BAD_REQUEST,
                          "Invalid login input format");
         return OK;
     }
@@ -532,7 +498,7 @@ static Status handleLogin(App *app, ConnId connId, const char *ip, const Envelop
 
 /* Phản hồi OK của RESUME. Client đã có token vừa gửi; gửi lại chỉ làm bí mật
  * xuất hiện thêm trên wire, nên payload chỉ có "me". */
-static void replyResumed(App *app, AppConnSlot *slot, int32_t requestId, UserId userId) {
+static void replyResumed(App *app, ConnId connId, int32_t requestId, UserId userId) {
     Account account;
     memset(&account, 0, sizeof(account));
     if (storeAccountGetById(app->store, userId, &account) != OK) {
@@ -543,15 +509,15 @@ static void replyResumed(App *app, AppConnSlot *slot, int32_t requestId, UserId 
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "me",
                            meJson(userId, account.name, account.avatar, account.elo));
-    replyToSlot(slot, requestId, "OK", payload);
+    appReplyOk(app, connId, requestId, payload);
+    json_object_put(payload);
 }
 
-static Status handleResume(App *app, ConnId connId, AppConnSlot *slot,
-                           const Envelope *envelope) {
+static Status handleResume(App *app, ConnId connId, const Envelope *envelope) {
     static const char *const KEYS[] = {"token"};
     const char *token = NULL;
     if (!readStringFields(envelope->payload, KEYS, ARRAY_LENGTH(KEYS), &token)) {
-        sendAccountError(app, connId.slot, envelope->id, "BAD_REQUEST", "Missing token");
+        appReplyError(app, connId, envelope->id, BAD_REQUEST, "Missing token");
         return OK;
     }
     /* Tra token trước: token sai không được làm socket mất tài khoản đang có. */
@@ -559,17 +525,16 @@ static Status handleResume(App *app, ConnId connId, AppConnSlot *slot,
     if (target) releaseOtherAccount(app, connId, target->userId);
     UserId userId = 0;
     if (sessionsResume(app, connId, token) != OK || sessionsUser(app, connId, &userId) != OK) {
-        sendAccountError(app, connId.slot, envelope->id, "UNAUTHENTICATED",
+        appReplyError(app, connId, envelope->id, UNAUTHENTICATED,
                          "Invalid or expired token");
         return OK;
     }
-    replyResumed(app, slot, envelope->id, userId);
+    replyResumed(app, connId, envelope->id, userId);
     syncUserOnNewSocket(app, userId);
     return OK;
 }
 
-static Status handleLogout(App *app, ConnId connId, AppConnSlot *slot,
-                           const Envelope *envelope) {
+static Status handleLogout(App *app, ConnId connId, const Envelope *envelope) {
     UserId userId = 0;
     /* Spec §5: ngoài trận, user rời hàng chờ, lời mời, party và phòng chờ ngay.
      * Việc này chạy khi phiên vẫn còn ánh xạ conn -> user, để người rời cũng
@@ -578,20 +543,20 @@ static Status handleLogout(App *app, ConnId connId, AppConnSlot *slot,
         appUserLeave(app, connId, userId);
     }
     sessionsLogout(app, connId);
-    replyToSlot(slot, envelope->id, "OK", json_object_new_object());
+    appReplyStatus(app, connId, envelope->id, OK);
     return OK;
 }
 
 Status accountsHandle(App *app, ConnId connId, const Envelope *envelope) {
     if (!app || !envelope) return BAD_REQUEST;
-    AppConnSlot *slot = liveSlot(app, connId);
+    AppConnSlot *slot = appLiveSlot(app, connId);
     if (!slot) return BAD_REQUEST;
 
     const char *type = envelope->type;
     if (strcmp(type, "REGISTER") == 0) return handleRegister(app, connId, slot->clientIp, envelope);
     if (strcmp(type, "LOGIN") == 0) return handleLogin(app, connId, slot->clientIp, envelope);
-    if (strcmp(type, "RESUME") == 0) return handleResume(app, connId, slot, envelope);
-    if (strcmp(type, "LOGOUT") == 0) return handleLogout(app, connId, slot, envelope);
+    if (strcmp(type, "RESUME") == 0) return handleResume(app, connId, envelope);
+    if (strcmp(type, "LOGOUT") == 0) return handleLogout(app, connId, envelope);
     return BAD_REQUEST;
 }
 
@@ -616,10 +581,9 @@ static bool readAuthResult(int pipeFd, AuthResult *outResult) {
     }
 }
 
-static void finishRegister(App *app, AppConnSlot *slot, const AuthResult *result) {
-    uint32_t slotIndex = result->connId.slot;
+static void finishRegister(App *app, const AuthResult *result) {
     if (result->status != OK) {
-        sendAccountError(app, slotIndex, result->reqId, "STORAGE_ERROR", "Password hashing failed");
+        appReplyError(app, result->connId, result->reqId, STORAGE_ERROR, "Password hashing failed");
         return;
     }
     AccountCreate accountCreate;
@@ -632,16 +596,17 @@ static void finishRegister(App *app, AppConnSlot *slot, const AuthResult *result
     UserId newUserId = 0;
     Status status = storeAccountCreate(app->store, &accountCreate, &newUserId);
     if (status == BAD_REQUEST) {
-        sendAccountError(app, slotIndex, result->reqId, "BAD_REQUEST", "Email already registered");
+        appReplyError(app, result->connId, result->reqId, BAD_REQUEST, "Email already registered");
     } else if (status != OK) {
-        sendAccountError(app, slotIndex, result->reqId, "STORAGE_ERROR",
+        appReplyError(app, result->connId, result->reqId, STORAGE_ERROR,
                          "Database storage failure");
     } else {
         char userIdText[USER_ID_TEXT_SIZE];
         formatUserId(newUserId, userIdText);
         json_object *payload = json_object_new_object();
         json_object_object_add(payload, "userId", json_object_new_string(userIdText));
-        replyToSlot(slot, result->reqId, "OK", payload);
+        appReplyOk(app, result->connId, result->reqId, payload);
+        json_object_put(payload);
     }
 }
 
@@ -658,16 +623,16 @@ static void closePreviousSocket(App *app, const AuthResult *result) {
     }
 }
 
-static void finishLogin(App *app, AppConnSlot *slot, const AuthResult *result) {
+static void finishLogin(App *app, const AuthResult *result) {
     if (result->status != OK) {
-        sendAccountError(app, result->connId.slot, result->reqId, "UNAUTHENTICATED",
+        appReplyError(app, result->connId, result->reqId, UNAUTHENTICATED,
                          "Invalid email or password");
         return;
     }
     releaseOtherAccount(app, result->connId, result->userId);
     closePreviousSocket(app, result);
     if (sessionsBind(app, result->connId, result->userId, result->token) != OK) {
-        sendAccountError(app, result->connId.slot, result->reqId, "BUSY", "Server is busy");
+        appReplyError(app, result->connId, result->reqId, BUSY, "Server is busy");
         return;
     }
     const Account *account = &result->account;
@@ -675,7 +640,8 @@ static void finishLogin(App *app, AppConnSlot *slot, const AuthResult *result) {
     json_object_object_add(payload, "token", json_object_new_string(result->token));
     json_object_object_add(payload, "me",
                            meJson(result->userId, account->name, account->avatar, account->elo));
-    replyToSlot(slot, result->reqId, "OK", payload);
+    appReplyOk(app, result->connId, result->reqId, payload);
+    json_object_put(payload);
     /* Đăng nhập lại giành lại ghế; nếu ghế chưa từng offline, coordinator vẫn
      * gửi view mới cho kết nối này. */
     syncUserOnNewSocket(app, result->userId);
@@ -687,12 +653,11 @@ void authDrain(App *app) {
     AuthResult result;
     while (readAuthResult(app->authPipeRead, &result)) {
         /* Client đã ngắt hoặc slot đã được dùng lại: bỏ qua kết quả cũ. */
-        AppConnSlot *slot = liveSlot(app, result.connId);
-        if (!slot) continue;
+        if (!appLiveSlot(app, result.connId)) continue;
         if (result.kind == AUTH_REGISTER) {
-            finishRegister(app, slot, &result);
+            finishRegister(app, &result);
         } else if (result.kind == AUTH_LOGIN) {
-            finishLogin(app, slot, &result);
+            finishLogin(app, &result);
         }
     }
 }

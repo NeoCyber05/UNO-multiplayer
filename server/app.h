@@ -178,6 +178,27 @@ uint64_t appNowMs(void);
 Status appPush(App *app, UserId user, const char *type, json_object *payload);
 
 /**
+ * @brief Slot của kết nối nếu nó vẫn là đúng socket đó (cùng generation).
+ *
+ * Kết quả xử lý muộn (ví dụ từ luồng xác thực) có thể tới sau khi socket cũ đã
+ * đóng và ô đã được dùng lại cho client khác; so generation để không gửi nhầm.
+ * @param[in] app Trạng thái máy chủ; NULL trả NULL.
+ * @param[in] conn Mã kết nối (chỉ số ô và generation).
+ * @return Slot đang hoạt động, hoặc NULL khi kết nối đã đóng hay ô đã đổi chủ.
+ */
+AppConnSlot *appLiveSlot(App *app, ConnId conn);
+
+/**
+ * @brief Trả ERROR {code, message} cho một yêu cầu.
+ * @param[in,out] app Trạng thái do vòng lặp poll quản lý.
+ * @param[in] conn Mã kết nối gửi yêu cầu. Bỏ qua nếu kết nối đã đóng.
+ * @param[in] id Mã yêu cầu được gửi lại cho client.
+ * @param[in] status Mã lỗi; trường code là statusCode(@p status).
+ * @param[in] message Thông báo cho người dùng; NULL dùng thông báo mặc định.
+ */
+void appReplyError(App *app, ConnId conn, int32_t id, Status status, const char *message);
+
+/**
  * @brief Trả lời yêu cầu bằng trạng thái để client ghép phản hồi theo mã yêu cầu.
  * @param[in,out] app Trạng thái do vòng lặp poll quản lý.
  * @param[in] conn Mã kết nối gửi yêu cầu. Bỏ qua nếu kết nối đã đóng.

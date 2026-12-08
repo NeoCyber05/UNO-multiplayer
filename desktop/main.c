@@ -28,7 +28,9 @@ enum {
 };
 
 /* Chỉ cho phép WebView mở trang của chính ứng dụng. */
+static const char APP_URI_ROOT[] = "uno://app";
 static const char APP_URI_PREFIX[] = "uno://app/";
+static const char APP_START_URI[] = "uno://app/index.html";
 
 /* ------------------------------------------------------------------------ */
 /* Trạng thái toàn cục (chỉ luồng GTK chạm vào)                              */
@@ -69,7 +71,7 @@ static gint64 monotonicNowMs(void) {
 }
 
 static void emitConnectionState(json_object *payload) {
-    Envelope event = {1, 0, "CONNECTION_STATE", payload};
+    Envelope event = {PROTOCOL_VERSION, 0, "CONNECTION_STATE", payload};
     bridgeEmit(gWebView, &event);
 }
 
@@ -147,7 +149,7 @@ static void handleDisconnect(const char *reason) {
 static Status sendNative(int32_t wireId, const char *type, json_object *payload) {
     json_object *body = payload ? json_object_get(payload) : json_object_new_object();
     if (body == NULL) return BUSY;
-    Envelope request = {1, wireId, type, body};
+    Envelope request = {PROTOCOL_VERSION, wireId, type, body};
     Status status = clientSend(gClient, &request);
     json_object_put(body);
     return status;
@@ -395,7 +397,7 @@ static gboolean onDecidePolicy(WebKitWebView *webView,
         const char *uri = req ? webkit_uri_request_get_uri(req) : NULL;
 
         if (!uri || (strncmp(uri, APP_URI_PREFIX, sizeof APP_URI_PREFIX - 1) != 0 &&
-                     strcmp(uri, "uno://app") != 0)) {
+                     strcmp(uri, APP_URI_ROOT) != 0)) {
             webkit_policy_decision_ignore(decision);
             return TRUE;
         }
@@ -497,46 +499,39 @@ static void shutdownNetwork(void) {
     gSession = NULL;
 }
 
-int main(int argc, char *argv[]) {
-    const char *assets = "./client/dist";
-    const char *uri = "uno://app/index.html";
-    int timeoutSec = 0;
-    bool loopProbe = false;
+/* ------------------------------------------------------------------------ */
+/* Khởi động                                                                 */
+/* ------------------------------------------------------------------------ */
 
+/* Tùy chọn dòng lệnh; --host và --port ghi thẳng vào gHost và gPort. */
+typedef struct {
+    const char *assetsDir;
+    int timeoutSec;
+    bool loopProbe;
+} CommandLine;
+
+/* Đọc --host, --port, --assets, --timeout, --loop-probe; tùy chọn lạ bị bỏ qua. */
+static void parseCommandLine(int argc, char *argv[], CommandLine *options) {
+    options->assetsDir = "./client/dist";
+    options->timeoutSec = 0;
+    options->loopProbe = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--host") == 0 && i + 1 < argc) {
             gHost = argv[++i];
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             gPort = (uint16_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
-            assets = argv[++i];
+            options->assetsDir = argv[++i];
         } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
-            timeoutSec = atoi(argv[++i]);
+            options->timeoutSec = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--loop-probe") == 0) {
-            loopProbe = true;
+            options->loopProbe = true;
         }
     }
+}
 
-    bridgeSetAssetsDir(assets);
-    bridgeSetDoneCallback(onSpikeDone, NULL);
-    bridgeSetDisconnectCallback(onBridgeDisconnect, NULL);
-
-    /* Host cố định suốt đời tiến trình nên phân giải một lần ở đây, trước khi có
-     * cửa sổ; IP thì không cần DNS. Tên không phân giải được là lỗi cấu hình,
-     * không phải mất mạng. */
-    if (clientResolve(gHost, gPort, &gServerAddress) != OK) {
-        fprintf(stderr, "desktop: cannot resolve %s:%u\n", gHost, gPort);
-        return 1;
-    }
-
-    gtk_init(&argc, &argv);
-
-    gSession = nsCreate();
-    if (!gSession) {
-        fprintf(stderr, "desktop: out of memory\n");
-        return 1;
-    }
-
+/* Dựng cửa sổ chính chứa WebView, nối các callback và gán gWebView. */
+static GtkWidget *createMainWindow(void) {
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(window), WINDOW_WIDTH, WINDOW_HEIGHT);
     gtk_window_set_title(GTK_WINDOW(window), "UNO Multiplayer");
@@ -547,30 +542,54 @@ int main(int argc, char *argv[]) {
     g_signal_connect(gWebView, "decide-policy", G_CALLBACK(onDecidePolicy), NULL);
     g_signal_connect(gWebView, "load-changed", G_CALLBACK(onLoadChanged), NULL);
     gtk_container_add(GTK_CONTAINER(window), viewWidget);
+    return window;
+}
 
+int main(int argc, char *argv[]) {
+    // Bước 1. Đọc tùy chọn và cấu hình bridge.
+    CommandLine options;
+    parseCommandLine(argc, argv, &options);
+    bridgeSetAssetsDir(options.assetsDir);
+    bridgeSetDoneCallback(onSpikeDone, NULL);
+    bridgeSetDisconnectCallback(onBridgeDisconnect, NULL);
+
+    // Bước 2. Phân giải địa chỉ server một lần, trước khi có cửa sổ. Host cố định
+    // suốt đời tiến trình; tên không phân giải được là lỗi cấu hình, không phải mất mạng.
+    if (clientResolve(gHost, gPort, &gServerAddress) != OK) {
+        fprintf(stderr, "desktop: cannot resolve %s:%u\n", gHost, gPort);
+        return 1;
+    }
+
+    // Bước 3. Dựng phiên, cửa sổ và bridge giữa JS với native.
+    gtk_init(&argc, &argv);
+    gSession = nsCreate();
+    if (!gSession) {
+        fprintf(stderr, "desktop: out of memory\n");
+        return 1;
+    }
+    GtkWidget *window = createMainWindow();
     if (bridgeInit(gWebView, gSession, &gClient) != OK) {
         fprintf(stderr, "desktop: failed to initialize bridge\n");
         nsDestroy(gSession);
         return 1;
     }
 
-    /* Server chưa chạy không phải lỗi nghiêm trọng: vẫn mở cửa sổ và thử lại
-     * theo backoff, giống như sau khi mất kết nối. */
+    // Bước 4. Bắt đầu kết nối và các timer. Server chưa chạy không phải lỗi
+    // nghiêm trọng: vẫn mở cửa sổ và thử lại theo backoff, như sau khi mất kết nối.
     emitStatus("connecting");
     startConnectAttempt();
     gPingTimerId = g_timeout_add(PING_INTERVAL_MS, onHeartbeat, NULL);
-
-    if (timeoutSec > 0) {
-        g_timeout_add_seconds(timeoutSec, onTimeout, NULL);
+    if (options.timeoutSec > 0) {
+        g_timeout_add_seconds(options.timeoutSec, onTimeout, NULL);
     }
-    if (loopProbe) {
+    if (options.loopProbe) {
         gProbeLastMs = monotonicNowMs();
         g_timeout_add(LOOP_PROBE_INTERVAL_MS, onLoopProbe, NULL);
     }
 
-    webkit_web_view_load_uri(gWebView, uri);
+    // Bước 5. Mở trang và chạy vòng lặp sự kiện GTK tới khi đóng cửa sổ.
+    webkit_web_view_load_uri(gWebView, APP_START_URI);
     gtk_widget_show_all(window);
-
     gtk_main();
 
     reportLoopProbe();

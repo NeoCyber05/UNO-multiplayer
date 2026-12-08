@@ -51,36 +51,19 @@ typedef struct {
 
 /* ----------------------------- Gửi phản hồi ----------------------------- */
 
-/* Slot của kết nối nếu vẫn là đúng socket đó (cùng generation), ngược lại NULL. */
-static AppConnSlot *liveSlot(App *app, ConnId connId) {
-    if (connId.slot >= APP_MAX_CONNS) return NULL;
-    AppConnSlot *slot = &app->slots[connId.slot];
-    return slot->active && slot->generation == connId.generation ? slot : NULL;
-}
-
-/* Gửi một envelope tới kết nối rồi giải phóng payload. Lỗi gửi chỉ bật cờ closing;
- * vòng poll sẽ đóng kết nối sau. */
-static void sendToConn(App *app, ConnId connId, int32_t requestId, const char *type,
-                       json_object *payload) {
-    AppConnSlot *slot = liveSlot(app, connId);
-    if (slot) {
-        Envelope response = {PROTOCOL_VERSION, requestId, type, payload};
-        if (connQueue(&slot->conn, &response) == OK) (void)connFlush(&slot->conn);
-    }
-    json_object_put(payload);
-}
-
-static void replyError(const RoomRequest *request, const char *code, const char *message) {
-    json_object *payload = json_object_new_object();
-    json_object_object_add(payload, "code", json_object_new_string(code));
-    json_object_object_add(payload, "message", json_object_new_string(message));
-    sendToConn(request->app, request->connId, request->envelope->id, "ERROR", payload);
+/* Trả ERROR {code, message} cho yêu cầu đang xử lý. */
+static void replyError(const RoomRequest *request, Status status, const char *message) {
+    appReplyError(request->app, request->connId, request->envelope->id, status, message);
 }
 
 /* Trả OK; @p payload NULL nghĩa là payload rỗng. Hàm này chiếm quyền sở hữu payload. */
 static void replyOk(const RoomRequest *request, json_object *payload) {
-    sendToConn(request->app, request->connId, request->envelope->id, "OK",
-               payload ? payload : json_object_new_object());
+    if (!payload) {
+        appReplyStatus(request->app, request->connId, request->envelope->id, OK);
+        return;
+    }
+    appReplyOk(request->app, request->connId, request->envelope->id, payload);
+    json_object_put(payload);
 }
 
 /* Đổi Status lỗi thành ERROR: Status có trong bảng dùng mã và thông báo của nó,
@@ -90,11 +73,11 @@ static void replyStatusError(const RoomRequest *request, Status status,
                              const char *fallback) {
     for (size_t i = 0; i < count; i++) {
         if (messages[i].status == status) {
-            replyError(request, statusCode(status), messages[i].message);
+            replyError(request, status, messages[i].message);
             return;
         }
     }
-    replyError(request, "INVALID_ACTION", fallback);
+    replyError(request, INVALID_ACTION, fallback);
 }
 
 /* Trường @p key của payload, hoặc NULL khi không có payload/trường. */
@@ -278,14 +261,14 @@ static bool parseBotLevel(json_object *valueJson, BotLevel *outLevel) {
 /* Người đang có ghế trong trận vẫn bị giữ chỗ tới khi trận chốt, kể cả sau ROOM_LEAVE. */
 static bool rejectIfInMatch(const RoomRequest *request) {
     if (!matchesContains(request->app->matches, request->userId)) return false;
-    replyError(request, "BUSY", "User is in a match");
+    replyError(request, BUSY, "User is in a match");
     return true;
 }
 
 /* Spec: người đang chờ ghép trận không thể đồng thời ngồi phòng hay ở party. */
 static bool rejectIfQueued(const RoomRequest *request) {
     if (!queueContains(request->app->queue, request->userId)) return false;
-    replyError(request, "BUSY", "User is in matchmaking");
+    replyError(request, BUSY, "User is in matchmaking");
     return true;
 }
 
@@ -778,7 +761,7 @@ static const StatusMessage JOIN_MESSAGES[] = {
 static void handleRoomJoin(RoomRequest *request) {
     json_object *codeJson = payloadField(request->envelope, "code");
     if (!codeJson) {
-        replyError(request, "BAD_REQUEST", "Room code is required");
+        replyError(request, BAD_REQUEST, "Room code is required");
         return;
     }
     if (rejectIfInMatch(request) || rejectIfQueued(request)) return;
@@ -824,12 +807,12 @@ static void broadcastRequesterRoom(RoomRequest *request) {
 static void handleRoomMode(RoomRequest *request) {
     json_object *modeJson = payloadField(request->envelope, "mode");
     if (!modeJson) {
-        replyError(request, "BAD_REQUEST", "Mode is required");
+        replyError(request, BAD_REQUEST, "Mode is required");
         return;
     }
     Mode mode = CLASSIC;
     if (!parseMode(modeJson, &mode)) {
-        replyError(request, "BAD_REQUEST", "Invalid mode");
+        replyError(request, BAD_REQUEST, "Invalid mode");
         return;
     }
     Status status = roomsSetMode(request->rooms, request->userId, mode);
@@ -847,7 +830,7 @@ static void handleRoomMode(RoomRequest *request) {
 static bool readSeatParam(RoomRequest *request, json_object *seatJson, int *outSeat) {
     *outSeat = json_object_get_int(seatJson);
     if (validSeat(*outSeat)) return true;
-    replyError(request, "BAD_REQUEST", "Seat must be between 0 and 3");
+    replyError(request, BAD_REQUEST, "Seat must be between 0 and 3");
     return false;
 }
 
@@ -855,14 +838,14 @@ static void handleRoomBot(RoomRequest *request) {
     json_object *seatJson = payloadField(request->envelope, "seat");
     json_object *levelJson = payloadField(request->envelope, "level");
     if (!seatJson || !levelJson) {
-        replyError(request, "BAD_REQUEST", "Seat and level are required");
+        replyError(request, BAD_REQUEST, "Seat and level are required");
         return;
     }
     int seat = 0;
     if (!readSeatParam(request, seatJson, &seat)) return;
     BotLevel level = EASY;
     if (!parseBotLevel(levelJson, &level)) {
-        replyError(request, "BAD_REQUEST", "Invalid bot level");
+        replyError(request, BAD_REQUEST, "Invalid bot level");
         return;
     }
     Status status = roomsSetBot(request->rooms, request->userId, seat, level);
@@ -888,7 +871,7 @@ static UserId humanAtSeat(Rooms *rooms, UserId hostId, int seat) {
 static void handleRoomKick(RoomRequest *request) {
     json_object *seatJson = payloadField(request->envelope, "seat");
     if (!seatJson) {
-        replyError(request, "BAD_REQUEST", "Seat is required");
+        replyError(request, BAD_REQUEST, "Seat is required");
         return;
     }
     int seat = 0;
@@ -917,18 +900,18 @@ static void handleRoomKick(RoomRequest *request) {
 static void handleRoomStart(RoomRequest *request) {
     Room *room = roomsFindByUser(request->rooms, request->userId);
     if (!room) {
-        replyError(request, "NOT_FOUND", "Room not found");
+        replyError(request, NOT_FOUND, "Room not found");
         return;
     }
     if (!isHost(room, request->userId)) {
-        replyError(request, "FORBIDDEN", "Only host can start room");
+        replyError(request, FORBIDDEN, "Only host can start room");
         return;
     }
     Status status = roomsStart(request->app, room->code);
     if (status == BUSY) {
-        replyError(request, "BUSY", "Match engine not available");
+        replyError(request, BUSY, "Match engine not available");
     } else if (status != OK) {
-        replyError(request, "INVALID_ACTION", "Cannot start room: all 4 seats must be filled");
+        replyError(request, INVALID_ACTION, "Cannot start room: all 4 seats must be filled");
     } else {
         replyOk(request, NULL);
     }
@@ -940,15 +923,15 @@ static void handleRoomStart(RoomRequest *request) {
 static bool checkRoomInvite(RoomRequest *request, UserId target, char outRoomCode[ROOM_CODE_SIZE]) {
     Room *room = roomsFindByUser(request->rooms, request->userId);
     if (!room) {
-        replyError(request, "INVALID_ACTION", "You are not in a room");
+        replyError(request, INVALID_ACTION, "You are not in a room");
         return false;
     }
     if (lowestEmptySeat(room) < 0) {
-        replyError(request, "ROOM_FULL", "Room is full");
+        replyError(request, ROOM_FULL, "Room is full");
         return false;
     }
     if (roomsFindByUser(request->rooms, target) != NULL) {
-        replyError(request, "BUSY", "Target user is already in a room");
+        replyError(request, BUSY, "Target user is already in a room");
         return false;
     }
     snprintf(outRoomCode, ROOM_CODE_SIZE, "%s", room->code);
@@ -958,11 +941,11 @@ static bool checkRoomInvite(RoomRequest *request, UserId target, char outRoomCod
 static bool checkPartyInvite(RoomRequest *request, UserId target) {
     Party *party = partyFindByUser(request->rooms, request->userId);
     if (party && party->memberCount >= PARTY_MAX_MEMBERS) {
-        replyError(request, "BUSY", "Party is full");
+        replyError(request, BUSY, "Party is full");
         return false;
     }
     if (partyFindByUser(request->rooms, target) != NULL) {
-        replyError(request, "BUSY", "Target user is already in a party");
+        replyError(request, BUSY, "Target user is already in a party");
         return false;
     }
     return true;
@@ -974,21 +957,21 @@ static bool readInviteTarget(RoomRequest *request, UserId *outTarget, bool *outP
     json_object *userJson = payloadField(request->envelope, "userId");
     json_object *kindJson = payloadField(request->envelope, "kind");
     if (!userJson || !kindJson) {
-        replyError(request, "BAD_REQUEST", "userId and kind required");
+        replyError(request, BAD_REQUEST, "userId and kind required");
         return false;
     }
     if (!lobbyParseUserIdJson(userJson, outTarget) || *outTarget == request->userId) {
-        replyError(request, "BAD_REQUEST", "Invalid target user");
+        replyError(request, BAD_REQUEST, "Invalid target user");
         return false;
     }
     const char *kind = json_object_get_string(kindJson);
     if (strcasecmp(kind, "room") != 0 && strcasecmp(kind, "party") != 0) {
-        replyError(request, "BAD_REQUEST", "Kind must be room or party");
+        replyError(request, BAD_REQUEST, "Kind must be room or party");
         return false;
     }
     *outParty = strcasecmp(kind, "party") == 0;
     if (*outParty && !parsePartyMode(request->envelope, outPartyMode)) {
-        replyError(request, "BAD_REQUEST", "Party mode must be 2v2 or side");
+        replyError(request, BAD_REQUEST, "Party mode must be 2v2 or side");
         return false;
     }
     return true;
@@ -1019,7 +1002,7 @@ static void handleInviteSend(RoomRequest *request) {
     if (!readInviteTarget(request, &target, &party, &partyMode)) return;
     ConnId recipientConn;
     if (sessionsFindConn(request->app, target, &recipientConn) != OK) {
-        replyError(request, "NOT_FOUND", "User is offline");
+        replyError(request, NOT_FOUND, "User is offline");
         return;
     }
     char roomCode[ROOM_CODE_SIZE] = {0};
@@ -1031,12 +1014,12 @@ static void handleInviteSend(RoomRequest *request) {
     Status created = roomsInviteCreate(request->rooms, request->userId, target, kind, roomCode,
                                        inviteId);
     if (created != OK) {
-        replyError(request, "SERVER_FULL", "Too many active invites");
+        replyError(request, SERVER_FULL, "Too many active invites");
         return;
     }
     Invite *invite = findInvite(request->rooms, inviteId);
     if (!invite) {
-        replyError(request, "STORAGE_ERROR", "Failed to allocate invite");
+        replyError(request, STORAGE_ERROR, "Failed to allocate invite");
         return;
     }
     invite->mode = partyMode;
@@ -1050,13 +1033,13 @@ static void handleInviteSend(RoomRequest *request) {
  * do người nhận đang ở phòng khác thì giữ lời mời để nhận lại sau. */
 static void acceptRoomInvite(RoomRequest *request, Invite *invite) {
     if (roomsFindByUser(request->rooms, request->userId) != NULL) {
-        replyError(request, "BUSY", "Already in a room");
+        replyError(request, BUSY, "Already in a room");
         return;
     }
     Seat seat = 0;
     Status status = joinRoom(request, invite->roomCode, &seat);
     if (status == BUSY) {
-        replyError(request, "BUSY", "Already in a room");
+        replyError(request, BUSY, "Already in a room");
         return;
     }
     invite->active = false;
@@ -1071,7 +1054,7 @@ static void acceptRoomInvite(RoomRequest *request, Invite *invite) {
 
 static void acceptPartyInvite(RoomRequest *request, Invite *invite) {
     if (partyFindByUser(request->rooms, request->userId) != NULL) {
-        replyError(request, "BUSY", "Already in a party");
+        replyError(request, BUSY, "Already in a party");
         return;
     }
     Party *party = partyFindByUser(request->rooms, invite->senderId);
@@ -1082,7 +1065,7 @@ static void acceptPartyInvite(RoomRequest *request, Invite *invite) {
         party->revision++;
     } else {
         invite->active = false;
-        replyError(request, "BUSY", "Party is full");
+        replyError(request, BUSY, "Party is full");
         return;
     }
     invite->active = false;
@@ -1094,12 +1077,12 @@ static void acceptPartyInvite(RoomRequest *request, Invite *invite) {
 static Invite *pendingInviteFor(RoomRequest *request, const char *inviteId) {
     Invite *invite = findInvite(request->rooms, inviteId);
     if (!invite || invite->recipientId != request->userId) {
-        replyError(request, "NOT_FOUND", "Invite not found");
+        replyError(request, NOT_FOUND, "Invite not found");
         return NULL;
     }
     if (accountsGetNowMs() - invite->createdAtMs > INVITE_TIMEOUT_MS) {
         invite->active = false;
-        replyError(request, "NOT_FOUND", "Invite has expired");
+        replyError(request, NOT_FOUND, "Invite has expired");
         return NULL;
     }
     return invite;
@@ -1109,7 +1092,7 @@ static void handleInviteReply(RoomRequest *request) {
     json_object *idJson = payloadField(request->envelope, "inviteId");
     json_object *acceptJson = payloadField(request->envelope, "accept");
     if (!idJson || !acceptJson) {
-        replyError(request, "BAD_REQUEST", "inviteId and accept required");
+        replyError(request, BAD_REQUEST, "inviteId and accept required");
         return;
     }
     Invite *invite = pendingInviteFor(request, json_object_get_string(idJson));
@@ -1125,7 +1108,7 @@ static void handleInviteReply(RoomRequest *request) {
     /* Một mục party luôn chứa đủ hai người, nên người mời đang xếp hàng một mình
      * cũng không thể có thêm bạn cùng đội. */
     if (partyInvite && queueContains(request->app->queue, invite->senderId)) {
-        replyError(request, "BUSY", "Inviter is in matchmaking");
+        replyError(request, BUSY, "Inviter is in matchmaking");
         return;
     }
     if (strcasecmp(invite->kind, "room") == 0) acceptRoomInvite(request, invite);
@@ -1170,7 +1153,7 @@ Status roomsHandle(App *app, ConnId connId, const Envelope *envelope) {
     if (!app || !app->rooms || !envelope) return BAD_REQUEST;
     RoomRequest request = {app, app->rooms, connId, envelope, 0, {0}};
     if (sessionsUser(app, connId, &request.userId) != OK) {
-        replyError(&request, "UNAUTHENTICATED", "Authentication required");
+        replyError(&request, UNAUTHENTICATED, "Authentication required");
         return OK;
     }
     loadRequesterIdentity(app, request.userId, &request.account);
@@ -1180,6 +1163,6 @@ Status roomsHandle(App *app, ConnId connId, const Envelope *envelope) {
             return OK;
         }
     }
-    replyError(&request, "BAD_REQUEST", "Unknown command");
+    replyError(&request, BAD_REQUEST, "Unknown command");
     return OK;
 }

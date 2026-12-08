@@ -33,6 +33,8 @@ Giữ nguyên, không đổi theo slide (đã cân nhắc trong plan): `poll()` 
 | `bool jsonBodyIsStrict(const uint8_t *, size_t)` | `shared/json_check.{h,c}` | Chặn các mẫu json-c bỏ sót (trước là `validBodyBytes`) |
 | `CommandGroup commandGroupOf(const char *)` | `shared/protocol.{h,c}` | Bảng 32 lệnh client dùng chung cho server và bridge desktop |
 | `dispatchRequest`, `dispatchMatchStart`, `dispatchMatchPush`, `dispatchMatchEnded` | `server/dispatch.{h,c}` (mới) | Tầng giao thức ứng dụng; `app.c` chỉ còn socket và vòng poll |
+| `AppConnSlot *appLiveSlot(App *, ConnId)` | `server/app.{h,c}` | Tra slot còn đúng socket (cùng generation); trước có 3 bản chép ở `app.c`, `accounts.c`, `rooms.c` |
+| `void appReplyError(App *, ConnId, int32_t, Status, const char *)` | `server/app.{h,c}` | Trả ERROR {code, message}; `accounts.c` và `rooms.c` dùng chung thay cho helper riêng |
 | `PresenceWatch`, `socialWatchBegin/Add/End` | `server/lobby/social.{h,c}` | Chuyển từ `app.c`, logic giữ nguyên |
 | `openAuthPipe`, `installSignalHandlers`, `openListenSocket`, `startServices`, `buildPollSet`, `findFreeSlot`, `openSlot`, `acceptNewClients`, `serveClient`, `closeMarkedSlots` | `server/app.c` (`static`) | Các bước của `appInit`/`appRun` |
 
@@ -47,6 +49,18 @@ Giữ nguyên, không đổi theo slide (đã cân nhắc trong plan): `poll()` 
 - Hết bộ nhớ khi dựng envelope: trường thiếu thành `null` và bước giải mã lại trong `frameEncode` trả `BAD_REQUEST` thay vì `BUSY`.
 - `utf8Validate` (iconv) chặt hơn bản cũ của `accounts.c`: byte dẫn `F5..F7` và byte nối đứng lẻ bị từ chối ngay (trước để json-c bắt hoặc lọt qua kiểm tra tên).
 - Thêm test integration `test_unknown_type_keeps_connection`: lệnh lạ nhận `ERROR BAD_REQUEST` và kết nối vẫn dùng được.
+
+## Sửa theo nhận xét convention của giảng viên (09/12/2026)
+
+Nhận xét: hàm quá dài, lặp code, đặt tên trộn kiểu, số ma thuật, không kiểm tra giá trị trả về. Đã sửa phần thuộc nhánh này:
+
+- **Lặp code:** bỏ `liveSlot` chép ở `accounts.c`/`rooms.c`, `replyToSlot`, `sendAccountError`, `sendToConn`; mọi phản hồi đi qua `appReplyOk`/`appReplyStatus`/`appReplyError` của `app.c`. Mã lỗi truyền bằng enum `Status` thay cho chuỗi (`BUSY` thay vì `"BUSY"`), gõ sai là lỗi biên dịch.
+- **Hàm dài:** `bridgeDispatch` (101 dòng) tách thành `parseJsonObject`, `readJsRequest`, `finishSpike`, `forwardToServer`; `main` của desktop (80 dòng) tách `parseCommandLine`, `createMainWindow`.
+- **Số ma thuật:** `PROTOCOL_VERSION` thay cho số `1` viết cứng; `BRIDGE_PATH_SIZE`, `PERCENT_HEX_DIGITS`, `HEX_BASE`, `APP_URI_BASE`/`APP_URI_SCHEME`/`APP_URI_ROOT`/`APP_START_URI`, `ICONV_CHUNK_SIZE`. `strncmp(cursor, "uno://app/", 10)` đổi thành `skipPrefix(&cursor, APP_URI_BASE)`; giải mã `%XX` dùng `isxdigit` + `strtol` thay cho bảng hex tự viết.
+- **Giá trị trả về:** `sigaction` (cả SIGPIPE, trước dùng `signal`) lỗi thì server từ chối khởi động; `clock_gettime` lỗi trong HELLO trả `BUSY`; `fflush(stdout)` sau dòng `PORT` được kiểm tra.
+- **Test mới:** `testAppReplyError` (`tests/unit/test_net.c`): ERROR tới đúng socket, socket cũ (khác generation) không nhận gì, `appReplyStatus` dùng thông báo mặc định.
+
+Còn lại, không thuộc nhánh (báo nhóm): hàm dài trong `server/game/` (`gameApply`, `viewJson`, `botChoose`, `profileCompute`...), số ma thuật trong `bot.c`/`game.c`/`match.c`/`rating.c`/`view.c`/`rooms.c` (`bytes[0..15]`), khoảng 50 chỗ `json_object_new_object()` không kiểm tra NULL, hàm test `conn_state_status` (snake_case). Trong nhánh còn `openListenSocket` (61 dòng, giữ đúng trình tự socket→bind→listen của slide) và `appRun` (53 dòng, xem ruling Task 3); `statusMessage` (`app.c`) và `statusCode` (`protocol.c`) vẫn là hai `switch` song song.
 
 ## Kết quả kiểm chứng (WSL Ubuntu 22.04, json-c 0.15)
 

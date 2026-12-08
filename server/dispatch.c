@@ -98,7 +98,10 @@ Status dispatchMatchStart(App *app, const RoomStart *roomStart, MatchId *outMatc
  * (appNowMs) dùng CLOCK_MONOTONIC để không nhảy khi hệ thống chỉnh giờ. */
 static void replyHello(App *app, ConnId conn, int32_t requestId) {
     struct timespec wallClock;
-    clock_gettime(CLOCK_REALTIME, &wallClock);
+    if (clock_gettime(CLOCK_REALTIME, &wallClock) != 0) {
+        appReplyStatus(app, conn, requestId, BUSY);
+        return;
+    }
     uint64_t serverTimeMs = (uint64_t)wallClock.tv_sec * MS_PER_SECOND +
                             (uint64_t)(wallClock.tv_nsec / NS_PER_MS);
 
