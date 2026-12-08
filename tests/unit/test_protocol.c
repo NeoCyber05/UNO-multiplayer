@@ -168,20 +168,37 @@ static void testInvalidJson(void) {
     assert(parse(number, strlen(number)) == OK);
 }
 
-static void testUtf8CharLength(void) {
-    assert(utf8CharLength((const uint8_t *)"A", 1) == 1);
-    assert(utf8CharLength((const uint8_t *)"\n", 1) == 1);
-    assert(utf8CharLength((const uint8_t *)"\xc3\xa9", 2) == 2);          /* é */
-    assert(utf8CharLength((const uint8_t *)"\xe1\xbb\x87", 3) == 3);      /* ệ */
-    assert(utf8CharLength((const uint8_t *)"\xf0\x9f\x83\x8f", 4) == 4);  /* U+1F0CF */
-    assert(utf8CharLength((const uint8_t *)"\xc3\xa9", 1) == 0);          /* bị cắt cụt */
-    assert(utf8CharLength((const uint8_t *)"\x80", 1) == 0);              /* byte nối đứng đầu */
-    assert(utf8CharLength((const uint8_t *)"\xc3\x41", 2) == 0);          /* byte nối sai */
-    assert(utf8CharLength((const uint8_t *)"\xc0\xaf", 2) == 0);          /* overlong 2 byte */
-    assert(utf8CharLength((const uint8_t *)"\xe0\x80\x80", 3) == 0);      /* overlong 3 byte */
-    assert(utf8CharLength((const uint8_t *)"\xed\xa0\x80", 3) == 0);      /* surrogate */
-    assert(utf8CharLength((const uint8_t *)"\xf4\x90\x80\x80", 4) == 0);  /* > U+10FFFF */
-    assert(utf8CharLength((const uint8_t *)"\xff", 1) == 0);
+/* Trả số ký tự khi chuỗi hợp lệ, -1 khi utf8Validate từ chối. */
+static long charsOf(const char *text, size_t length) {
+    size_t count = 99;
+    if (!utf8Validate((const uint8_t *)text, length, &count)) {
+        assert(count == 0); /* chuỗi sai không được báo số ký tự */
+        return -1;
+    }
+    return (long)count;
+}
+
+static void testUtf8Validate(void) {
+    assert(charsOf("", 0) == 0);
+    assert(charsOf("A", 1) == 1);
+    assert(charsOf("\n", 1) == 1);                  /* ký tự điều khiển vẫn là UTF-8 hợp lệ */
+    assert(charsOf("H\xc3\xa0", 3) == 2);           /* "Hà" */
+    assert(charsOf("\xe1\xbb\x87", 3) == 1);        /* ệ */
+    assert(charsOf("\xf0\x9f\x83\x8f", 4) == 1);    /* U+1F0CF */
+    char longText[1000];
+    memset(longText, 'A', sizeof longText);         /* dài hơn buffer một lượt của iconv */
+    assert(charsOf(longText, sizeof longText) == 1000);
+    assert(utf8Validate((const uint8_t *)"A", 1, NULL)); /* không cần đếm thì truyền NULL */
+
+    assert(charsOf("\xc3\xa9", 1) == -1);           /* bị cắt cụt */
+    assert(charsOf("\x80", 1) == -1);               /* byte nối đứng đầu */
+    assert(charsOf("\xc3\x41", 2) == -1);           /* byte nối sai */
+    assert(charsOf("\xc0\xaf", 2) == -1);           /* overlong 2 byte */
+    assert(charsOf("\xe0\x80\x80", 3) == -1);       /* overlong 3 byte */
+    assert(charsOf("\xed\xa0\x80", 3) == -1);       /* surrogate */
+    assert(charsOf("\xf4\x90\x80\x80", 4) == -1);   /* > U+10FFFF */
+    assert(charsOf("\xf5\x80\x80\x80", 4) == -1);   /* byte dẫn F5 */
+    assert(charsOf("\xff", 1) == -1);
 }
 
 /* So envelope giải mã được với dòng fixture, rồi trả BUSY để kiểm lỗi callback lan ra ngoài. */
@@ -263,7 +280,7 @@ int main(void) {
     testLengthPrefixIsNetworkOrder();
     testFrameLimits();
     testInvalidJson();
-    testUtf8CharLength();
+    testUtf8Validate();
     testFixtures();
     testStatusCode();
     testCommandGroupOf();

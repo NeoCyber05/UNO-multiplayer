@@ -22,21 +22,21 @@ Giữ nguyên, không đổi theo slide (đã cân nhắc trong plan): `poll()` 
 
 ## Vì sao vẫn giữ bộ kiểm tra JSON riêng (`shared/json_check.c`)
 
-Đã đo trên json-c 0.15 (Ubuntu 22.04) với `JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8`: json-c vẫn **nhận** `"\u0000"` trong chuỗi, ký tự xuống dòng thô trong chuỗi, `NaN`, `Infinity`, `1.`, `-01`, UTF-8 overlong (`E0 80 80`), surrogate (`ED A0 80`) và mã vượt U+10FFFF (`F4 90 80 80`). Giao thức phải từ chối các mẫu này, nên phần quét byte được giữ nhưng tách khỏi `protocol.c` để người đọc phần mạng bỏ qua được. Bản kiểm tra UTF-8 chép riêng trong `server/auth/accounts.c` đã gộp vào `utf8CharLength`.
+Đã đo trên json-c 0.15 (Ubuntu 22.04) với `JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8`: json-c vẫn **nhận** `"\u0000"` trong chuỗi, ký tự xuống dòng thô trong chuỗi, `NaN`, `Infinity`, `1.`, `-01`, UTF-8 overlong (`E0 80 80`), surrogate (`ED A0 80`) và mã vượt U+10FFFF (`F4 90 80 80`). Giao thức phải từ chối các mẫu này, nên phần quét byte được giữ nhưng tách khỏi `protocol.c` để người đọc phần mạng bỏ qua được. Riêng phần kiểm tra UTF-8 không tự viết nữa mà dùng `iconv` của thư viện C (POSIX): đổi được trọn sang UTF-32 thì hợp lệ, số ký tự bằng số byte ra chia 4. Đã đo `iconv` của glibc từ chối đủ các ca json-c để lọt (overlong, surrogate, vượt U+10FFFF, byte dẫn `F5`). Bản kiểm tra chép riêng trong `server/auth/accounts.c` cũng dùng chung hàm này.
 
 ## Hàm và file mới
 
 | Tên | Ở đâu | Dùng làm gì |
 |---|---|---|
 | `bool netSetNonBlocking(int fd)` | `shared/net.{h,c}` | Bật `O_NONBLOCK` theo cách của slide Lec07 |
-| `size_t utf8CharLength(const uint8_t *, size_t)` | `shared/json_check.{h,c}` (mới) | Đo một ký tự UTF-8, 0 khi sai |
+| `bool utf8Validate(const uint8_t *, size_t, size_t *)` | `shared/json_check.{h,c}` (mới) | Kiểm tra UTF-8 bằng `iconv`, kèm số ký tự |
 | `bool jsonBodyIsStrict(const uint8_t *, size_t)` | `shared/json_check.{h,c}` | Chặn các mẫu json-c bỏ sót (trước là `validBodyBytes`) |
 | `CommandGroup commandGroupOf(const char *)` | `shared/protocol.{h,c}` | Bảng 32 lệnh client dùng chung cho server và bridge desktop |
 | `dispatchRequest`, `dispatchMatchStart`, `dispatchMatchPush`, `dispatchMatchEnded` | `server/dispatch.{h,c}` (mới) | Tầng giao thức ứng dụng; `app.c` chỉ còn socket và vòng poll |
 | `PresenceWatch`, `socialWatchBegin/Add/End` | `server/lobby/social.{h,c}` | Chuyển từ `app.c`, logic giữ nguyên |
 | `openAuthPipe`, `installSignalHandlers`, `openListenSocket`, `startServices`, `buildPollSet`, `findFreeSlot`, `openSlot`, `acceptNewClients`, `serveClient`, `closeMarkedSlots` | `server/app.c` (`static`) | Các bước của `appInit`/`appRun` |
 
-Đã xóa: kiểu `ClientAddress`, hàm `clientConnect` (connect blocking, ngoài test không ai gọi), các mảng `MATCH_COMMANDS`/`ROOM_COMMANDS`/`SOCIAL_COMMANDS`, `STATUS_NAMES` + `_Static_assert`, các hằng `UTF8_*` trùng ở `accounts.c`.
+Đã xóa: kiểu `ClientAddress`, hàm `clientConnect` (connect blocking, ngoài test không ai gọi), các mảng `MATCH_COMMANDS`/`ROOM_COMMANDS`/`SOCIAL_COMMANDS`, `STATUS_NAMES` + `_Static_assert`, các hằng `UTF8_*` (cả ở `accounts.c` lẫn bảng byte dẫn tự viết, thay bằng `iconv`).
 
 ## Thay đổi hành vi nhỏ (cố ý)
 
@@ -45,7 +45,7 @@ Giữ nguyên, không đổi theo slide (đã cân nhắc trong plan): `poll()` 
 - `setsockopt`, `fcntl`, `pipe`, `authWorkerInit`, `getsockname` lỗi giờ làm server từ chối khởi động (`BUSY`) thay vì chạy tiếp với socket blocking.
 - `poll()` lỗi (không phải `EINTR`) in `perror("poll")` trước khi thoát vòng lặp.
 - Hết bộ nhớ khi dựng envelope: trường thiếu thành `null` và bước giải mã lại trong `frameEncode` trả `BAD_REQUEST` thay vì `BUSY`.
-- `utf8CharLength` chặt hơn bản cũ của `accounts.c`: byte dẫn `F5..F7` và byte nối đứng lẻ bị từ chối ngay (trước để json-c bắt hoặc lọt qua kiểm tra tên).
+- `utf8Validate` (iconv) chặt hơn bản cũ của `accounts.c`: byte dẫn `F5..F7` và byte nối đứng lẻ bị từ chối ngay (trước để json-c bắt hoặc lọt qua kiểm tra tên).
 - Thêm test integration `test_unknown_type_keeps_connection`: lệnh lạ nhận `ERROR BAD_REQUEST` và kết nối vẫn dùng được.
 
 ## Kết quả kiểm chứng (WSL Ubuntu 22.04, json-c 0.15)

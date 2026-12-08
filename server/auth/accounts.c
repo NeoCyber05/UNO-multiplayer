@@ -131,17 +131,15 @@ bool accountsValidateName(const char *name) {
     size_t byteLength = strlen(name);
     if (byteLength < 1 || byteLength > NAME_MAX_BYTES) return false;
 
+    /* Tên được có khoảng trắng nhưng không có ký tự điều khiển hay DEL. Byte của
+     * ký tự nhiều byte luôn >= 0x80 nên xét từng byte là đủ. */
     const uint8_t *text = (const uint8_t *)name;
-    size_t codePointCount = 0;
-    size_t offset = 0;
-    while (offset < byteLength) {
-        /* Tên được có khoảng trắng nhưng không có ký tự điều khiển hay DEL. */
-        if (text[offset] < FIRST_PRINTABLE_ASCII || text[offset] == ASCII_DELETE) return false;
-        size_t charLength = utf8CharLength(text + offset, byteLength - offset);
-        if (charLength == 0) return false;
-        codePointCount++;
-        offset += charLength;
+    for (size_t i = 0; i < byteLength; i++) {
+        if (text[i] < FIRST_PRINTABLE_ASCII || text[i] == ASCII_DELETE) return false;
     }
+    /* Giới hạn độ dài tính theo ký tự (code point), không theo byte. */
+    size_t codePointCount = 0;
+    if (!utf8Validate(text, byteLength, &codePointCount)) return false;
     return codePointCount >= 1 && codePointCount <= NAME_MAX_CODE_POINTS;
 }
 

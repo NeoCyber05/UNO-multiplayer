@@ -1,36 +1,11 @@
 #include "json_check.h"
+#include <errno.h>
+#include <iconv.h>
 #include <string.h>
 
-/*
- * Bảng byte dẫn UTF-8 (RFC 3629):
- *
- *   Byte dẫn   Số byte   Dạng nhị phân
- *   00..7F     1         0xxxxxxx                              (ASCII)
- *   C2..DF     2         110xxxxx 10xxxxxx
- *   E0..EF     3         1110xxxx 10xxxxxx 10xxxxxx
- *   F0..F4     4         11110xxx 10xxxxxx 10xxxxxx 10xxxxxx
- *
- * 80..BF chỉ được làm byte nối; C0, C1 và F5..FF không bao giờ hợp lệ.
- */
 enum {
-    UTF8_FIRST_MULTIBYTE = 0x80,
-    UTF8_TWO_BYTE_MIN_LEAD = 0xC2,
-    UTF8_TWO_BYTE_MAX_LEAD = 0xDF,
-    UTF8_THREE_BYTE_MIN_LEAD = 0xE0,
-    UTF8_THREE_BYTE_MAX_LEAD = 0xEF,
-    UTF8_FOUR_BYTE_MIN_LEAD = 0xF0,
-    UTF8_FOUR_BYTE_MAX_LEAD = 0xF4,
-    /* Byte nối có dạng 10xxxxxx: hai bit cao là 10. */
-    UTF8_CONTINUATION_MASK = 0xC0,
-    UTF8_CONTINUATION_PREFIX = 0x80,
-    /* Ngưỡng byte thứ hai loại overlong, surrogate (U+D800..DFFF) và > U+10FFFF. */
-    UTF8_OVERLONG_THREE_LEAD = 0xE0,
-    UTF8_THREE_BYTE_MIN_SECOND = 0xA0,
-    UTF8_SURROGATE_LEAD = 0xED,
-    UTF8_SURROGATE_MIN_SECOND = 0xA0,
-    UTF8_OVERLONG_FOUR_LEAD = 0xF0,
-    UTF8_FOUR_BYTE_MIN_SECOND = 0x90,
-    UTF8_MAX_LEAD_MAX_SECOND = 0x8F,
+    /* Trong UTF-32 mỗi ký tự chiếm đúng 4 byte, nên số ký tự = số byte ra / 4. */
+    UTF32_BYTES_PER_CHAR = 4,
     /* Byte nhỏ hơn 0x20 là ký tự điều khiển, JSON cấm xuất hiện thô trong chuỗi. */
     FIRST_PRINTABLE_BYTE = 0x20
 };
@@ -39,33 +14,42 @@ enum {
 static const char NUL_ESCAPE[] = "u0000";
 #define NUL_ESCAPE_LENGTH (sizeof(NUL_ESCAPE) - 1)
 
-/* Số byte của ký tự theo byte dẫn, hoặc 0 khi byte dẫn không hợp lệ. */
-static size_t utf8LengthFromLead(uint8_t lead) {
-    if (lead < UTF8_FIRST_MULTIBYTE) return 1;
-    if (lead >= UTF8_TWO_BYTE_MIN_LEAD && lead <= UTF8_TWO_BYTE_MAX_LEAD) return 2;
-    if (lead >= UTF8_THREE_BYTE_MIN_LEAD && lead <= UTF8_THREE_BYTE_MAX_LEAD) return 3;
-    if (lead >= UTF8_FOUR_BYTE_MIN_LEAD && lead <= UTF8_FOUR_BYTE_MAX_LEAD) return 4;
-    return 0;
-}
+/*
+ * Ý tưởng: nhờ iconv (thư viện C chuẩn, POSIX) đổi chuỗi từ UTF-8 sang UTF-32.
+ * iconv từ chối mọi dãy byte không phải UTF-8 đúng chuẩn (byte lạ, ký tự bị cắt,
+ * mã hóa thừa byte, surrogate, vượt U+10FFFF), nên đổi được trọn nghĩa là hợp lệ.
+ */
+bool utf8Validate(const uint8_t *text, size_t length, size_t *outCharCount) {
+    if (outCharCount) *outCharCount = 0;
+    if (!text && length > 0) return false;
 
-size_t utf8CharLength(const uint8_t *text, size_t available) {
-    if (!text || available == 0) return 0;
-    uint8_t lead = text[0];
-    size_t length = utf8LengthFromLead(lead);
-    if (length == 0 || length > available) return 0;
+    // Bước 1. Mở bộ chuyển đổi "UTF-8 -> UTF-32" (LE: không chèn BOM vào đầu ra).
+    iconv_t converter = iconv_open("UTF-32LE", "UTF-8");
+    if (converter == (iconv_t)-1) return false;
 
-    for (size_t i = 1; i < length; i++) {
-        if ((text[i] & UTF8_CONTINUATION_MASK) != UTF8_CONTINUATION_PREFIX) return 0;
+    // Bước 2. Đổi từng đợt vào một buffer nhỏ; chỉ cần đếm, không giữ kết quả.
+    char *input = (char *)text; /* iconv nhận char**, nhưng không ghi vào input */
+    size_t inputLeft = length;
+    size_t charCount = 0;
+    bool valid = true;
+    while (inputLeft > 0) {
+        char output[256];
+        char *outputPos = output;
+        size_t outputLeft = sizeof output;
+        size_t result = iconv(converter, &input, &inputLeft, &outputPos, &outputLeft);
+        charCount += (sizeof output - outputLeft) / UTF32_BYTES_PER_CHAR;
+        if (result == (size_t)-1 && errno != E2BIG) {
+            /* EILSEQ: dãy byte sai; EINVAL: ký tự bị cắt ở cuối chuỗi. */
+            valid = false;
+            break;
+        }
+        /* E2BIG chỉ báo buffer đầu ra đã đầy: vòng sau đổi tiếp phần còn lại. */
     }
-    if (length == 1) return 1;
 
-    /* Byte thứ hai quyết định ký tự có bị mã hóa thừa byte hay nằm ngoài dải. */
-    uint8_t second = text[1];
-    if (lead == UTF8_OVERLONG_THREE_LEAD && second < UTF8_THREE_BYTE_MIN_SECOND) return 0;
-    if (lead == UTF8_SURROGATE_LEAD && second >= UTF8_SURROGATE_MIN_SECOND) return 0;
-    if (lead == UTF8_OVERLONG_FOUR_LEAD && second < UTF8_FOUR_BYTE_MIN_SECOND) return 0;
-    if (lead == UTF8_FOUR_BYTE_MAX_LEAD && second > UTF8_MAX_LEAD_MAX_SECOND) return 0;
-    return length;
+    // Bước 3. Đóng bộ chuyển đổi và báo kết quả.
+    iconv_close(converter);
+    if (valid && outCharCount) *outCharCount = charCount;
+    return valid;
 }
 
 static bool isDigit(uint8_t byte) {
@@ -162,18 +146,16 @@ static bool scanPlainByte(JsonScan *scan, const uint8_t *body, size_t *index, si
 }
 
 bool jsonBodyIsStrict(const uint8_t *body, size_t length) {
+    /* json-c để lọt một số UTF-8 sai, nên kiểm tra cả thân bằng iconv trước. */
+    if (!utf8Validate(body, length, NULL)) return false;
+
+    /* Byte của ký tự nhiều byte luôn >= 0x80, không trùng ký tự ASCII nào được
+     * xét dưới đây, nên vòng quét chỉ cần lo các quy tắc của JSON. */
     JsonScan scan = {false, false, 0};
     for (size_t i = 0; i < length; i++) {
-        uint8_t byte = body[i];
         bool accepted = scan.quoted ? scanQuotedByte(&scan, body, i, length)
                                     : scanPlainByte(&scan, body, &i, length);
         if (!accepted) return false;
-        if (byte < UTF8_FIRST_MULTIBYTE) continue;
-
-        /* Ký tự nhiều byte: kiểm tra trọn ký tự rồi nhảy qua các byte nối. */
-        size_t width = utf8CharLength(body + i, length - i);
-        if (width == 0) return false;
-        i += width - 1;
     }
     return true;
 }
