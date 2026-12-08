@@ -12,20 +12,35 @@ enum {
     DEFAULT_PORT = 9090,
     WINDOW_WIDTH = 1024,
     WINDOW_HEIGHT = 768,
-    /* The server drops a connection after 15000 ms without a frame, so a
-     * PING every 5000 ms keeps an idle client alive with room for loss. */
+    /* Server đóng kết nối sau 15000 ms không nhận frame, nên PING mỗi 5000 ms
+     * giữ client rảnh vẫn sống và còn dư chỗ cho gói bị mất. */
     PING_INTERVAL_MS = 5000,
-    /* Mirror of the server's window: if nothing (not even a PING reply) has
-     * arrived for this long, the link is dead even if TCP has not noticed. */
+    /* Cùng ngưỡng với server: nếu 15000 ms không nhận được gì (kể cả trả lời
+     * PING) thì đường truyền đã chết dù TCP chưa nhận ra. */
     HEARTBEAT_TIMEOUT_MS = 15000,
-    /* A host that drops SYNs never answers; give up on the attempt after
-     * this long and let the backoff schedule the next one. */
+    /* Máy chủ nuốt gói SYN sẽ không bao giờ trả lời: bỏ lần thử sau khoảng này
+     * và để lịch backoff hẹn lần sau (slide Lec07: connect có timeout). */
     CONNECT_TIMEOUT_MS = 3000,
-    /* --loop-probe diagnostics: tick often, report gaps a user would feel. */
+    /* Chẩn đoán --loop-probe: tick thường xuyên, báo các khoảng trễ người dùng cảm thấy. */
     LOOP_PROBE_INTERVAL_MS = 100,
     LOOP_STALL_REPORT_MS = 500,
     NO_SOURCE = 0
 };
+
+/* Chỉ cho phép WebView mở trang của chính ứng dụng. */
+static const char APP_URI_PREFIX[] = "uno://app/";
+
+/* ------------------------------------------------------------------------ */
+/* Trạng thái toàn cục (chỉ luồng GTK chạm vào)                              */
+/* ------------------------------------------------------------------------ */
+
+/* Lần connect non-blocking đang chờ kết quả; fd = -1 khi không có. */
+typedef struct {
+    int fd;
+    GIOChannel *channel;
+    guint watchId;
+    guint timeoutId;
+} ConnectAttempt;
 
 static Client *gClient = NULL;
 static NetSession *gSession = NULL;
@@ -37,23 +52,19 @@ static guint gReconnectTimerId = NO_SOURCE;
 static gint64 gLastReceiveMs = 0;
 static const char *gHost = "127.0.0.1";
 static uint16_t gPort = DEFAULT_PORT;
-/* Replayed when a page finishes loading, since events sent earlier are lost. */
+/* Gửi lại khi trang tải xong, vì sự kiện gửi trước đó bị mất. */
 static const char *gLastStatus = NULL;
 static bool gQuitting = false;
 static gint64 gProbeLastMs = 0;
 static gint64 gProbeMaxGapMs = 0;
-/* Resolved once at startup so reconnects never wait on DNS. */
+/* Phân giải một lần lúc khởi động để các lần kết nối lại không phải chờ DNS. */
 static struct sockaddr_in gServerAddress;
-/* The pending non-blocking connect, if any (fd -1 when none). */
-static int gConnectFd = -1;
-static GIOChannel *gConnectChannel = NULL;
-static guint gConnectWatchId = NO_SOURCE;
-static guint gConnectTimeoutId = NO_SOURCE;
+static ConnectAttempt gAttempt = {-1, NULL, NO_SOURCE, NO_SOURCE};
 
 static gboolean onSocketIo(GIOChannel *source, GIOCondition condition, gpointer data);
 
+/* Đồng hồ đơn điệu: đổi giờ hệ thống không làm giả hay che khoảng lặng heartbeat. */
 static gint64 monotonicNowMs(void) {
-    /* Monotonic so a wall-clock change cannot fake or hide a heartbeat gap. */
     return g_get_monotonic_time() / G_TIME_SPAN_MILLISECOND;
 }
 
@@ -73,6 +84,10 @@ static void emitStatus(const char *status) {
     json_object_put(payload);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Socket đã kết nối: theo dõi đọc/ghi, mất kết nối, gửi lệnh nội bộ         */
+/* ------------------------------------------------------------------------ */
+
 static void updateSocketWatch(void) {
     if (gIoWatchId != NO_SOURCE) {
         g_source_remove(gIoWatchId);
@@ -81,8 +96,8 @@ static void updateSocketWatch(void) {
     if (!gIoChannel || !gClient) return;
 
     GIOCondition cond = G_IO_IN | G_IO_HUP | G_IO_ERR;
-    /* Only wait for writability while a partial send is pending, otherwise
-     * the always-writable socket would spin the main loop. */
+    /* Chỉ chờ "ghi được" khi còn phần gửi dở; nếu không, socket luôn ghi được
+     * sẽ làm vòng lặp chính quay liên tục (giống POLLOUT phía server). */
     if (gClient->conn.outLen > gClient->conn.outPos) {
         cond |= G_IO_OUT;
     }
@@ -109,14 +124,14 @@ static void onClientPendingWrite(void *context, bool hasPending) {
 static gboolean onReconnectTimer(gpointer data);
 
 static void scheduleReconnect(void) {
-    if (gQuitting || gReconnectTimerId != NO_SOURCE || gConnectFd >= 0) return;
+    if (gQuitting || gReconnectTimerId != NO_SOURCE || gAttempt.fd >= 0) return;
     uint32_t delayMs = nsNextBackoffMs(gSession);
     fprintf(stderr, "desktop: reconnecting to %s:%u in %u ms\n", gHost, gPort, delayMs);
     gReconnectTimerId = g_timeout_add(delayMs, onReconnectTimer, NULL);
 }
 
-/* Tear down the dead connection but keep the window and the session token,
- * so the next connection can RESUME the same seat. */
+/* Bỏ kết nối đã chết nhưng giữ cửa sổ và token phiên, để lần kết nối sau
+ * RESUME lại đúng ghế cũ. */
 static void handleDisconnect(const char *reason) {
     if (!gClient) return;
     fprintf(stderr, "desktop: connection lost (%s)\n", reason);
@@ -128,7 +143,7 @@ static void handleDisconnect(const char *reason) {
     scheduleReconnect();
 }
 
-/* Send a request whose response is consumed natively (PING, RESUME). */
+/* Gửi request mà phần native tự đọc phản hồi (PING, RESUME), không qua JS. */
 static Status sendNative(int32_t wireId, const char *type, json_object *payload) {
     json_object *body = payload ? json_object_get(payload) : json_object_new_object();
     if (body == NULL) return BUSY;
@@ -176,8 +191,8 @@ static gboolean onSocketIo(GIOChannel *source, GIOCondition condition, gpointer 
     (void)data;
     if (!gClient) return G_SOURCE_REMOVE;
 
-    /* Read before checking HUP so frames sent just before a close still
-     * reach JS; a closed peer then shows up as a read failure. */
+    /* Đọc trước khi xét HUP để các frame gửi ngay trước khi đóng vẫn tới JS;
+     * đầu kia đóng sẽ lộ ra thành lỗi đọc (recv trả 0). */
     if (condition & G_IO_IN) {
         if (clientRead(gClient, onClientFrame, NULL) != OK) {
             handleDisconnect("closed by peer or read error");
@@ -196,7 +211,7 @@ static gboolean onSocketIo(GIOChannel *source, GIOCondition condition, gpointer 
             return G_SOURCE_REMOVE;
         }
         if (gClient->conn.outLen == gClient->conn.outPos) {
-            /* Re-arm without G_IO_OUT; this source is replaced. */
+            /* Gửi hết rồi: đăng ký lại watch không có G_IO_OUT; source này bị thay. */
             updateSocketWatch();
             return G_SOURCE_REMOVE;
         }
@@ -205,13 +220,17 @@ static gboolean onSocketIo(GIOChannel *source, GIOCondition condition, gpointer 
     return G_SOURCE_CONTINUE;
 }
 
+/* ------------------------------------------------------------------------ */
+/* Connect non-blocking có timeout và kết nối lại                             */
+/* ------------------------------------------------------------------------ */
+
 static void connectFailed(const char *reason);
 
-/* Take ownership of a connected client: watch it and start the session
- * (RESUME in flight when a token is held, otherwise "connected"). */
+/* Nhận quyền sở hữu client đã kết nối: theo dõi socket và bắt đầu phiên
+ * (gửi RESUME khi còn token, nếu không thì báo "connected"). */
 static void attachClient(Client *client) {
     GIOChannel *channel = g_io_channel_unix_new(clientFd(client));
-    /* Raw bytes, unbuffered: framing is done by Conn, not by GIOChannel. */
+    /* Byte thô, không đệm: việc tách frame do Conn làm, không phải GIOChannel. */
     if (g_io_channel_set_encoding(channel, NULL, NULL) != G_IO_STATUS_NORMAL) {
         g_io_channel_unref(channel);
         clientClose(client);
@@ -229,7 +248,7 @@ static void attachClient(Client *client) {
     fprintf(stderr, "desktop: connected to %s:%u\n", gHost, gPort);
 
     if (nsState(gSession) == NS_RESUMING) {
-        /* JS stays in "reconnecting" until the RESUME answer arrives. */
+        /* JS ở trạng thái "reconnecting" tới khi có trả lời RESUME. */
         if (sendResume() != OK) {
             handleDisconnect("RESUME send failed");
         }
@@ -238,24 +257,21 @@ static void attachClient(Client *client) {
     emitStatus("connected");
 }
 
-/* Forget the pending attempt's watch, timer and channel; returns its fd,
- * which the caller now owns (to finish or abort). */
+/* Bỏ watch, timer và channel của lần thử đang chờ; trả fd của nó, từ đây bên
+ * gọi sở hữu fd (để hoàn tất hoặc hủy). */
 static int detachConnectAttempt(void) {
-    if (gConnectWatchId != NO_SOURCE) {
-        g_source_remove(gConnectWatchId);
-        gConnectWatchId = NO_SOURCE;
+    if (gAttempt.watchId != NO_SOURCE) {
+        g_source_remove(gAttempt.watchId);
     }
-    if (gConnectTimeoutId != NO_SOURCE) {
-        g_source_remove(gConnectTimeoutId);
-        gConnectTimeoutId = NO_SOURCE;
+    if (gAttempt.timeoutId != NO_SOURCE) {
+        g_source_remove(gAttempt.timeoutId);
     }
-    if (gConnectChannel) {
-        /* The channel does not own the fd (close_on_unref is off). */
-        g_io_channel_unref(gConnectChannel);
-        gConnectChannel = NULL;
+    if (gAttempt.channel) {
+        /* Channel không sở hữu fd (close_on_unref đang tắt). */
+        g_io_channel_unref(gAttempt.channel);
     }
-    int connectionSocket = gConnectFd;
-    gConnectFd = -1;
+    int connectionSocket = gAttempt.fd;
+    gAttempt = (ConnectAttempt){-1, NULL, NO_SOURCE, NO_SOURCE};
     return connectionSocket;
 }
 
@@ -265,7 +281,7 @@ static void cancelConnectAttempt(void) {
 
 static void connectFailed(const char *reason) {
     fprintf(stderr, "desktop: failed to connect to %s:%u (%s)\n", gHost, gPort, reason);
-    /* The first failure after "connecting" turns the UI to "reconnecting". */
+    /* Lần lỗi đầu tiên sau "connecting" chuyển giao diện sang "reconnecting". */
     if (gLastStatus == NULL || strcmp(gLastStatus, "reconnecting") != 0) {
         emitStatus("reconnecting");
     }
@@ -285,25 +301,25 @@ static gboolean onConnectReady(GIOChannel *source, GIOCondition condition, gpoin
     (void)source;
     (void)condition;
     (void)data;
-    /* Writable or error both mean the handshake ended; SO_ERROR tells which.
-     * Detaching removes this very source, hence G_SOURCE_REMOVE. */
+    /* Ghi được hay báo lỗi đều nghĩa là bắt tay đã xong; SO_ERROR cho biết kết quả.
+     * detachConnectAttempt gỡ chính source này, nên trả G_SOURCE_REMOVE. */
     finishConnect(detachConnectAttempt());
     return G_SOURCE_REMOVE;
 }
 
 static gboolean onConnectTimeout(gpointer data) {
     (void)data;
-    /* This timer is the one being dispatched; forget it before detaching. */
-    gConnectTimeoutId = NO_SOURCE;
+    /* Timer đang chạy chính là timer này: quên nó trước khi detach để không gỡ hai lần. */
+    gAttempt.timeoutId = NO_SOURCE;
     cancelConnectAttempt();
     connectFailed("timed out");
     return G_SOURCE_REMOVE;
 }
 
-/* Start one attempt without blocking the GTK thread: connect() returns at
- * once and the result arrives through a G_IO_OUT watch or the timeout. */
+/* Bắt đầu một lần thử mà không chặn luồng GTK: connect() trả về ngay, kết quả
+ * tới qua watch G_IO_OUT (socket ghi được, slide Lec06) hoặc qua timeout. */
 static void startConnectAttempt(void) {
-    if (gQuitting || gClient || gConnectFd >= 0) return;
+    if (gQuitting || gClient || gAttempt.fd >= 0) return;
 
     int connectionSocket = -1;
     bool inProgress = false;
@@ -315,11 +331,11 @@ static void startConnectAttempt(void) {
         finishConnect(connectionSocket);
         return;
     }
-    gConnectFd = connectionSocket;
-    gConnectChannel = g_io_channel_unix_new(connectionSocket);
-    gConnectWatchId = g_io_add_watch(gConnectChannel, G_IO_OUT | G_IO_ERR | G_IO_HUP,
-                                        onConnectReady, NULL);
-    gConnectTimeoutId = g_timeout_add(CONNECT_TIMEOUT_MS, onConnectTimeout, NULL);
+    gAttempt.fd = connectionSocket;
+    gAttempt.channel = g_io_channel_unix_new(connectionSocket);
+    gAttempt.watchId = g_io_add_watch(gAttempt.channel, G_IO_OUT | G_IO_ERR | G_IO_HUP,
+                                      onConnectReady, NULL);
+    gAttempt.timeoutId = g_timeout_add(CONNECT_TIMEOUT_MS, onConnectTimeout, NULL);
 }
 
 static gboolean onReconnectTimer(gpointer data) {
@@ -329,9 +345,13 @@ static gboolean onReconnectTimer(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-/* Runs every PING_INTERVAL_MS (5000 ms): the server drops a connection after
- * 15000 ms without a frame, and no reply for HEARTBEAT_TIMEOUT_MS means the link
- * is dead even if TCP has not noticed yet. */
+/* ------------------------------------------------------------------------ */
+/* Heartbeat                                                                 */
+/* ------------------------------------------------------------------------ */
+
+/* Chạy mỗi PING_INTERVAL_MS (5000 ms): server đóng kết nối sau 15000 ms không có
+ * frame, và không nhận gì trong HEARTBEAT_TIMEOUT_MS nghĩa là đường truyền đã chết
+ * dù TCP chưa nhận ra. */
 static gboolean onHeartbeat(gpointer data) {
     (void)data;
     if (!gClient) return G_SOURCE_CONTINUE;
@@ -342,8 +362,8 @@ static gboolean onHeartbeat(gpointer data) {
     }
     int32_t wireId = nsInternal(gSession, "PING");
     if (wireId == 0) {
-        /* No free slot means replies are not coming; the timeout above
-         * will catch that, so there is nothing to send now. */
+        /* Hết chỗ cho request nội bộ nghĩa là không có trả lời nào về; nhánh
+         * timeout ở trên sẽ bắt trường hợp đó, nên lúc này không gửi gì. */
         return G_SOURCE_CONTINUE;
     }
     if (sendNative(wireId, "PING", NULL) != OK) {
@@ -352,22 +372,30 @@ static gboolean onHeartbeat(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
-static gboolean on_decide_policy(WebKitWebView *web_view,
-                                 WebKitPolicyDecision *decision,
-                                 WebKitPolicyDecisionType type,
-                                 gpointer user_data)
+/* ------------------------------------------------------------------------ */
+/* WebView và cửa sổ GTK                                                      */
+/* ------------------------------------------------------------------------ */
+
+/* Chặn mọi điều hướng ra ngoài trang của ứng dụng (uno://app/...). */
+static gboolean onDecidePolicy(WebKitWebView *webView,
+                               WebKitPolicyDecision *decision,
+                               WebKitPolicyDecisionType type,
+                               gpointer userData)
 {
-    (void)web_view;
-    (void)user_data;
+    (void)webView;
+    (void)userData;
 
     if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION ||
         type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
-        WebKitNavigationPolicyDecision *nav_decision = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
-        WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(nav_decision);
+        WebKitNavigationPolicyDecision *navigationDecision =
+            WEBKIT_NAVIGATION_POLICY_DECISION(decision);
+        WebKitNavigationAction *action =
+            webkit_navigation_policy_decision_get_navigation_action(navigationDecision);
         WebKitURIRequest *req = webkit_navigation_action_get_request(action);
         const char *uri = req ? webkit_uri_request_get_uri(req) : NULL;
 
-        if (!uri || (strncmp(uri, "uno://app/", 10) != 0 && strcmp(uri, "uno://app") != 0)) {
+        if (!uri || (strncmp(uri, APP_URI_PREFIX, sizeof APP_URI_PREFIX - 1) != 0 &&
+                     strcmp(uri, "uno://app") != 0)) {
             webkit_policy_decision_ignore(decision);
             return TRUE;
         }
@@ -376,10 +404,10 @@ static gboolean on_decide_policy(WebKitWebView *web_view,
     return FALSE;
 }
 
-static void on_load_changed(WebKitWebView *web_view, WebKitLoadEvent event, gpointer data) {
-    (void)web_view;
+static void onLoadChanged(WebKitWebView *webView, WebKitLoadEvent event, gpointer data) {
+    (void)webView;
     (void)data;
-    /* The first connect happens before the page exists; tell it now. */
+    /* Lần connect đầu xảy ra trước khi trang tồn tại; báo lại trạng thái lúc này. */
     if (event == WEBKIT_LOAD_FINISHED && gLastStatus != NULL) {
         emitStatus(gLastStatus);
     }
@@ -390,10 +418,10 @@ static void requestQuit(void) {
     gtk_main_quit();
 }
 
-static void on_window_destroy(GtkWidget *widget, gpointer data) {
+static void onWindowDestroy(GtkWidget *widget, gpointer data) {
     (void)widget;
     (void)data;
-    /* The view dies with the window; later emits must not touch it. */
+    /* WebView bị hủy cùng cửa sổ; các lần emit sau không được chạm vào nó. */
     gWebView = NULL;
     fprintf(stderr, "desktop: window closed\n");
     requestQuit();
@@ -409,14 +437,18 @@ static void onSpikeDone(void *context) {
     requestQuit();
 }
 
+/* ------------------------------------------------------------------------ */
+/* Chẩn đoán và tắt chương trình                                             */
+/* ------------------------------------------------------------------------ */
+
 static void reportLoopProbe(void) {
     if (gProbeLastMs != 0) {
         fprintf(stderr, "desktop: loop probe max gap %" G_GINT64_FORMAT " ms\n", gProbeMaxGapMs);
     }
 }
 
-/* Diagnostic for --loop-probe: a timer that should fire every 100 ms; a
- * longer gap means something blocked the GTK thread (and froze the UI). */
+/* Chẩn đoán --loop-probe: timer lẽ ra chạy mỗi 100 ms; khoảng trễ dài hơn nghĩa
+ * là có gì đó đã chặn luồng GTK (và làm đứng giao diện). */
 static gboolean onLoopProbe(gpointer data) {
     (void)data;
     gint64 nowMs = monotonicNowMs();
@@ -440,11 +472,11 @@ static gboolean onTimeout(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-/* Remove every source that could touch the client before closing it. */
+/* Gỡ mọi source có thể chạm vào client trước khi đóng nó. */
 static void shutdownNetwork(void) {
     gQuitting = true;
-    /* Closing during a pending connect: drop its watch, timer and fd too. */
-    if (gConnectFd >= 0) {
+    /* Đóng giữa lúc đang connect: bỏ cả watch, timer và fd của lần thử đó. */
+    if (gAttempt.fd >= 0) {
         fprintf(stderr, "desktop: cancelled pending connect on shutdown\n");
     }
     cancelConnectAttempt();
@@ -489,9 +521,9 @@ int main(int argc, char *argv[]) {
     bridgeSetDoneCallback(onSpikeDone, NULL);
     bridgeSetDisconnectCallback(onBridgeDisconnect, NULL);
 
-    /* The host is fixed for the process lifetime, so resolve it once here,
-     * before any window exists; an IP needs no DNS at all. A name that does
-     * not resolve is a configuration error, not a network outage. */
+    /* Host cố định suốt đời tiến trình nên phân giải một lần ở đây, trước khi có
+     * cửa sổ; IP thì không cần DNS. Tên không phân giải được là lỗi cấu hình,
+     * không phải mất mạng. */
     if (clientResolve(gHost, gPort, &gServerAddress) != OK) {
         fprintf(stderr, "desktop: cannot resolve %s:%u\n", gHost, gPort);
         return 1;
@@ -508,13 +540,13 @@ int main(int argc, char *argv[]) {
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(window), WINDOW_WIDTH, WINDOW_HEIGHT);
     gtk_window_set_title(GTK_WINDOW(window), "UNO Multiplayer");
-    g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), NULL);
+    g_signal_connect(window, "destroy", G_CALLBACK(onWindowDestroy), NULL);
 
-    GtkWidget *view_widget = webkit_web_view_new();
-    gWebView = WEBKIT_WEB_VIEW(view_widget);
-    g_signal_connect(gWebView, "decide-policy", G_CALLBACK(on_decide_policy), NULL);
-    g_signal_connect(gWebView, "load-changed", G_CALLBACK(on_load_changed), NULL);
-    gtk_container_add(GTK_CONTAINER(window), view_widget);
+    GtkWidget *viewWidget = webkit_web_view_new();
+    gWebView = WEBKIT_WEB_VIEW(viewWidget);
+    g_signal_connect(gWebView, "decide-policy", G_CALLBACK(onDecidePolicy), NULL);
+    g_signal_connect(gWebView, "load-changed", G_CALLBACK(onLoadChanged), NULL);
+    gtk_container_add(GTK_CONTAINER(window), viewWidget);
 
     if (bridgeInit(gWebView, gSession, &gClient) != OK) {
         fprintf(stderr, "desktop: failed to initialize bridge\n");
@@ -522,8 +554,8 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    /* A server that is not up yet is not fatal: open the window anyway and
-     * keep retrying with backoff, like after a drop. */
+    /* Server chưa chạy không phải lỗi nghiêm trọng: vẫn mở cửa sổ và thử lại
+     * theo backoff, giống như sau khi mất kết nối. */
     emitStatus("connecting");
     startConnectAttempt();
     gPingTimerId = g_timeout_add(PING_INTERVAL_MS, onHeartbeat, NULL);
