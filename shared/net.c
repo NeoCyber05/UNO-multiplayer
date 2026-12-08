@@ -15,16 +15,11 @@ enum {
     RECEIVE_BUFFER_SIZE = 16384
 };
 
-/**
- * @brief Chuyển socket sang chế độ non-blocking.
- *
- * Vòng poll phục vụ mọi client trên một luồng, nên một lệnh đọc/ghi blocking
- * trên một socket sẽ làm treo tất cả client khác.
- *
- * @param[in] fd Socket đã kết nối.
- * @return true khi cả F_GETFL và F_SETFL đều thành công.
+/*
+ * Cách làm giống slide Lec07: đọc cờ hiện tại bằng F_GETFL, OR thêm O_NONBLOCK
+ * rồi ghi lại bằng F_SETFL (ghi đè thẳng sẽ làm mất các cờ khác của fd).
  */
-static bool setNonBlocking(int fd) {
+bool netSetNonBlocking(int fd) {
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0) {
         perror("fcntl(F_GETFL)");
@@ -64,7 +59,7 @@ Status connInit(Conn *connection, int fd, uint32_t slot, uint32_t generation) {
     connection->closing = false;
     frameReaderReset(&connection->reader);
     /* Struct đã khởi tạo đủ trước khi báo lỗi, nên caller vẫn gọi connClose được. */
-    if (fd >= 0 && !setNonBlocking(fd)) return BAD_REQUEST;
+    if (fd >= 0 && !netSetNonBlocking(fd)) return BAD_REQUEST;
     return OK;
 }
 

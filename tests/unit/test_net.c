@@ -9,15 +9,10 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
-
-static int setNonBlocking(int fd) {
-    int flags = fcntl(fd, F_GETFL, 0);
-    assert(flags >= 0);
-    return fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-}
 
 typedef struct {
     int count;
@@ -37,8 +32,8 @@ static Status onFrameReceived(const Envelope *envelope, void *context) {
 static void testPartialWriteAndFlush(void) {
     int socketPair[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, socketPair) == 0);
-    assert(setNonBlocking(socketPair[0]) == 0);
-    assert(setNonBlocking(socketPair[1]) == 0);
+    assert(netSetNonBlocking(socketPair[0]));
+    assert(netSetNonBlocking(socketPair[1]));
 
     /* Set small send buffer on socketPair[0] and small recv buffer on socketPair[1] */
     int bufferSize = 2048;
@@ -122,8 +117,8 @@ static void testPartialWriteAndFlush(void) {
 static void testFragmentedRead(void) {
     int socketPair[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, socketPair) == 0);
-    assert(setNonBlocking(socketPair[0]) == 0);
-    assert(setNonBlocking(socketPair[1]) == 0);
+    assert(netSetNonBlocking(socketPair[0]));
+    assert(netSetNonBlocking(socketPair[1]));
 
     Conn connection;
     assert(connInit(&connection, socketPair[0], 0, 1) == OK);
@@ -179,8 +174,8 @@ static void testFragmentedRead(void) {
 static void testSlowConsumerThreshold(void) {
     int socketPair[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, socketPair) == 0);
-    assert(setNonBlocking(socketPair[0]) == 0);
-    assert(setNonBlocking(socketPair[1]) == 0);
+    assert(netSetNonBlocking(socketPair[0]));
+    assert(netSetNonBlocking(socketPair[1]));
 
     Conn connection;
     assert(connInit(&connection, socketPair[0], 0, 1) == OK);
@@ -415,8 +410,44 @@ static void testRejectConnectionReportsBrokenPeer(void) {
     assert(fcntl(socketPair[0], F_GETFD) == -1 && errno == EBADF);
 }
 
+static void testNetSetNonBlocking(void) {
+    int socketPair[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, socketPair) == 0);
+    assert((fcntl(socketPair[0], F_GETFL, 0) & O_NONBLOCK) == 0);
+    assert(netSetNonBlocking(socketPair[0]));
+    assert((fcntl(socketPair[0], F_GETFL, 0) & O_NONBLOCK) != 0);
+    assert(!netSetNonBlocking(-1));
+    close(socketPair[0]);
+    close(socketPair[1]);
+}
+
+static bool isNonBlocking(int fd) {
+    return fd >= 0 && (fcntl(fd, F_GETFL, 0) & O_NONBLOCK) != 0;
+}
+
+static void testAppInitSetsUpSockets(void) {
+    App *app = calloc(1, sizeof(App));
+    assert(app != NULL);
+    assert(appInit(app, "127.0.0.1", 0, ":memory:", 5) == OK);
+    assert(app->boundPort != 0);
+    assert(isNonBlocking(app->listenFd));
+    assert(isNonBlocking(app->authPipeRead));
+    assert(isNonBlocking(app->authPipeWrite));
+    assert(app->authWorker != NULL);
+    appCleanup(app);
+    assert(app->listenFd == -1 && app->authPipeRead == -1 && app->authWorker == NULL);
+
+    /* IP sai được phát hiện sau khi pipe và luồng auth đã chạy: appCleanup phải dọn được. */
+    assert(appInit(app, "not-an-ip", 0, ":memory:", 5) == BAD_REQUEST);
+    appCleanup(app);
+    assert(app->authPipeRead == -1 && app->authWorker == NULL);
+    free(app);
+}
+
 int main(void) {
     testTokenBucketRateLimiter();
+    testNetSetNonBlocking();
+    testAppInitSetsUpSockets();
     testPartialWriteAndFlush();
     testFragmentedRead();
     testSlowConsumerThreshold();

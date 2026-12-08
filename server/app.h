@@ -73,8 +73,13 @@ struct App {
  *                 chọn cổng và lưu cổng thực tế vào boundPort.
  * @param[in] dbPath Đường dẫn SQLite, NULL dùng "uno.db".
  * @param[in] authLimit Số yêu cầu đăng ký hoặc đăng nhập mỗi phút cho một IP.
+ * Thứ tự: sessions/rooms/queue → pipe + luồng xác thực → bộ xử lý tín hiệu
+ * → socket lắng nghe (socket, bind, listen như slide Lec04).
+ *
  * @return OK khi khởi tạo xong, BAD_REQUEST nếu thiếu app hoặc địa chỉ sai,
- *         BUSY nếu socket(), bind() hay listen() lỗi, hoặc mã lỗi từ queueInit.
+ *         BUSY nếu pipe/luồng xác thực hoặc socket(), bind(), listen() lỗi,
+ *         hoặc mã lỗi từ queueInit. Khi trả lỗi (trừ thiếu app), một phần tài
+ *         nguyên có thể đã được tạo: bên gọi phải gọi appCleanup.
  */
 Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath, int authLimit);
 

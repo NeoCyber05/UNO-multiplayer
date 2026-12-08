@@ -9,7 +9,6 @@
 #include "server/storage/store.h"
 #include <arpa/inet.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -471,6 +470,117 @@ static Status onFrame(const Envelope *envelope, void *context) {
     return OK;
 }
 
+/**
+ * @brief Tạo pipe báo kết quả xác thực và khởi động luồng băm mật khẩu.
+ *
+ * Luồng xác thực ghi AuthResult vào đầu ghi; vòng poll theo dõi đầu đọc nên
+ * được đánh thức ngay khi có kết quả. Hai đầu đều non-blocking để luồng này
+ * không bao giờ phải chờ luồng kia.
+ *
+ * @return OK, hoặc BUSY khi pipe(), fcntl() hay authWorkerInit() lỗi. Các fd
+ *         đã ghi vào @p app nên appCleanup luôn đóng được chúng.
+ */
+static Status openAuthPipe(App *app) {
+    int authPipe[2];
+    if (pipe(authPipe) < 0) {
+        perror("pipe");
+        return BUSY;
+    }
+    app->authPipeRead = authPipe[0];
+    app->authPipeWrite = authPipe[1];
+
+    if (!netSetNonBlocking(app->authPipeRead) || !netSetNonBlocking(app->authPipeWrite)) {
+        return BUSY;
+    }
+    if (authWorkerInit(&app->authWorker, app->authPipeWrite) != OK) return BUSY;
+    return OK;
+}
+
+/* Cài bộ xử lý tín hiệu cho cả tiến trình (slide Lec05). */
+static void installSignalHandlers(void) {
+    /* Bỏ qua SIGPIPE để mất kết nối trong lúc gửi không làm dừng cả máy chủ. */
+    signal(SIGPIPE, SIG_IGN);
+
+    /* Ctrl-C (SIGINT) và SIGTERM chỉ đặt cờ; appRun tự thoát vòng lặp và dọn dẹp. */
+    struct sigaction stopAction;
+    memset(&stopAction, 0, sizeof(stopAction));
+    stopAction.sa_handler = handleStopSignal;
+    sigaction(SIGINT, &stopAction, NULL);
+    sigaction(SIGTERM, &stopAction, NULL);
+}
+
+/**
+ * @brief Mở socket lắng nghe theo các bước socket → bind → listen (slide Lec04).
+ *
+ * @param[in] bindIp Địa chỉ IPv4 dạng "a.b.c.d".
+ * @param[in] port Cổng theo thứ tự byte của máy; 0 để hệ điều hành tự chọn.
+ * @param[out] outSocket Socket lắng nghe non-blocking khi thành công.
+ * @param[out] outBoundPort Cổng thực tế đã bind.
+ * @return OK; BAD_REQUEST khi @p bindIp không phải IPv4 hợp lệ; BUSY khi một
+ *         lời gọi hệ thống lỗi. Mọi nhánh lỗi đều đã đóng socket.
+ */
+static Status openListenSocket(const char *bindIp, uint16_t port, int *outSocket,
+                               uint16_t *outBoundPort) {
+    // Bước 1. Tạo socket TCP/IPv4 dành riêng để nhận kết nối mới.
+    int listenSocket = socket(AF_INET, SOCK_STREAM, 0);
+    if (listenSocket < 0) {
+        perror("socket");
+        return BUSY;
+    }
+
+    // Bước 2. Cho phép mở lại cổng khi kết nối cũ còn ở TIME_WAIT, rồi chuyển
+    // sang non-blocking để accept() trả EAGAIN khi hết hàng chờ thay vì treo.
+    int reuseAddress = 1;
+    if (setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, &reuseAddress,
+                   sizeof(reuseAddress)) < 0) {
+        perror("setsockopt");
+        close(listenSocket);
+        return BUSY;
+    }
+    if (!netSetNonBlocking(listenSocket)) {
+        close(listenSocket);
+        return BUSY;
+    }
+
+    // Bước 3. Điền địa chỉ: inet_pton đổi chuỗi IP sang dạng nhị phân,
+    // htons() đổi cổng sang thứ tự byte mạng (slide Lec03).
+    struct sockaddr_in serverAddress;
+    memset(&serverAddress, 0, sizeof(serverAddress));
+    serverAddress.sin_family = AF_INET;
+    serverAddress.sin_port = htons(port);
+    if (inet_pton(AF_INET, bindIp, &serverAddress.sin_addr) <= 0) {
+        close(listenSocket);
+        return BAD_REQUEST;
+    }
+
+    // Bước 4. Gắn địa chỉ vào socket.
+    if (bind(listenSocket, (struct sockaddr *)&serverAddress, sizeof(serverAddress)) < 0) {
+        perror("bind");
+        close(listenSocket);
+        return BUSY;
+    }
+
+    // Bước 5. Bật lắng nghe để hệ điều hành xếp hàng kết nối chờ accept().
+    if (listen(listenSocket, LISTEN_BACKLOG) < 0) {
+        perror("listen");
+        close(listenSocket);
+        return BUSY;
+    }
+
+    // Bước 6. Đọc lại cổng thật (khi truyền cổng 0) bằng getsockname + ntohs.
+    struct sockaddr_in boundAddress;
+    socklen_t addressLength = sizeof(boundAddress);
+    if (getsockname(listenSocket, (struct sockaddr *)&boundAddress, &addressLength) < 0) {
+        perror("getsockname");
+        close(listenSocket);
+        return BUSY;
+    }
+
+    *outSocket = listenSocket;
+    *outBoundPort = ntohs(boundAddress.sin_port);
+    return OK;
+}
+
 Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath, int authLimit) {
     if (!app) return BAD_REQUEST;
     memset(app, 0, sizeof(*app));
@@ -480,97 +590,22 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath, 
     app->running = false;
     app->authLimit = authLimit;
     app->heartbeatMs = APP_DEFAULT_HEARTBEAT_MS;
-
-    if (bindIp) {
-        strncpy(app->bindIp, bindIp, sizeof(app->bindIp) - 1);
-    } else {
-        strcpy(app->bindIp, "0.0.0.0");
-    }
-
-    if (dbPath) {
-        strncpy(app->dbPath, dbPath, sizeof(app->dbPath) - 1);
-    } else {
-        strcpy(app->dbPath, "uno.db");
-    }
+    strncpy(app->bindIp, bindIp ? bindIp : "0.0.0.0", sizeof(app->bindIp) - 1);
+    strncpy(app->dbPath, dbPath ? dbPath : "uno.db", sizeof(app->dbPath) - 1);
 
     sessionsInit(app);
     roomsInit(&app->rooms, app, onMatchStart);
-    Status queueStatus = queueInit(&app->queue);
-    if (queueStatus != OK) return queueStatus;
+    Status status = queueInit(&app->queue);
+    if (status != OK) return status;
 
-    /* Luồng xác thực ghi bản ghi AuthResult vào pipe để đánh thức poll().
-     * Hai đầu dùng chế độ không chặn để một luồng không phải chờ luồng kia.
-     * FIXME: Kiểm tra lỗi tạo pipe, đặt cờ và khởi tạo worker. Dọn tài nguyên
-     * rồi báo lỗi khởi động nếu không thiết lập được luồng xác thực. */
-    int authPipe[2];
-    if (pipe(authPipe) == 0) {
-        int flags = fcntl(authPipe[0], F_GETFL, 0);
-        if (flags >= 0) fcntl(authPipe[0], F_SETFL, flags | O_NONBLOCK);
-        flags = fcntl(authPipe[1], F_GETFL, 0);
-        if (flags >= 0) fcntl(authPipe[1], F_SETFL, flags | O_NONBLOCK);
+    status = openAuthPipe(app);
+    if (status != OK) return status;
 
-        app->authPipeRead = authPipe[0];
-        app->authPipeWrite = authPipe[1];
+    installSignalHandlers();
 
-        authWorkerInit(&app->authWorker, app->authPipeWrite);
-    }
+    status = openListenSocket(app->bindIp, port, &app->listenFd, &app->boundPort);
+    if (status != OK) return status;
 
-    /* Bỏ qua SIGPIPE để mất kết nối trong lúc gửi không làm dừng cả máy chủ. */
-    signal(SIGPIPE, SIG_IGN);
-    struct sigaction stopAction;
-    memset(&stopAction, 0, sizeof(stopAction));
-    stopAction.sa_handler = handleStopSignal;
-    sigaction(SIGINT, &stopAction, NULL);
-    sigaction(SIGTERM, &stopAction, NULL);
-
-    // Bước 1. Tạo socket TCP/IPv4 dành riêng để nhận kết nối mới.
-    int listenSocket = socket(AF_INET, SOCK_STREAM, 0);
-    if (listenSocket < 0) return BUSY;
-
-    /* SO_REUSEADDR cho phép mở lại cổng khi kết nối cũ còn ở TIME_WAIT.
-     * FIXME: Kiểm tra lỗi setsockopt và fcntl. Đóng socket và trả BUSY
-     * nếu cấu hình lỗi, vì socket chặn có thể làm treo vòng accept. */
-    int reuseAddress = 1;
-    setsockopt(listenSocket, SOL_SOCKET, SO_REUSEADDR, &reuseAddress, sizeof(reuseAddress));
-
-    /* Dùng chế độ không chặn để accept() dừng ở EAGAIN khi hết hàng chờ. */
-    int flags = fcntl(listenSocket, F_GETFL, 0);
-    if (flags >= 0) {
-        fcntl(listenSocket, F_SETFL, flags | O_NONBLOCK);
-    }
-
-    // Bước 2. Gắn địa chỉ lắng nghe. htons() đổi cổng sang thứ tự byte mạng.
-    struct sockaddr_in serverAddress;
-    memset(&serverAddress, 0, sizeof(serverAddress));
-    serverAddress.sin_family = AF_INET;
-    serverAddress.sin_port = htons(port);
-    if (inet_pton(AF_INET, app->bindIp, &serverAddress.sin_addr) <= 0) {
-        close(listenSocket);
-        return BAD_REQUEST;
-    }
-
-    if (bind(listenSocket, (struct sockaddr *)&serverAddress, sizeof(serverAddress)) < 0) {
-        close(listenSocket);
-        return BUSY;
-    }
-
-    // Bước 3. Bật lắng nghe để hệ điều hành xếp hàng kết nối cho appRun.
-    if (listen(listenSocket, LISTEN_BACKLOG) < 0) {
-        close(listenSocket);
-        return BUSY;
-    }
-
-    /* Nếu truyền cổng 0, hệ điều hành chọn cổng. Đọc lại bằng getsockname()
-     * rồi dùng ntohs() để appRun in số cổng mà kiểm thử có thể kết nối. */
-    struct sockaddr_in boundAddress;
-    socklen_t addressLength = sizeof(boundAddress);
-    if (getsockname(listenSocket, (struct sockaddr *)&boundAddress, &addressLength) == 0) {
-        app->boundPort = ntohs(boundAddress.sin_port);
-    } else {
-        app->boundPort = port;
-    }
-
-    app->listenFd = listenSocket;
     app->running = true;
     return OK;
 }
@@ -689,6 +724,7 @@ int appRun(const char *bindIp, uint16_t port, const char *dbPath, int authLimit,
     Status status = appInit(app, bindIp, port, dbPath, authLimit);
     if (status != OK) {
         fprintf(stderr, "Failed to initialize server (error %d)\n", status);
+        appCleanup(app);
         free(app);
         return 1;
     }

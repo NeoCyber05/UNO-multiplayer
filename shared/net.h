@@ -11,7 +11,15 @@ enum {
     CONN_OUT_BUF_SIZE = 262144 /* 256 KiB */
 };
 
-/* Một luồng TCP non-blocking kèm bộ ghép frame và phần dữ liệu chờ gửi. */
+/*
+ * Một luồng TCP non-blocking kèm bộ ghép frame và phần dữ liệu chờ gửi.
+ *
+ * send() trên socket non-blocking có thể chỉ gửi được một phần, nên phần còn
+ * lại nằm trong outBuf và được gửi tiếp khi poll() báo POLLOUT:
+ *
+ *   outBuf: [ đã gửi | chưa gửi |      trống      ]
+ *           0      outPos     outLen     CONN_OUT_BUF_SIZE
+ */
 typedef struct {
     int fd;
     uint32_t slot;
@@ -22,6 +30,19 @@ typedef struct {
     size_t outPos;
     bool closing;
 } Conn;
+
+/**
+ * @brief Chuyển một fd sang chế độ non-blocking (slide Lec07: fcntl + O_NONBLOCK).
+ *
+ * Vòng poll phục vụ mọi client trên một luồng, nên một lệnh đọc/ghi blocking
+ * trên một socket sẽ làm treo tất cả client khác. Ở chế độ non-blocking,
+ * recv/send/accept trả -1 với errno EAGAIN/EWOULDBLOCK thay vì chờ.
+ *
+ * @param[in] fd Socket hoặc đầu pipe cần chuyển.
+ * @return true khi cả F_GETFL và F_SETFL đều thành công; false (đã in perror)
+ *         khi lỗi, kể cả khi @p fd âm.
+ */
+bool netSetNonBlocking(int fd);
 
 /**
  * @brief Nhận quyền sở hữu socket đã kết nối và chuyển nó sang non-blocking.
