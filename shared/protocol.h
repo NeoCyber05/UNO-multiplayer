@@ -4,7 +4,20 @@
 #include "shared/contracts.h"
 #include <json-c/json.h>
 
-/* Một frame gồm 4 byte độ dài (big-endian) rồi tới đúng chừng ấy byte JSON. */
+/*
+ * TCP là luồng byte, không giữ ranh giới thông điệp: một lần recv() có thể nhận
+ * nửa frame hoặc hai frame dính nhau. Vì vậy mỗi thông điệp được đóng khung
+ * bằng tiền tố độ dài (slide Lec04: length prefixing):
+ *
+ *   +------------------+----------------------------+
+ *   | N: 4 byte        | N byte JSON UTF-8          |
+ *   | big-endian       | {"v":1,"id":..,"type":..,  |
+ *   | (htonl / ntohl)  |  "payload":{..}}           |
+ *   +------------------+----------------------------+
+ *   1 <= N <= FRAME_MAX_JSON
+ *
+ * Bên nhận đọc đủ 4 byte để biết N, rồi đọc đủ N byte mới giải mã (frameFeed).
+ */
 enum { FRAME_MAX_JSON = 65536, FRAME_CAPACITY = 4 + FRAME_MAX_JSON };
 
 enum {
@@ -29,7 +42,7 @@ typedef struct {
 } Envelope;
 
 /* Nhận một envelope đã giải mã; trả khác OK thì frameFeed dừng lại. */
-typedef Status (*FrameCallback)(const Envelope *, void *);
+typedef Status (*FrameCallback)(const Envelope *envelope, void *context);
 
 /**
  * @brief Bỏ frame còn dở, ví dụ khi một kết nối được dùng lại.

@@ -6,6 +6,7 @@
 #include "server/lobby/rooms.h"
 #include "server/lobby/social.h"
 #include "server/storage/store.h"
+#include "shared/json_check.h"
 #include <ctype.h>
 #include <errno.h>
 #include <sodium.h>
@@ -34,27 +35,6 @@ enum {
     /* Tên được phép có khoảng trắng nhưng không có ký tự điều khiển. */
     FIRST_PRINTABLE_ASCII = 32,
     ASCII_DELETE = 127,
-    LAST_ASCII = 0x7F,
-    /* Mặt nạ/tiền tố nhận diện độ dài chuỗi UTF-8 theo byte dẫn (RFC 3629). */
-    UTF8_TWO_BYTE_MASK = 0xE0,
-    UTF8_TWO_BYTE_PREFIX = 0xC0,
-    UTF8_THREE_BYTE_MASK = 0xF0,
-    UTF8_THREE_BYTE_PREFIX = 0xE0,
-    UTF8_FOUR_BYTE_MASK = 0xF8,
-    UTF8_FOUR_BYTE_PREFIX = 0xF0,
-    UTF8_CONTINUATION_MASK = 0xC0,
-    UTF8_CONTINUATION_PREFIX = 0x80,
-    /* Các mốc loại chuỗi overlong, surrogate và mã vượt U+10FFFF. */
-    UTF8_MIN_TWO_BYTE_LEAD = 0xC2,
-    UTF8_OVERLONG_THREE_LEAD = 0xE0,
-    UTF8_THREE_BYTE_MIN_SECOND = 0xA0,
-    UTF8_SURROGATE_LEAD = 0xED,
-    UTF8_SURROGATE_MIN_SECOND = 0xA0,
-    UTF8_OVERLONG_FOUR_LEAD = 0xF0,
-    UTF8_FOUR_BYTE_MIN_SECOND = 0x90,
-    UTF8_MAX_LEAD = 0xF4,
-    UTF8_MAX_LEAD_MAX_SECOND = 0x8F,
-    UTF8_MAX_SEQUENCE = 4,
     /* UserId 64 bit viết thập phân tối đa 20 chữ số. */
     USER_ID_TEXT_SIZE = 32,
     TOKEN_HEX_LENGTH = SESSION_TOKEN_SIZE - 1,
@@ -146,58 +126,21 @@ bool accountsValidatePassword(const char *password) {
     return length >= PASSWORD_MIN_LENGTH && length <= PASSWORD_MAX_LENGTH;
 }
 
-static bool isUtf8Continuation(unsigned char byte) {
-    return (byte & UTF8_CONTINUATION_MASK) == UTF8_CONTINUATION_PREFIX;
-}
-
-/* Độ dài chuỗi UTF-8 theo byte dẫn, hoặc 0 khi byte dẫn không hợp lệ. */
-static size_t utf8LeadLength(unsigned char lead) {
-    if ((lead & UTF8_TWO_BYTE_MASK) == UTF8_TWO_BYTE_PREFIX) {
-        return lead < UTF8_MIN_TWO_BYTE_LEAD ? 0 : 2;
-    }
-    if ((lead & UTF8_THREE_BYTE_MASK) == UTF8_THREE_BYTE_PREFIX) return 3;
-    if ((lead & UTF8_FOUR_BYTE_MASK) == UTF8_FOUR_BYTE_PREFIX) return UTF8_MAX_SEQUENCE;
-    return 0;
-}
-
-/**
- * @brief Đo một ký tự UTF-8 bắt đầu tại @p cursor.
- *
- * Byte nối được kiểm tra lần lượt và dừng ở byte sai đầu tiên, nên không bao giờ
- * đọc quá ký tự NUL kết thúc chuỗi.
- *
- * @return Số byte của ký tự, hoặc 0 khi là ký tự điều khiển, chuỗi overlong,
- *         surrogate, mã vượt U+10FFFF hay chuỗi bị cắt cụt.
- */
-static size_t utf8SequenceLength(const unsigned char *cursor) {
-    unsigned char lead = cursor[0];
-    if (lead <= LAST_ASCII) {
-        return (lead < FIRST_PRINTABLE_ASCII || lead == ASCII_DELETE) ? 0 : 1;
-    }
-    size_t length = utf8LeadLength(lead);
-    if (length == 0) return 0;
-    for (size_t i = 1; i < length; i++) {
-        if (!isUtf8Continuation(cursor[i])) return 0;
-    }
-    unsigned char second = cursor[1];
-    if (lead == UTF8_OVERLONG_THREE_LEAD && second < UTF8_THREE_BYTE_MIN_SECOND) return 0;
-    if (lead == UTF8_SURROGATE_LEAD && second >= UTF8_SURROGATE_MIN_SECOND) return 0;
-    if (lead == UTF8_OVERLONG_FOUR_LEAD && second < UTF8_FOUR_BYTE_MIN_SECOND) return 0;
-    if (lead == UTF8_MAX_LEAD && second > UTF8_MAX_LEAD_MAX_SECOND) return 0;
-    return length;
-}
-
 bool accountsValidateName(const char *name) {
     if (!name) return false;
     size_t byteLength = strlen(name);
     if (byteLength < 1 || byteLength > NAME_MAX_BYTES) return false;
 
+    const uint8_t *text = (const uint8_t *)name;
     size_t codePointCount = 0;
-    for (const unsigned char *cursor = (const unsigned char *)name; *cursor;) {
-        size_t sequenceLength = utf8SequenceLength(cursor);
-        if (sequenceLength == 0) return false;
+    size_t offset = 0;
+    while (offset < byteLength) {
+        /* Tên được có khoảng trắng nhưng không có ký tự điều khiển hay DEL. */
+        if (text[offset] < FIRST_PRINTABLE_ASCII || text[offset] == ASCII_DELETE) return false;
+        size_t charLength = utf8CharLength(text + offset, byteLength - offset);
+        if (charLength == 0) return false;
         codePointCount++;
-        cursor += sequenceLength;
+        offset += charLength;
     }
     return codePointCount >= 1 && codePointCount <= NAME_MAX_CODE_POINTS;
 }

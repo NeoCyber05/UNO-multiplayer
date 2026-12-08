@@ -5,8 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Kết quả của mọi thao tác. Tên enum cũng là mã lỗi gửi trên wire (xem
- * statusCode), nên không được đổi thứ tự. */
+/* Kết quả của mọi thao tác. Tên mỗi giá trị cũng là mã lỗi gửi trên wire
+ * (xem statusCode). */
 typedef enum {
     OK, BAD_REQUEST, UNAUTHENTICATED, FORBIDDEN, BUSY, NOT_FOUND, ROOM_FULL,
     INVALID_ACTION, NOT_YOUR_TURN, STALE_TURN, STALE_REQUEST, RATE_LIMITED,

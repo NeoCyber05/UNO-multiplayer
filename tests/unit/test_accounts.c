@@ -91,6 +91,12 @@ static void testNameValidation(void) {
 
     char badUtf8Second[] = {'A', (char)0xFF, 'B', '\0'}; /* invalid byte */
     assert(accountsValidateName(badUtf8Second) == false);
+
+    /* Invalid: DEL, overlong, surrogate and code points above U+10FFFF */
+    assert(accountsValidateName("Al\x7f") == false);
+    assert(accountsValidateName("A\xc0\xaf") == false);
+    assert(accountsValidateName("A\xed\xa0\x80") == false);
+    assert(accountsValidateName("A\xf4\x90\x80\x80") == false);
 }
 
 static void testAvatarValidation(void) {
