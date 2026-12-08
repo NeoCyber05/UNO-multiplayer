@@ -41,48 +41,14 @@ static bool clientIsBroken(const Client *client) {
     return !client->connected || client->conn.fd < 0 || client->conn.closing;
 }
 
+/* Lệnh JS được phép gửi qua bridge: dùng chung bảng lệnh của shared/protocol. */
 static bool isWhitelistedType(const char *type) {
     if (!type || !*type) return false;
-    /* RESUME is deliberately absent: only native code holds the token. */
-    static const char *const whitelist[] = {
-        "HELLO",
-        "PING",
-        "LOGOUT",
-        "REGISTER",
-        "LOGIN",
-        "PROFILE_GET",
-        "PROFILE_UPDATE",
-        "LOBBY_GET",
-        "FRIEND_REQUEST",
-        "FRIEND_REPLY",
-        "FRIEND_LIST",
-        "LEADERBOARD_GET",
-        "ROOM_CREATE",
-        "ROOM_JOIN",
-        "ROOM_LEAVE",
-        "ROOM_BOT",
-        "ROOM_KICK",
-        "ROOM_MODE",
-        "ROOM_START",
-        "INVITE_SEND",
-        "INVITE_REPLY",
-        "PARTY_LEAVE",
-        "QUEUE_JOIN",
-        "QUEUE_LEAVE",
-        "PLAY",
-        "DRAW",
-        "PASS",
-        "SAY_UNO",
-        "DRAFT_PICK",
-        "MATCH_LEAVE",
-        "CHAT",
-        "SPIKE_DONE",
-        NULL
-    };
-    for (int i = 0; whitelist[i] != NULL; i++) {
-        if (strcmp(type, whitelist[i]) == 0) return true;
-    }
-    return false;
+    /* SPIKE_DONE chỉ dùng cho kịch bản desktop-smoke, không phải lệnh server. */
+    if (strcmp(type, "SPIKE_DONE") == 0) return true;
+    /* RESUME bị chặn: chỉ phần native giữ token phiên. */
+    if (strcmp(type, "RESUME") == 0) return false;
+    return commandGroupOf(type) != COMMAND_UNKNOWN;
 }
 
 Status bridgeDispatch(NetSession *session, Client *client, const char *jsonText, size_t length,

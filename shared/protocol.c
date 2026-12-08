@@ -212,6 +212,57 @@ Status frameEncode(const Envelope *envelope, uint8_t *out, size_t capacity, size
     return status;
 }
 
+/* ------------------------------------------------------------------------ */
+/* Bảng lệnh và mã lỗi                                                       */
+/* ------------------------------------------------------------------------ */
+
+/* Mọi lệnh client được phép gửi, kèm nhóm của nó. */
+static const struct {
+    const char *name;
+    CommandGroup group;
+} COMMAND_TABLE[] = {
+    {"HELLO", COMMAND_HELLO},
+    {"PING", COMMAND_PING},
+    {"REGISTER", COMMAND_ACCOUNT},
+    {"LOGIN", COMMAND_ACCOUNT},
+    {"RESUME", COMMAND_ACCOUNT},
+    {"LOGOUT", COMMAND_ACCOUNT},
+    {"ROOM_CREATE", COMMAND_ROOM},
+    {"ROOM_JOIN", COMMAND_ROOM},
+    {"ROOM_LEAVE", COMMAND_ROOM},
+    {"ROOM_BOT", COMMAND_ROOM},
+    {"ROOM_KICK", COMMAND_ROOM},
+    {"ROOM_MODE", COMMAND_ROOM},
+    {"ROOM_START", COMMAND_ROOM},
+    {"INVITE_SEND", COMMAND_ROOM},
+    {"INVITE_REPLY", COMMAND_ROOM},
+    {"PARTY_LEAVE", COMMAND_ROOM},
+    {"QUEUE_JOIN", COMMAND_QUEUE},
+    {"QUEUE_LEAVE", COMMAND_QUEUE},
+    {"FRIEND_LIST", COMMAND_SOCIAL},
+    {"FRIEND_REQUEST", COMMAND_SOCIAL},
+    {"FRIEND_REPLY", COMMAND_SOCIAL},
+    {"PROFILE_GET", COMMAND_SOCIAL},
+    {"PROFILE_UPDATE", COMMAND_SOCIAL},
+    {"LEADERBOARD_GET", COMMAND_SOCIAL},
+    {"LOBBY_GET", COMMAND_SOCIAL},
+    {"PLAY", COMMAND_MATCH},
+    {"DRAW", COMMAND_MATCH},
+    {"PASS", COMMAND_MATCH},
+    {"SAY_UNO", COMMAND_MATCH},
+    {"DRAFT_PICK", COMMAND_MATCH},
+    {"MATCH_LEAVE", COMMAND_MATCH},
+    {"CHAT", COMMAND_MATCH}
+};
+
+CommandGroup commandGroupOf(const char *type) {
+    if (!type) return COMMAND_UNKNOWN;
+    for (size_t i = 0; i < sizeof COMMAND_TABLE / sizeof COMMAND_TABLE[0]; i++) {
+        if (strcmp(type, COMMAND_TABLE[i].name) == 0) return COMMAND_TABLE[i].group;
+    }
+    return COMMAND_UNKNOWN;
+}
+
 const char *statusCode(Status status) {
     switch (status) {
     case OK: return "OK";

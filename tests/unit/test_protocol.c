@@ -241,6 +241,23 @@ static void testStatusCode(void) {
     }
 }
 
+static void testCommandGroupOf(void) {
+    assert(commandGroupOf("HELLO") == COMMAND_HELLO);
+    assert(commandGroupOf("PING") == COMMAND_PING);
+    assert(commandGroupOf("RESUME") == COMMAND_ACCOUNT);
+    assert(commandGroupOf("PARTY_LEAVE") == COMMAND_ROOM);
+    assert(commandGroupOf("INVITE_REPLY") == COMMAND_ROOM);
+    assert(commandGroupOf("QUEUE_LEAVE") == COMMAND_QUEUE);
+    assert(commandGroupOf("LOBBY_GET") == COMMAND_SOCIAL);
+    assert(commandGroupOf("CHAT") == COMMAND_MATCH);
+    /* TIMEOUT và UNO_PENALTY do server tự sinh, client không được gửi. */
+    assert(commandGroupOf("TIMEOUT") == COMMAND_UNKNOWN);
+    assert(commandGroupOf("UNO_PENALTY") == COMMAND_UNKNOWN);
+    assert(commandGroupOf("play") == COMMAND_UNKNOWN);
+    assert(commandGroupOf("") == COMMAND_UNKNOWN);
+    assert(commandGroupOf(NULL) == COMMAND_UNKNOWN);
+}
+
 int main(void) {
     testFragmentedAndCoalesced();
     testLengthPrefixIsNetworkOrder();
@@ -249,6 +266,7 @@ int main(void) {
     testUtf8CharLength();
     testFixtures();
     testStatusCode();
+    testCommandGroupOf();
     puts("protocol: OK");
     return 0;
 }

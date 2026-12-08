@@ -80,6 +80,30 @@ Status frameFeed(FrameReader *reader, const uint8_t *data, size_t length, FrameC
  */
 Status frameEncode(const Envelope *envelope, uint8_t *out, size_t capacity, size_t *written);
 
+/*
+ * Nhóm lệnh mà client được phép gửi (slide Lec04: mỗi loại thông điệp một mã,
+ * bên nhận dùng switch để chọn hàm xử lý). Trên wire lệnh vẫn là chuỗi "type";
+ * commandGroupOf đổi chuỗi đó sang nhóm để server và desktop dùng chung một bảng.
+ */
+typedef enum {
+    COMMAND_UNKNOWN = 0,
+    COMMAND_HELLO,
+    COMMAND_PING,
+    COMMAND_ACCOUNT, /* REGISTER, LOGIN, RESUME, LOGOUT */
+    COMMAND_ROOM,    /* ROOM_*, INVITE_*, PARTY_LEAVE */
+    COMMAND_QUEUE,   /* QUEUE_JOIN, QUEUE_LEAVE */
+    COMMAND_SOCIAL,  /* FRIEND_*, PROFILE_*, LEADERBOARD_GET, LOBBY_GET */
+    COMMAND_MATCH    /* PLAY, DRAW, PASS, SAY_UNO, DRAFT_PICK, MATCH_LEAVE, CHAT */
+} CommandGroup;
+
+/**
+ * @brief Tra nhóm của một lệnh client gửi lên.
+ * @param[in] type Trường "type" của envelope; so khớp chính xác, phân biệt hoa thường.
+ * @return Nhóm của lệnh; COMMAND_UNKNOWN khi @p type là NULL, rỗng, hoặc không
+ *         phải lệnh client được gửi (kể cả push do server tự sinh như TIMEOUT).
+ */
+CommandGroup commandGroupOf(const char *type);
+
 /**
  * @brief Đổi Status thành chuỗi mã lỗi dùng trong payload của ERROR.
  * @param[in] status Giá trị Status bất kỳ, kể cả giá trị nằm ngoài enum.
