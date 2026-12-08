@@ -215,29 +215,23 @@ static void testConnCloseIdempotent(void) {
     assert(connection.fd == -1);
 }
 
-static void testClientConnectFail(void) {
-    Client *client = NULL;
-    /* Connecting to a non-listening port should return error, not hang */
-    Status status = clientConnect(&client, "127.0.0.1", 1);
-    assert(status != OK);
-    assert(client == NULL);
-
-    /* Invalid hostname */
-    status = clientConnect(&client, "this.host.does.not.exist.invalid.local", 9090);
-    assert(status != OK);
-    assert(client == NULL);
-}
-
 static void testClientResolve(void) {
-    ClientAddress address;
+    struct sockaddr_in address;
     assert(clientResolve(NULL, 9090, &address) == BAD_REQUEST);
     assert(clientResolve("127.0.0.1", 0, &address) == BAD_REQUEST);
     assert(clientResolve("127.0.0.1", 9090, NULL) == BAD_REQUEST);
 
-    /* A numeric address resolves without DNS. */
     assert(clientResolve("127.0.0.1", 9090, &address) == OK);
-    assert(address.length > 0);
+    assert(address.sin_family == AF_INET);
+    assert(address.sin_port == htons(9090));
+    assert(address.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
 
+    /* Tên máy đi qua getaddrinfo, chỉ lấy IPv4. */
+    assert(clientResolve("localhost", 9090, &address) == OK);
+    assert(address.sin_family == AF_INET);
+
+    /* Server chỉ nghe IPv4 nên client không nhận IPv6. */
+    assert(clientResolve("::1", 9090, &address) == NOT_FOUND);
     assert(clientResolve("this.host.does.not.exist.invalid.local", 9090, &address) == NOT_FOUND);
 }
 
@@ -274,7 +268,7 @@ static void testClientConnectStartFinish(void) {
 
     uint16_t port = 0;
     int listenFd = openListener(&port);
-    ClientAddress address;
+    struct sockaddr_in address;
     assert(clientResolve("127.0.0.1", port, &address) == OK);
 
     /* Success: the start never blocks; finish turns the fd into a Client. */
@@ -452,7 +446,6 @@ int main(void) {
     testFragmentedRead();
     testSlowConsumerThreshold();
     testConnCloseIdempotent();
-    testClientConnectFail();
     testClientResolve();
     testClientConnectStartFinish();
     testRejectConnectionSendsServerFull();

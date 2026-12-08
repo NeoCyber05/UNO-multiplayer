@@ -43,7 +43,7 @@ static bool gQuitting = false;
 static gint64 gProbeLastMs = 0;
 static gint64 gProbeMaxGapMs = 0;
 /* Resolved once at startup so reconnects never wait on DNS. */
-static ClientAddress gAddress;
+static struct sockaddr_in gServerAddress;
 /* The pending non-blocking connect, if any (fd -1 when none). */
 static int gConnectFd = -1;
 static GIOChannel *gConnectChannel = NULL;
@@ -307,7 +307,7 @@ static void startConnectAttempt(void) {
 
     int connectionSocket = -1;
     bool inProgress = false;
-    if (clientConnectStart(&gAddress, &connectionSocket, &inProgress) != OK) {
+    if (clientConnectStart(&gServerAddress, &connectionSocket, &inProgress) != OK) {
         connectFailed("connect error");
         return;
     }
@@ -492,7 +492,7 @@ int main(int argc, char *argv[]) {
     /* The host is fixed for the process lifetime, so resolve it once here,
      * before any window exists; an IP needs no DNS at all. A name that does
      * not resolve is a configuration error, not a network outage. */
-    if (clientResolve(gHost, gPort, &gAddress) != OK) {
+    if (clientResolve(gHost, gPort, &gServerAddress) != OK) {
         fprintf(stderr, "desktop: cannot resolve %s:%u\n", gHost, gPort);
         return 1;
     }
