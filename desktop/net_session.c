@@ -6,12 +6,12 @@
 enum {
     BACKOFF_INITIAL_MS = 1000,
     BACKOFF_MAX_MS = 8000,
-    NO_WIRE_ID = 0, /* id 0 is reserved for server pushes */
-    /* Server tokens are 64 hex chars; the margin tolerates a longer format. */
+    NO_WIRE_ID = 0, /* id 0 dành cho push của server */
+    /* Token của server dài 64 ký tự hex; để dư phòng khi định dạng dài hơn. */
     TOKEN_CAPACITY = 128
 };
 
-/* Only these request types change native state when their response arrives. */
+/* Chỉ phản hồi của các loại request này mới làm đổi trạng thái phía native. */
 typedef enum {
     REQUEST_OTHER,
     REQUEST_LOGIN,
@@ -21,7 +21,7 @@ typedef enum {
 
 typedef struct {
     bool used;
-    bool internal; /* sent by native code: response is never forwarded */
+    bool internal; /* do native gửi: phản hồi không bao giờ chuyển cho JS */
     int32_t wireId;
     int32_t jsId;
     RequestKind kind;
@@ -31,8 +31,8 @@ struct NetSession {
     NsState state;
     int32_t lastWireId;
     uint32_t backoffMs;
-    /* Stored inline rather than on the heap so wiping it is the only way it
-     * ever goes away: no freed allocation can keep a copy of the secret. */
+    /* Lưu ngay trong struct thay vì cấp trên heap, để cách duy nhất làm nó biến
+     * mất là xóa trắng: không vùng nhớ đã free nào còn giữ bản sao bí mật. */
     bool hasToken;
     char token[TOKEN_CAPACITY];
     PendingRequest pending[NS_MAX_PENDING];
@@ -56,26 +56,26 @@ static void clearPending(NetSession *session) {
 }
 
 static void clearToken(NetSession *session) {
-    /* sodium_memzero cannot be optimised away like a memset before free. */
+    /* Trình biên dịch có thể bỏ memset ngay trước free; sodium_memzero thì không. */
     sodium_memzero(session->token, sizeof(session->token));
     session->hasToken = false;
 }
 
-/* Copies the token so it outlives the response envelope it came from. */
+/* Chép token để nó sống lâu hơn envelope phản hồi chứa nó. */
 static void storeToken(NetSession *session, const char *token) {
     size_t length = strlen(token);
     clearToken(session);
     if (length == 0 || length >= sizeof(session->token)) {
-        /* Without a token the session simply cannot resume later. */
+        /* Không có token thì phiên chỉ đơn giản là không RESUME được về sau. */
         return;
     }
     memcpy(session->token, token, length + 1);
     session->hasToken = true;
 }
 
-/* Registers a request; returns its wire id or NO_WIRE_ID if none is free. */
+/* Ghi nhận một request; trả wire id của nó, hoặc NO_WIRE_ID khi hết chỗ. */
 static int32_t registerRequest(NetSession *session, int32_t jsId, RequestKind kind, bool internal) {
-    /* The server rejects non-increasing ids, so wrapping is not an option. */
+    /* Server từ chối id không tăng, nên không thể quay vòng id về 1. */
     if (session->lastWireId == INT32_MAX) {
         return NO_WIRE_ID;
     }
@@ -120,7 +120,7 @@ static json_object *resumeConnState(const Envelope *envelope, bool resumed) {
     }
     json_object *me = NULL;
     if (envelope->payload != NULL && json_object_object_get_ex(envelope->payload, "me", &me)) {
-        /* Take a reference so `me` survives the caller freeing the envelope. */
+        /* Tăng reference để `me` vẫn sống sau khi bên gọi giải phóng envelope. */
         json_object_object_add(connState, "me", json_object_get(me));
     }
     return connState;
@@ -129,11 +129,11 @@ static json_object *resumeConnState(const Envelope *envelope, bool resumed) {
 static json_object *finishResume(NetSession *session, const Envelope *envelope) {
     bool resumed = isOkResponse(envelope);
     if (!resumed) {
-        /* The server no longer accepts this token; JS must log in again. */
+        /* Server không còn nhận token này; JS phải đăng nhập lại. */
         clearToken(session);
     }
     session->state = NS_CONNECTED;
-    /* Any RESUME answer proves the server is really serving us. */
+    /* Có trả lời RESUME (OK hay lỗi) chứng tỏ server thật sự đang phục vụ. */
     session->backoffMs = 0;
     return resumeConnState(envelope, resumed);
 }
@@ -178,8 +178,8 @@ void nsOnConnected(NetSession *session) {
     session->lastWireId = NO_WIRE_ID;
     clearPending(session);
     session->state = session->hasToken ? NS_RESUMING : NS_CONNECTED;
-    /* While resuming the backoff is kept: a server that accepts and then
-     * drops us before answering must not be retried every second. */
+    /* Đang RESUME thì giữ backoff: server nhận kết nối rồi ngắt trước khi trả
+     * lời không được bị thử lại mỗi giây. */
     if (session->state == NS_CONNECTED) {
         session->backoffMs = 0;
     }
@@ -198,8 +198,8 @@ NsState nsState(const NetSession *session) {
 }
 
 Status nsOutgoing(NetSession *session, int32_t jsId, const char *type, int32_t *wireId) {
-    /* id 0 marks pushes and native requests, so a JS id must be positive or
-     * its response could not be told apart from them. */
+    /* id 0 đánh dấu push và request native, nên id của JS phải dương, nếu không
+     * sẽ không phân biệt được phản hồi của nó. */
     if (session == NULL || type == NULL || wireId == NULL || jsId <= 0) {
         return BAD_REQUEST;
     }
@@ -207,7 +207,7 @@ Status nsOutgoing(NetSession *session, int32_t jsId, const char *type, int32_t *
     if (kind == REQUEST_RESUME) {
         return BAD_REQUEST;
     }
-    /* While RESUMING, JS requests would run unauthenticated; hold them off. */
+    /* Trong lúc RESUME, request của JS sẽ chạy khi chưa xác thực; chặn lại. */
     if (session->state != NS_CONNECTED) {
         return BUSY;
     }
@@ -245,7 +245,7 @@ NsVerdict nsIncoming(NetSession *session, const Envelope *envelope, int32_t *jsI
     }
     PendingRequest *slot = findPending(session, envelope->id);
     if (slot == NULL) {
-        /* Duplicate or late response from an earlier connection. */
+        /* Phản hồi trùng hoặc đến muộn từ một kết nối trước. */
         return NS_DROP;
     }
     PendingRequest request = *slot;

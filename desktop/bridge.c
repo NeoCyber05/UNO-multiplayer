@@ -35,8 +35,8 @@ void bridgeSetDisconnectCallback(BridgeDisconnectCallback callback, void *contex
     gDisconnectContext = context;
 }
 
-/* A send can fail because the frame is unusable (connection still fine) or
- * because the socket broke; only the latter makes the client unusable. */
+/* Gửi có thể lỗi vì frame không dùng được (kết nối vẫn tốt) hoặc vì socket đã
+ * hỏng; chỉ trường hợp sau mới làm client không dùng được nữa. */
 static bool clientIsBroken(const Client *client) {
     return !client->connected || client->conn.fd < 0 || client->conn.closing;
 }
@@ -124,9 +124,9 @@ Status bridgeDispatch(NetSession *session, Client *client, const char *jsonText,
         return OK;
     }
 
-    /* The server requires strictly increasing ids per connection, which JS
-     * ids cannot guarantee across reconnects, so each request gets a fresh
-     * wire id and nsIncoming maps the response back to the JS id. */
+    /* Server đòi id tăng dần trong mỗi kết nối, điều mà id của JS không bảo đảm
+     * qua các lần kết nối lại; vì vậy mỗi request nhận một wire id mới và
+     * nsIncoming đổi phản hồi về lại id của JS. */
     int32_t wireId = 0;
     Status status = nsOutgoing(session, id, type, &wireId);
     if (status != OK) {
@@ -145,8 +145,8 @@ Status bridgeDispatch(NetSession *session, Client *client, const char *jsonText,
     }
     json_object_put(root);
 
-    /* Report a broken link now instead of one heartbeat later. The callback
-     * may free @p client, so it is not touched afterwards. */
+    /* Báo kết nối hỏng ngay thay vì đợi tới heartbeat sau. Callback có thể giải
+     * phóng @p client, nên sau đó không được chạm vào nó nữa. */
     if (status != OK && client != NULL && clientIsBroken(client) && gDisconnectCallback) {
         gDisconnectCallback(gDisconnectContext);
     }
@@ -164,6 +164,7 @@ char *bridgeFormatEmitScript(const Envelope *envelope) {
     json_object_object_add(root, "type",
                            json_object_new_string(envelope->type ? envelope->type : ""));
 
+    /* Token phiên không bao giờ tới JS: dựng payload mới bỏ khóa "token". */
     struct json_object *payloadToEmit = NULL;
     if (envelope->payload && json_object_is_type(envelope->payload, json_type_object)) {
         if (json_object_object_get(envelope->payload, "token")) {
@@ -208,6 +209,7 @@ static int hexValue(char character) {
     return -1;
 }
 
+/* Giải mã %XX trong URI; từ chối %XX hỏng và byte NUL. */
 static Status urlDecode(const char *source, char *destination, size_t destinationSize) {
     size_t written = 0;
     for (size_t i = 0; source[i] != '\0'; i++) {
@@ -222,7 +224,7 @@ static Status urlDecode(const char *source, char *destination, size_t destinatio
             }
             char decodedByte = (char)((highNibble << 4) | lowNibble);
             if (decodedByte == '\0') {
-                /* Reject null byte injection */
+                /* Byte NUL sẽ cắt ngắn đường dẫn khi mở file: từ chối. */
                 return BAD_REQUEST;
             }
             if (written + 1 >= destinationSize) return BAD_REQUEST;
@@ -260,12 +262,12 @@ Status bridgeResolvePath(const char *assetsDir, const char *uri, char *outPath,
         return BAD_REQUEST;
     }
 
-    /* Reject backslashes or absolute paths */
+    /* Từ chối dấu '\' và đường dẫn tuyệt đối. */
     if (strchr(decoded, '\\') != NULL || decoded[0] == '/') {
         return BAD_REQUEST;
     }
 
-    /* Check for path traversal components */
+    /* Từ chối ".." để trang không đi ngược ra ngoài thư mục giao diện. */
     if (strstr(decoded, "..") != NULL) {
         return BAD_REQUEST;
     }
@@ -355,24 +357,24 @@ void bridgeRegisterUriScheme(WebKitWebContext *context, const char *assetsDir) {
     gSchemeRegistered = true;
 }
 
-/* Texts for the ERROR replies the bridge makes itself, without the server. */
+/* Nội dung các ERROR mà bridge tự trả lời, không qua server (gửi nguyên cho JS). */
 #define DISCONNECTED_MESSAGE "Not connected to the server; the request was not sent"
 #define REJECTED_MESSAGE "Request rejected before reaching the server"
 
 typedef struct {
     WebKitWebView *webView;
     NetSession *session;
-    Client **clientSlot; /* host-owned; points at NULL while disconnected */
+    Client **clientSlot; /* do chương trình chính sở hữu; trỏ tới NULL khi mất kết nối */
 } BridgeState;
 
-/* Answer a request natively so JS settles it now instead of after its own
- * response timeout. */
+/* Native tự trả lời request để JS xử lý xong ngay, không phải đợi hết thời gian
+ * chờ phản hồi của chính nó. */
 static void emitRequestError(WebKitWebView *webView, int32_t jsId, const char *code,
                                const char *message)
 {
     struct json_object *payload = json_object_new_object();
     if (!payload) return;
-    /* Protocol: ERROR always carries both code and message, local ones too. */
+    /* Giao thức: ERROR luôn có cả code và message, kể cả ERROR tạo tại chỗ. */
     json_object_object_add(payload, "code", json_object_new_string(code));
     json_object_object_add(payload, "message", json_object_new_string(message));
     Envelope error = {1, jsId, "ERROR", payload};
@@ -398,12 +400,12 @@ static void onScriptMessageUno(WebKitUserContentManager *manager,
     Status status = bridgeDispatch(state->session, client, jsonText, strlen(jsonText), &jsId);
     g_free(jsonText);
 
-    /* Without a positive id JS has nothing to match an answer against. */
+    /* Không có id dương thì JS không có gì để ghép với câu trả lời. */
     if (status == OK || jsId <= 0) return;
 
-    /* Not connected (or still resuming, or the send just broke the link) is
-     * the reconnect case: the request is dropped, never queued, so it cannot
-     * be replayed later. */
+    /* Chưa kết nối (hoặc đang RESUME, hoặc lần gửi vừa làm hỏng kết nối) là
+     * trường hợp kết nối lại: request bị bỏ, không xếp hàng, nên không bao giờ
+     * bị gửi lại sau đó. */
     const char *code = statusCode(status);
     const char *message = REJECTED_MESSAGE;
     if (nsState(state->session) != NS_CONNECTED) {

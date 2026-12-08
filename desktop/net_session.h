@@ -8,13 +8,13 @@
 #include <stdint.h>
 
 /*
- * Native session state for the desktop host, kept free of GTK so it can be
- * unit tested. It owns the session token (never exposed to JS), translates JS
- * request ids into per-connection wire ids, and computes reconnect backoff.
+ * Trạng thái phiên phía native của desktop, không phụ thuộc GTK để test được.
+ * Nó giữ token phiên (không bao giờ đưa cho JS), đổi id request của JS sang wire
+ * id riêng của từng kết nối, và tính thời gian chờ (backoff) trước khi kết nối lại.
  */
 
 enum {
-    NS_MAX_PENDING = 256 /* in-flight requests awaiting a response */
+    NS_MAX_PENDING = 256 /* số request đang chờ phản hồi */
 };
 
 typedef enum { NS_DISCONNECTED, NS_CONNECTING, NS_RESUMING, NS_CONNECTED } NsState;
@@ -22,119 +22,115 @@ typedef enum { NS_FORWARD, NS_DROP } NsVerdict;
 typedef struct NetSession NetSession;
 
 /**
- * @brief Allocate a session in NS_DISCONNECTED with no token.
- * @return The new session (release with nsDestroy), or NULL on out of memory.
+ * @brief Cấp một phiên ở trạng thái NS_DISCONNECTED, chưa có token.
+ * @return Phiên mới (giải phóng bằng nsDestroy), hoặc NULL khi hết bộ nhớ.
  */
 NetSession *nsCreate(void);
 
 /**
- * @brief Wipe the token, then free the session.
- * @param[in] session Session to free; NULL is ignored.
+ * @brief Xóa trắng token rồi giải phóng phiên.
+ * @param[in] session Phiên cần giải phóng; NULL bị bỏ qua.
  */
 void nsDestroy(NetSession *session);
 
 /**
- * @brief Record that a new TCP connection is up.
+ * @brief Ghi nhận một kết nối TCP mới đã thông.
  *
- * Wire ids restart at 1 because the server enforces strictly increasing ids
- * per connection; pending requests of the old connection are forgotten.
- * State becomes NS_RESUMING when a token is
- * held (the host must then send RESUME via nsInternal), otherwise
- * NS_CONNECTED. The reconnect backoff is reset only on NS_CONNECTED; while
- * resuming it is kept until the RESUME answer (see nsIncoming).
- * @param[in,out] session Session; NULL is ignored.
+ * Wire id bắt đầu lại từ 1 vì server đòi id tăng dần trong mỗi kết nối; các
+ * request đang chờ của kết nối cũ bị quên. Trạng thái thành NS_RESUMING khi đang
+ * giữ token (chương trình chính phải gửi RESUME qua nsInternal), ngược lại là
+ * NS_CONNECTED. Backoff chỉ được đặt lại khi tới NS_CONNECTED; trong lúc RESUME
+ * nó được giữ tới khi có trả lời (xem nsIncoming).
+ * @param[in,out] session Phiên; NULL bị bỏ qua.
  */
 void nsOnConnected(NetSession *session);
 
 /**
- * @brief Record that the TCP connection dropped.
+ * @brief Ghi nhận kết nối TCP đã mất.
  *
- * Pending requests are forgotten (their responses can never arrive); the
- * token is kept so the next connection can RESUME.
- * @param[in,out] session Session; NULL is ignored.
+ * Các request đang chờ bị quên (phản hồi của chúng không bao giờ tới); token được
+ * giữ để kết nối sau RESUME được.
+ * @param[in,out] session Phiên; NULL bị bỏ qua.
  */
 void nsOnDisconnected(NetSession *session);
 
 /**
- * @brief Current connection state.
- * @param[in] session Session.
- * @return The state; NS_DISCONNECTED when @p session is NULL.
+ * @brief Trạng thái kết nối hiện tại.
+ * @param[in] session Phiên.
+ * @return Trạng thái; NS_DISCONNECTED khi @p session là NULL.
  */
 NsState nsState(const NetSession *session);
 
 /**
- * @brief Allocate a wire id for a request coming from JS.
- * @param[in,out] session Session.
- * @param[in] jsId Id the JS side chose (> 0); echoed back by nsIncoming.
- * @param[in] type Request type; LOGIN/LOGOUT responses update the token.
- * @param[out] wireId Id to put on the wire envelope.
- * @return OK when the request was registered;
- *         BAD_REQUEST when an argument is NULL, @p jsId <= 0 (0 marks
- *         pushes) or @p type is "RESUME"
- *         (only the native side may resume, since JS never sees the token);
- *         BUSY when the state is not NS_CONNECTED, all NS_MAX_PENDING slots
- *         are in use, or the connection ran out of wire ids.
+ * @brief Cấp wire id cho một request đến từ JS.
+ * @param[in,out] session Phiên.
+ * @param[in] jsId Id phía JS chọn (> 0); nsIncoming trả lại id này kèm phản hồi.
+ * @param[in] type Loại request; phản hồi LOGIN/LOGOUT sẽ cập nhật token.
+ * @param[out] wireId Id ghi vào envelope gửi đi.
+ * @return OK khi đã ghi nhận request;
+ *         BAD_REQUEST khi một đối số là NULL, @p jsId <= 0 (0 dành cho push)
+ *         hoặc @p type là "RESUME" (chỉ native được RESUME vì JS không thấy token);
+ *         BUSY khi trạng thái không phải NS_CONNECTED, cả NS_MAX_PENDING chỗ đều
+ *         đang dùng, hoặc kết nối đã hết wire id.
  */
 Status nsOutgoing(NetSession *session, int32_t jsId, const char *type, int32_t *wireId);
 
 /**
- * @brief Allocate a wire id for a request the native side sends itself.
+ * @brief Cấp wire id cho request do chính native gửi.
  *
- * The response to this id is consumed natively and never forwarded to JS.
- * @param[in,out] session Session.
- * @param[in] type "PING" or "RESUME"; a RESUME response completes resuming.
- * @return The wire id (> 0), or 0 when nothing may be sent: NULL argument,
- *         NS_DISCONNECTED/NS_CONNECTING, table full, or ids exhausted.
+ * Phản hồi của id này được native tự đọc, không bao giờ chuyển cho JS.
+ * @param[in,out] session Phiên.
+ * @param[in] type "PING" hoặc "RESUME"; phản hồi RESUME kết thúc việc resume.
+ * @return Wire id (> 0), hoặc 0 khi không được gửi gì: đối số NULL, đang
+ *         NS_DISCONNECTED/NS_CONNECTING, bảng đầy, hoặc hết id.
  */
 int32_t nsInternal(NetSession *session, const char *type);
 
 /**
- * @brief Classify an envelope received from the server.
+ * @brief Phân loại một envelope nhận từ server.
  *
- * Pushes (id 0) are forwarded with jsId 0. A response to a JS request is
- * forwarded with the original JS id; LOGIN OK stores payload.token and
- * LOGOUT OK clears it. A response to a native request or an unknown id is
- * dropped. A RESUME OK moves to NS_CONNECTED; a RESUME failure also moves to
- * NS_CONNECTED but clears the token, because the server no longer knows it.
- * Either answer resets the reconnect backoff.
- * @param[in,out] session Session.
- * @param[in] envelope Received envelope; not retained.
- * @param[out] jsId JS id to emit with (0 for pushes and dropped frames).
- * @param[out] outConnState Set to a new json_object owned by the caller
- *             (release with json_object_put) when the host must emit a
- *             connection-state event: {status:"connected", me} after RESUME
- *             OK, {status:"connected", sessionExpired:true} after a RESUME
- *             failure. Set to NULL when there is nothing to emit. May be NULL.
- * @return NS_FORWARD when the host must emit @p envelope to JS with @p jsId;
- *         NS_DROP when it must not.
+ * Push (id 0) được chuyển tiếp với jsId 0. Phản hồi cho request của JS được
+ * chuyển tiếp với id gốc của JS; LOGIN OK lưu payload.token còn LOGOUT OK xóa
+ * token. Phản hồi cho request native hoặc id lạ bị bỏ. RESUME OK chuyển sang
+ * NS_CONNECTED; RESUME lỗi cũng chuyển sang NS_CONNECTED nhưng xóa token vì
+ * server không còn nhớ nó. Cả hai trường hợp đều đặt lại backoff.
+ * @param[in,out] session Phiên.
+ * @param[in] envelope Envelope vừa nhận; hàm không giữ lại.
+ * @param[out] jsId Id JS dùng khi phát cho JS (0 với push và frame bị bỏ).
+ * @param[out] outConnState Nhận một json_object mới do bên gọi sở hữu (giải phóng
+ *             bằng json_object_put) khi chương trình chính phải phát sự kiện
+ *             trạng thái kết nối: {status:"connected", me} sau RESUME OK,
+ *             {status:"connected", sessionExpired:true} sau RESUME lỗi. Đặt NULL
+ *             khi không có gì để phát. Được phép NULL.
+ * @return NS_FORWARD khi phải phát @p envelope cho JS với @p jsId; NS_DROP khi không.
  */
 NsVerdict nsIncoming(NetSession *session, const Envelope *envelope, int32_t *jsId,
                       json_object **outConnState);
 
 /**
- * @brief Whether a session token is held.
- * @param[in] session Session.
- * @return true when a token from LOGIN is held; false otherwise or for NULL.
+ * @brief Phiên có đang giữ token hay không.
+ * @param[in] session Phiên.
+ * @return true khi đang giữ token từ LOGIN; false khi không có hoặc @p session NULL.
  */
 bool nsHasToken(const NetSession *session);
 
 /**
- * @brief The held token, for building the native RESUME request only.
- * @param[in] session Session.
- * @return The token string owned by the session; its storage is wiped (not
- *         freed) by the next LOGIN/LOGOUT/RESUME failure and freed by
- *         nsDestroy. NULL when no token is held.
+ * @brief Token đang giữ, chỉ để dựng request RESUME phía native.
+ * @param[in] session Phiên.
+ * @return Chuỗi token do phiên sở hữu; vùng nhớ bị xóa trắng (không giải phóng)
+ *         ở lần LOGIN/LOGOUT/RESUME lỗi tiếp theo và được giải phóng bởi
+ *         nsDestroy. NULL khi không giữ token.
  */
 const char *nsToken(const NetSession *session);
 
 /**
- * @brief Delay before the next reconnect attempt.
+ * @brief Thời gian chờ trước lần kết nối lại tiếp theo.
  *
- * Doubles on each call so a down server is not hammered, capped so the user
- * is not left waiting long once it is back. It resets when the session
- * reaches NS_CONNECTED (connect without a token, or a RESUME answer).
- * @param[in,out] session Session.
- * @return 1000, 2000, 4000, 8000, 8000, ... milliseconds; 0 when @p session is NULL.
+ * Mỗi lần gọi gấp đôi để không dồn dập vào server đang chết, có trần để người
+ * dùng không phải chờ lâu khi server sống lại. Đặt lại khi phiên tới NS_CONNECTED
+ * (kết nối không có token, hoặc có trả lời RESUME).
+ * @param[in,out] session Phiên.
+ * @return 1000, 2000, 4000, 8000, 8000, ... mili giây; 0 khi @p session là NULL.
  */
 uint32_t nsNextBackoffMs(NetSession *session);
 
