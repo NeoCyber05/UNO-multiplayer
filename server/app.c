@@ -49,7 +49,12 @@ enum {
     /* Giới hạn thời gian chờ poll để lượt và bot vẫn chạy khi mạng im lặng. */
     POLL_TIMEOUT_MS = 50,
     /* Bộ đệm riêng cho frame lỗi khi không thể cấp ô kết nối. */
-    SERVER_FULL_FRAME_SIZE = 256
+    SERVER_FULL_FRAME_SIZE = 256,
+    /* Vị trí cố định trong mảng pollfd: ô 0 là socket lắng nghe (như slide
+     * Lec06), ô 1 là pipe báo kết quả xác thực, client bắt đầu từ ô 2. */
+    LISTEN_POLL_INDEX = 0,
+    AUTH_PIPE_POLL_INDEX = 1,
+    FIRST_CLIENT_POLL_INDEX = 2
 };
 
 /* Mỗi kết nối hồi 30 token/giây để chặn gửi liên tục quá hạn mức. */
@@ -713,6 +718,173 @@ static void sweepIdleConnections(App *app, uint64_t nowMs) {
     }
 }
 
+/* ------------------------------------------------------------------------ */
+/* Vòng lặp poll() (slide Lec06)                                             */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * @brief Điền mảng pollfd cho một vòng poll().
+ *
+ * Ô LISTEN_POLL_INDEX là socket lắng nghe, ô AUTH_PIPE_POLL_INDEX là đầu đọc
+ * pipe xác thực, từ FIRST_CLIENT_POLL_INDEX trở đi mỗi ô là một client đang mở.
+ * Slide giữ mảng cố định và đặt fd = -1 cho ô trống; ở đây mảng được dựng lại
+ * mỗi vòng vì events của từng client thay đổi: chỉ chờ POLLOUT khi còn byte tồn.
+ *
+ * @param[out] slotByPollIndex Với mỗi ô client, chỉ số slot tương ứng trong app->slots.
+ * @return Số ô đã điền.
+ */
+static int buildPollSet(const App *app, struct pollfd pollFds[], int slotByPollIndex[]) {
+    pollFds[LISTEN_POLL_INDEX].fd = app->listenFd;
+    pollFds[LISTEN_POLL_INDEX].events = POLLIN;
+    pollFds[LISTEN_POLL_INDEX].revents = 0;
+
+    pollFds[AUTH_PIPE_POLL_INDEX].fd = app->authPipeRead;
+    pollFds[AUTH_PIPE_POLL_INDEX].events = (app->authPipeRead >= 0) ? POLLIN : 0;
+    pollFds[AUTH_PIPE_POLL_INDEX].revents = 0;
+
+    int pollCount = FIRST_CLIENT_POLL_INDEX;
+    for (int i = 0; i < APP_MAX_CONNS; i++) {
+        const AppConnSlot *slot = &app->slots[i];
+        if (!slot->active || slot->conn.fd < 0) continue;
+        pollFds[pollCount].fd = slot->conn.fd;
+        pollFds[pollCount].events = POLLIN;
+        /* Chỉ chờ POLLOUT khi có byte tồn để socket rảnh không đánh thức poll. */
+        if (slot->conn.outLen > slot->conn.outPos) pollFds[pollCount].events |= POLLOUT;
+        pollFds[pollCount].revents = 0;
+        slotByPollIndex[pollCount] = i;
+        pollCount++;
+    }
+    return pollCount;
+}
+
+/* Chỉ số slot trống đầu tiên, hoặc -1 khi server đã đủ APP_MAX_CONNS kết nối. */
+static int findFreeSlot(const App *app) {
+    for (int i = 0; i < APP_MAX_CONNS; i++) {
+        if (!app->slots[i].active) return i;
+    }
+    return -1;
+}
+
+/* Gắn socket vừa accept() vào một slot trống và đặt lại trạng thái của slot. */
+static void openSlot(App *app, int slotIndex, int connectionSocket,
+                     const struct sockaddr_in *clientAddress) {
+    AppConnSlot *slot = &app->slots[slotIndex];
+    slot->active = true;
+    slot->generation++;
+    /* Đổi địa chỉ sang chuỗi (inet_ntop, slide Lec03) để áp hạn mức xác thực theo IP. */
+    inet_ntop(AF_INET, &clientAddress->sin_addr, slot->clientIp, sizeof(slot->clientIp));
+    slot->rateLastMs = appNowMs();
+    slot->rateTokens = RATE_BURST_TOKENS;
+    slot->lastRequestId = 0;
+    /* Cho kết nối mới đủ một khoảng heartbeat để gửi frame đầu tiên. */
+    slot->lastFrameMs = slot->rateLastMs;
+    /* Socket không chuyển được sang non-blocking sẽ làm treo vòng poll,
+     * nên đóng ngay thay vì phục vụ nó. */
+    if (connInit(&slot->conn, connectionSocket, (uint32_t)slotIndex, slot->generation) != OK) {
+        appCloseSlot(app, slotIndex);
+    }
+}
+
+/**
+ * @brief Nhận mọi kết nối đang chờ trên socket lắng nghe.
+ *
+ * Slide gọi accept() một lần mỗi khi poll() báo POLLIN. Ở đây socket lắng nghe
+ * là non-blocking nên có thể lặp accept() tới khi gặp EAGAIN: nhận hết hàng chờ
+ * trong một lượt mà không sợ bị treo.
+ */
+static void acceptNewClients(App *app) {
+    while (1) {
+        struct sockaddr_in clientAddress;
+        socklen_t clientAddressLength = sizeof(clientAddress);
+        int connectionSocket = accept(app->listenFd, (struct sockaddr *)&clientAddress,
+                                      &clientAddressLength);
+        if (connectionSocket < 0) {
+            /* Tín hiệu cắt ngang accept(): gọi lại (slide Lec05, EINTR). */
+            if (errno == EINTR) continue;
+            /* EAGAIN hoặc EWOULDBLOCK báo hàng chờ hiện đã cạn. */
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return;
+            /* Lỗi khác kết thúc đợt nhận này để vòng poll tiếp tục phục vụ
+             * các socket đang hoạt động. */
+            return;
+        }
+
+        int slotIndex = findFreeSlot(app);
+        if (slotIndex < 0) {
+            /* Hàm tự ghi lỗi và đóng socket để vòng nhận vẫn tiếp tục. */
+            (void)appRejectConnection(connectionSocket);
+            continue;
+        }
+        openSlot(app, slotIndex, connectionSocket, &clientAddress);
+    }
+}
+
+/**
+ * @brief Xử lý các sự kiện mà poll() báo cho một client.
+ *
+ * Thứ tự: gửi phần còn tồn (POLLOUT) → đọc dữ liệu mới (POLLIN) → đóng khi
+ * socket lỗi hoặc đầu kia đã ngắt (POLLERR/POLLHUP/POLLNVAL).
+ */
+static void serveClient(App *app, int slotIndex, short revents) {
+    AppConnSlot *slot = &app->slots[slotIndex];
+    if (revents == 0 || !slot->active) return;
+
+    /* Gửi phần còn tồn trước khi đọc, để nhường chỗ cho phản hồi mới. */
+    if (revents & POLLOUT) {
+        Status ioStatus = connFlush(&slot->conn);
+        if (ioStatus != OK || slot->conn.closing) {
+            appCloseSlot(app, slotIndex);
+            return;
+        }
+    }
+
+    /* TCP có thể chia một frame thành nhiều lần recv(). connRead ghép
+     * đủ frame rồi mới gọi onFrame và báo lỗi khi đầu kia đóng. */
+    if (revents & POLLIN) {
+        FrameContext context = {app, (uint32_t)slotIndex, slot->generation};
+        Status ioStatus = connRead(&slot->conn, onFrame, &context);
+        if (ioStatus != OK || slot->conn.closing) {
+            appCloseSlot(app, slotIndex);
+            return;
+        }
+    }
+
+    /* Đóng socket lỗi hoặc đã ngắt và thu hồi ô kết nối. */
+    if (revents & (POLLERR | POLLHUP | POLLNVAL)) appCloseSlot(app, slotIndex);
+}
+
+/* Những push phát sinh giữa vòng có thể đánh dấu client chậm để đóng ngay. */
+static void closeMarkedSlots(App *app) {
+    for (int i = 0; i < APP_MAX_CONNS; i++) {
+        if (app->slots[i].active && app->slots[i].conn.closing) appCloseSlot(app, i);
+    }
+}
+
+/**
+ * @brief Mở cơ sở dữ liệu và bộ điều phối trận sau khi appInit thành công.
+ *
+ * Kiểm thử có thể gán sẵn app->store trước khi gọi, nên chỉ mở khi còn NULL.
+ *
+ * @return OK; mã lỗi của storeOpen; hoặc BUSY khi không tạo được bộ điều phối.
+ */
+static Status startServices(App *app, int heartbeatMs) {
+    if (heartbeatMs > 0) app->heartbeatMs = heartbeatMs;
+
+    if (!app->store) {
+        Status status = storeOpen(&app->store, app->dbPath);
+        if (status != OK) {
+            fprintf(stderr, "Failed to open database at %s (error %d)\n", app->dbPath, status);
+            return status;
+        }
+    }
+
+    app->matches = matchesCreate(app->store, onMatchPush, onMatchEnded, app);
+    if (!app->matches) {
+        fprintf(stderr, "Failed to create match coordinator\n");
+        return BUSY;
+    }
+    return OK;
+}
+
 int appRun(const char *bindIp, uint16_t port, const char *dbPath, int authLimit,
             int heartbeatMs) {
     App *app = calloc(1, sizeof(App));
@@ -720,175 +892,44 @@ int appRun(const char *bindIp, uint16_t port, const char *dbPath, int authLimit,
         fprintf(stderr, "Failed to allocate App memory\n");
         return 1;
     }
-
     Status status = appInit(app, bindIp, port, dbPath, authLimit);
+    if (status != OK) fprintf(stderr, "Failed to initialize server (error %d)\n", status);
+    if (status == OK) status = startServices(app, heartbeatMs);
     if (status != OK) {
-        fprintf(stderr, "Failed to initialize server (error %d)\n", status);
         appCleanup(app);
         free(app);
         return 1;
     }
-    if (heartbeatMs > 0) app->heartbeatMs = heartbeatMs;
-
-    if (!app->store) {
-        status = storeOpen(&app->store, app->dbPath);
-        if (status != OK) {
-            fprintf(stderr, "Failed to open database at %s (error %d)\n", app->dbPath, status);
-            appCleanup(app);
-            free(app);
-            return 1;
-        }
-    }
-
-    app->matches = matchesCreate(app->store, onMatchPush, onMatchEnded, app);
-    if (!app->matches) {
-        fprintf(stderr, "Failed to create match coordinator\n");
-        appCleanup(app);
-        free(app);
-        return 1;
-    }
-
     printf("PORT %u\n", app->boundPort);
     fflush(stdout);
 
-    struct pollfd pollFds[2 + APP_MAX_CONNS];
-    int slotByPollIndex[2 + APP_MAX_CONNS];
-
+    struct pollfd pollFds[FIRST_CLIENT_POLL_INDEX + APP_MAX_CONNS];
+    int slotByPollIndex[FIRST_CLIENT_POLL_INDEX + APP_MAX_CONNS];
     while (app->running && !gStopRequested) {
-        /* Chạy bộ đếm lượt và bot theo thời gian, kể cả khi không có dữ liệu mạng. */
+        // Bước 1. Lượt chơi, bot và hàng chờ chạy theo thời gian, kể cả khi mạng im lặng.
         uint64_t tickMs = appNowMs();
         matchesTick(app->matches, tickMs);
-        /* Hàng chờ thử mở lại trận bị lỗi và loại người đã rời phiên. */
         queueTick(app, tickMs);
 
-        pollFds[0].fd = app->listenFd;
-        pollFds[0].events = POLLIN;
-        pollFds[0].revents = 0;
-
-        pollFds[1].fd = app->authPipeRead;
-        pollFds[1].events = (app->authPipeRead >= 0) ? POLLIN : 0;
-        pollFds[1].revents = 0;
-
-        int pollCount = 2;
-
-        for (int i = 0; i < APP_MAX_CONNS; i++) {
-            if (app->slots[i].active && app->slots[i].conn.fd >= 0) {
-                pollFds[pollCount].fd = app->slots[i].conn.fd;
-                pollFds[pollCount].events = POLLIN;
-                /* Chỉ chờ POLLOUT khi có byte tồn để socket rảnh không đánh thức poll. */
-                if (app->slots[i].conn.outLen > app->slots[i].conn.outPos) {
-                    pollFds[pollCount].events |= POLLOUT;
-                }
-                pollFds[pollCount].revents = 0;
-                slotByPollIndex[pollCount] = i;
-                pollCount++;
-            }
-        }
-
-        int readyCount = poll(pollFds, pollCount, POLL_TIMEOUT_MS);
-        if (readyCount < 0) {
+        // Bước 2. Chờ sự kiện trên mọi fd, tối đa POLL_TIMEOUT_MS.
+        int pollCount = buildPollSet(app, pollFds, slotByPollIndex);
+        if (poll(pollFds, pollCount, POLL_TIMEOUT_MS) < 0) {
             /* EINTR quay lại đầu vòng để kiểm tra cờ dừng do tín hiệu đặt. */
             if (errno == EINTR) continue;
+            perror("poll");
             break;
         }
-
-        /* Áp dụng kết quả xác thực đã sẵn sàng trước khi xử lý lệnh mới của client. */
-        if (pollFds[1].revents & (POLLIN | POLLERR | POLLHUP)) {
-            authDrain(app);
-        }
-
+        // Bước 3. Áp dụng kết quả xác thực trước khi xử lý lệnh mới của client.
+        if (pollFds[AUTH_PIPE_POLL_INDEX].revents & (POLLIN | POLLERR | POLLHUP)) authDrain(app);
         // Bước 4. Nhận hết kết nối đang chờ trên socket lắng nghe.
-        if (pollFds[0].revents & POLLIN) {
-            while (1) {
-                struct sockaddr_in clientAddress;
-                socklen_t clientAddressLength = sizeof(clientAddress);
-                int connectionSocket = accept(app->listenFd, (struct sockaddr *)&clientAddress,
-                                              &clientAddressLength);
-                if (connectionSocket < 0) {
-                    if (errno == EINTR) continue;
-                    /* EAGAIN hoặc EWOULDBLOCK báo hàng chờ hiện đã cạn. */
-                    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-                    /* Lỗi khác kết thúc đợt nhận này để vòng poll tiếp tục phục vụ
-                     * các socket đang hoạt động. */
-                    break;
-                }
-
-                int freeSlot = -1;
-                for (int i = 0; i < APP_MAX_CONNS; i++) {
-                    if (!app->slots[i].active) {
-                        freeSlot = i;
-                        break;
-                    }
-                }
-
-                if (freeSlot < 0) {
-                    /* Hàm tự ghi lỗi và đóng socket để vòng nhận vẫn tiếp tục. */
-                    (void)appRejectConnection(connectionSocket);
-                    continue;
-                }
-
-                AppConnSlot *slot = &app->slots[freeSlot];
-                slot->active = true;
-                slot->generation++;
-                /* Đổi địa chỉ sang chuỗi để áp hạn mức xác thực theo IP. */
-                inet_ntop(AF_INET, &clientAddress.sin_addr, slot->clientIp,
-                          sizeof(slot->clientIp));
-                slot->rateLastMs = appNowMs();
-                slot->rateTokens = RATE_BURST_TOKENS;
-                slot->lastRequestId = 0;
-                /* Cho kết nối mới đủ một khoảng heartbeat để gửi frame đầu tiên. */
-                slot->lastFrameMs = slot->rateLastMs;
-                /* Socket không chuyển được sang non-blocking sẽ làm treo vòng poll,
-                 * nên đóng ngay thay vì phục vụ nó. */
-                if (connInit(&slot->conn, connectionSocket, (uint32_t)freeSlot,
-                             slot->generation) != OK) {
-                    appCloseSlot(app, freeSlot);
-                }
-            }
+        if (pollFds[LISTEN_POLL_INDEX].revents & POLLIN) acceptNewClients(app);
+        // Bước 5. Phục vụ từng client có sự kiện.
+        for (int k = FIRST_CLIENT_POLL_INDEX; k < pollCount; k++) {
+            serveClient(app, slotByPollIndex[k], pollFds[k].revents);
         }
-
-        for (int k = 2; k < pollCount; k++) {
-            int slotIndex = slotByPollIndex[k];
-            AppConnSlot *slot = &app->slots[slotIndex];
-            if (!slot->active) continue;
-
-            // Bước 5. Gửi phần còn tồn trước khi đọc, để nhường chỗ cho phản hồi mới.
-            if (pollFds[k].revents & POLLOUT) {
-                Status ioStatus = connFlush(&slot->conn);
-                if (ioStatus != OK || slot->conn.closing) {
-                    appCloseSlot(app, slotIndex);
-                    continue;
-                }
-            }
-
-            /* TCP có thể chia một frame thành nhiều lần recv(). connRead ghép
-             * đủ frame rồi mới gọi onFrame và báo lỗi khi đầu kia đóng. */
-            if (pollFds[k].revents & POLLIN) {
-                FrameContext context = {app, (uint32_t)slotIndex, slot->generation};
-                Status ioStatus = connRead(&slot->conn, onFrame, &context);
-                if (ioStatus != OK || slot->conn.closing) {
-                    appCloseSlot(app, slotIndex);
-                    continue;
-                }
-            }
-
-            // Bước 6. Đóng socket lỗi hoặc đã ngắt và thu hồi ô kết nối.
-            if (pollFds[k].revents & (POLLERR | POLLHUP | POLLNVAL)) {
-                appCloseSlot(app, slotIndex);
-                continue;
-            }
-        }
-
-        /* Lấy thêm kết quả xác thực hoàn tất trong lúc xử lý I/O của client. */
+        // Bước 6. Lấy thêm kết quả xác thực, đóng client bị đánh dấu hoặc quá hạn heartbeat.
         authDrain(app);
-
-        /* Những push phát sinh giữa vòng có thể đánh dấu client chậm để đóng ngay. */
-        for (int i = 0; i < APP_MAX_CONNS; i++) {
-            if (app->slots[i].active && app->slots[i].conn.closing) {
-                appCloseSlot(app, i);
-            }
-        }
-
+        closeMarkedSlots(app);
         sweepIdleConnections(app, appNowMs());
     }
 
