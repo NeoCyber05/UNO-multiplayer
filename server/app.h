@@ -13,8 +13,8 @@ enum {
     APP_MATCH_RECORDS = 32
 };
 
-/* Callback kết thúc chỉ mang mã phòng. Giữ danh sách tài khoản ở đây để
- * biết cần cập nhật trạng thái hiện diện của ai sau trận. */
+/* Callback kết thúc trận chỉ mang mã phòng. dispatch.c giữ danh sách tài khoản
+ * ở đây để biết cần cập nhật trạng thái hiện diện của ai sau trận. */
 typedef struct {
     bool active;
     char roomId[sizeof(((RoomStart *)0)->roomId)];
@@ -56,7 +56,7 @@ struct App {
     Matches *matches;
     int heartbeatMs;
     AppMatchRecord matchRecords[APP_MATCH_RECORDS];
-    /* Chỉ có giá trị khi appUserLeave chạy để callback hủy trận bỏ qua
+    /* Chỉ có giá trị khi appUserLeave chạy, để dispatchMatchEnded bỏ qua
      * thông báo trùng cho tài khoản sắp ngắt phiên. */
     UserId leavingUser;
 };

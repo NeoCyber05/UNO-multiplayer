@@ -6,6 +6,14 @@ import unittest
 from tests.integration.helpers import ServerProcess, WireClient
 
 class TestTransport(unittest.TestCase):
+    def test_unknown_type_keeps_connection(self):
+        with ServerProcess() as server:
+            with WireClient("127.0.0.1", server.port) as client:
+                resp = client.request("NOT_A_COMMAND", {})
+                self.assertEqual(resp["type"], "ERROR")
+                self.assertEqual(resp["payload"]["code"], "BAD_REQUEST")
+                self.assertEqual(client.request("PING", {})["type"], "OK")
+
     def test_concurrent_clients(self):
         with ServerProcess() as server:
             clients = [WireClient("127.0.0.1", server.port) for _ in range(8)]

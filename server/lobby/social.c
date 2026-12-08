@@ -441,3 +441,40 @@ Status socialHandle(App *app, ConnId conn, const Envelope *envelope) {
     replyStatus(&request, BAD_REQUEST);
     return OK;
 }
+
+/* ----------------------- Theo dõi presence quanh lệnh ----------------------- */
+
+void socialWatchAdd(App *app, PresenceWatch *watch, UserId user) {
+    if (user == 0 || watch->count >= PRESENCE_WATCH_MAX) return;
+    for (size_t index = 0; index < watch->count; index++) {
+        if (watch->users[index] == user) return;
+    }
+    watch->users[watch->count] = user;
+    watch->before[watch->count] = socialPresenceOf(app, user);
+    watch->count++;
+}
+
+void socialWatchBegin(App *app, PresenceWatch *watch, UserId actor) {
+    memset(watch, 0, sizeof *watch);
+    socialWatchAdd(app, watch, actor);
+    const Room *room = roomsFindByUser(app->rooms, actor);
+    for (int seat = 0; room && seat < ROOM_MAX_SEATS; seat++) {
+        if (room->seats[seat].occupied && !room->seats[seat].isBot) {
+            socialWatchAdd(app, watch, room->seats[seat].userId);
+        }
+    }
+    const Party *party = partyFindByUser(app->rooms, actor);
+    for (size_t member = 0; party && member < party->memberCount; member++) {
+        socialWatchAdd(app, watch, party->members[member]);
+    }
+}
+
+void socialWatchEnd(App *app, const PresenceWatch *watch) {
+    for (size_t index = 0; index < watch->count; index++) {
+        Presence now = socialPresenceOf(app, watch->users[index]);
+        /* dispatchMatchStart đã báo in_match cho bạn bè, bỏ qua để tránh gửi trùng. */
+        if (now != watch->before[index] && now != PRESENCE_IN_MATCH) {
+            socialPresence(app, watch->users[index]);
+        }
+    }
+}

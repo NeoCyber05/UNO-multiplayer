@@ -10,6 +10,18 @@
  * tự khai. */
 typedef enum { PRESENCE_OFFLINE, PRESENCE_IDLE, PRESENCE_ONLINE, PRESENCE_IN_MATCH } Presence;
 
+enum {
+    /* Chỗ cho người ra lệnh, người trong phòng, thành viên nhóm và người mời. */
+    PRESENCE_WATCH_MAX = 1 + ROOM_MAX_SEATS + PARTY_MAX_MEMBERS + 1
+};
+
+/* Chụp presence trước một lệnh để sau lệnh chỉ báo cho bạn bè khi có thay đổi. */
+typedef struct {
+    UserId users[PRESENCE_WATCH_MAX];
+    Presence before[PRESENCE_WATCH_MAX];
+    size_t count;
+} PresenceWatch;
+
 /**
  * @brief Suy ra presence của user từ trạng thái server.
  * @param[in] app Trạng thái server do vòng poll sở hữu.
@@ -51,6 +63,32 @@ bool socialParseTag(const char *tag, UserId *outUserId);
  *         số NULL.
  */
 Status socialHandle(App *app, ConnId conn, const Envelope *envelope);
+
+/**
+ * @brief Bắt đầu theo dõi presence quanh một lệnh phòng, hàng chờ hoặc lúc rời phiên.
+ *
+ * Xóa @p watch rồi chụp presence của @p actor, những người (không phải bot) đang
+ * ngồi cùng phòng và thành viên nhóm của actor: họ có thể đổi trạng thái khi phòng
+ * đổi thành viên, nhóm giải tán hoặc vào hàng chờ.
+ * @param[in] app Trạng thái server do vòng poll sở hữu.
+ * @param[out] watch Bản chụp cần khởi tạo.
+ * @param[in] actor Tài khoản ra lệnh.
+ */
+void socialWatchBegin(App *app, PresenceWatch *watch, UserId actor);
+
+/**
+ * @brief Thêm một tài khoản vào bản chụp, ví dụ người mời khi INVITE_REPLY.
+ *
+ * Bỏ qua mã 0, tài khoản đã có trong bản chụp, hoặc khi bản chụp đã đầy.
+ */
+void socialWatchAdd(App *app, PresenceWatch *watch, UserId user);
+
+/**
+ * @brief So presence hiện tại với bản chụp và push FRIEND_STATE cho ai đã đổi.
+ *
+ * Bỏ qua người vừa chuyển sang in_match vì dispatchMatchStart đã báo khi trận bắt đầu.
+ */
+void socialWatchEnd(App *app, const PresenceWatch *watch);
 
 /**
  * @brief Push FRIEND_STATE mới cho user và cho từng người bạn đã chấp nhận đang online.

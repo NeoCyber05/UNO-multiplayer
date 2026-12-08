@@ -2,6 +2,7 @@
 #include "app.h"
 #include "server/auth/accounts.h"
 #include "server/auth/auth_worker.h"
+#include "server/dispatch.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
 #include "server/lobby/rooms.h"
@@ -60,33 +61,6 @@ enum {
 /* Mỗi kết nối hồi 30 token/giây để chặn gửi liên tục quá hạn mức. */
 static const double RATE_TOKENS_PER_MS = 0.03;
 static const double RATE_BURST_TOKENS = 60.0;
-
-/* Các lệnh trận được xử lý với danh tính lấy từ phiên đã xác thực. */
-static const char *const MATCH_COMMANDS[] = {
-    "PLAY", "DRAW", "PASS", "SAY_UNO", "DRAFT_PICK", "MATCH_LEAVE", "CHAT"
-};
-
-static const char *const ROOM_COMMANDS[] = {
-    "ROOM_CREATE", "ROOM_JOIN", "ROOM_LEAVE", "ROOM_BOT", "ROOM_KICK", "ROOM_MODE",
-    "ROOM_START", "INVITE_SEND", "INVITE_REPLY", "PARTY_LEAVE"
-};
-
-static const char *const SOCIAL_COMMANDS[] = {
-    "FRIEND_LIST", "FRIEND_REQUEST", "FRIEND_REPLY", "PROFILE_GET", "PROFILE_UPDATE",
-    "LEADERBOARD_GET", "LOBBY_GET"
-};
-
-enum {
-    /* Chỗ cho người ra lệnh, người trong phòng, thành viên nhóm và người mời. */
-    PRESENCE_WATCH_MAX = 1 + ROOM_MAX_SEATS + PARTY_MAX_MEMBERS + 1
-};
-
-/* Chụp trạng thái trước lệnh để chỉ báo cho bạn bè khi có thay đổi. */
-typedef struct {
-    UserId users[PRESENCE_WATCH_MAX];
-    Presence before[PRESENCE_WATCH_MAX];
-    size_t count;
-} PresenceWatch;
 
 uint64_t appNowMs(void) {
     struct timespec now;
@@ -165,162 +139,6 @@ void appReplyOk(App *app, ConnId conn, int32_t id, json_object *payload) {
     (void)sendEnvelope(slot, &reply);
 }
 
-static void onMatchPush(void *context, UserId userId, const char *type,
-                           json_object *payload) {
-    /* Ghế mất kết nối nhận lại trạng thái hiện tại qua RESUME. */
-    (void)appPush((App *)context, userId, type, payload);
-}
-
-static bool recordInMatch(const App *app, const AppMatchRecord *record) {
-    for (int seat = 0; seat < ROOM_MAX_SEATS; seat++) {
-        if (matchesContains(app->matches, record->users[seat])) return true;
-    }
-    return false;
-}
-
-static void recordMatch(App *app, const RoomStart *roomStart) {
-    AppMatchRecord *slot = NULL;
-    for (int index = 0; index < APP_MATCH_RECORDS && !slot; index++) {
-        if (!app->matchRecords[index].active) slot = &app->matchRecords[index];
-    }
-    /* Nếu hết bản ghi trống, có thể dùng lại bản ghi của trận đã kết thúc. */
-    for (int index = 0; index < APP_MATCH_RECORDS && !slot; index++) {
-        if (!recordInMatch(app, &app->matchRecords[index])) {
-            slot = &app->matchRecords[index];
-        }
-    }
-    if (!slot) return;
-    memset(slot, 0, sizeof *slot);
-    slot->active = true;
-    memcpy(slot->roomId, roomStart->roomId, sizeof slot->roomId);
-    for (int seat = 0; seat < ROOM_MAX_SEATS; seat++) {
-        if (!roomStart->players[seat].isBot) slot->users[seat] = roomStart->players[seat].userId;
-    }
-}
-
-static void onMatchEnded(void *context, const char *roomId) {
-    App *app = (App *)context;
-    /* Bộ điều phối đã nhả trận để các thành viên có thể vào phòng ngay. */
-    roomsMatchEnded(app, roomId);
-    for (int index = 0; index < APP_MATCH_RECORDS; index++) {
-        AppMatchRecord *record = &app->matchRecords[index];
-        /* Giữ bản ghi còn tài khoản trong trận vì mã phòng có thể được tái sử dụng. */
-        if (!record->active || strcmp(record->roomId, roomId) != 0 ||
-            recordInMatch(app, record)) {
-            continue;
-        }
-        record->active = false;
-        /* Bỏ qua cập nhật hiện diện nếu máy chủ đang đóng tất cả kết nối. */
-        if (!app->running) continue;
-        for (int seat = 0; seat < ROOM_MAX_SEATS; seat++) {
-            UserId seated = record->users[seat];
-            /* Phiên người đang rời vẫn còn gắn với socket. Đợi appUserLeave
-             * ngắt phiên và gửi trạng thái offline để tránh báo online thoáng qua. */
-            if (seated && seated != app->leavingUser) socialPresence(app, seated);
-        }
-    }
-}
-
-static Status onMatchStart(App *app, const RoomStart *roomStart, MatchId *outMatchId) {
-    if (!app || !app->matches) return BUSY;
-    Status started = matchesStart(app->matches, roomStart, appNowMs(), outMatchId);
-    if (started != OK) return started;
-    recordMatch(app, roomStart);
-    /* Cả phòng và hàng chờ báo in_match tại đây để bạn bè không nhận tin trùng. */
-    for (int seat = 0; seat < ROOM_MAX_SEATS; seat++) {
-        if (!roomStart->players[seat].isBot) socialPresence(app, roomStart->players[seat].userId);
-    }
-    return OK;
-}
-
-static bool inList(const char *type, const char *const list[], size_t count) {
-    for (size_t index = 0; index < count; index++) {
-        if (strcmp(type, list[index]) == 0) return true;
-    }
-    return false;
-}
-
-static bool isMatchCommand(const char *type) {
-    return inList(type, MATCH_COMMANDS, sizeof MATCH_COMMANDS / sizeof MATCH_COMMANDS[0]);
-}
-
-static bool isRoomCommand(const char *type) {
-    return inList(type, ROOM_COMMANDS, sizeof ROOM_COMMANDS / sizeof ROOM_COMMANDS[0]);
-}
-
-static bool isSocialCommand(const char *type) {
-    return inList(type, SOCIAL_COMMANDS, sizeof SOCIAL_COMMANDS / sizeof SOCIAL_COMMANDS[0]);
-}
-
-static void watchAdd(App *app, PresenceWatch *watch, UserId user) {
-    if (user == 0 || watch->count >= PRESENCE_WATCH_MAX) return;
-    for (size_t index = 0; index < watch->count; index++) {
-        if (watch->users[index] == user) return;
-    }
-    watch->users[watch->count] = user;
-    watch->before[watch->count] = socialPresenceOf(app, user);
-    watch->count++;
-}
-
-/* Theo dõi người ra lệnh và những người có thể đổi trạng thái khi phòng
- * đổi thành viên, nhóm giải tán hoặc vào hàng chờ. */
-static void watchBegin(App *app, PresenceWatch *watch, UserId actor) {
-    memset(watch, 0, sizeof *watch);
-    watchAdd(app, watch, actor);
-    const Room *room = roomsFindByUser(app->rooms, actor);
-    for (int seat = 0; room && seat < ROOM_MAX_SEATS; seat++) {
-        if (room->seats[seat].occupied && !room->seats[seat].isBot) {
-            watchAdd(app, watch, room->seats[seat].userId);
-        }
-    }
-    const Party *party = partyFindByUser(app->rooms, actor);
-    for (size_t member = 0; party && member < party->memberCount; member++) {
-        watchAdd(app, watch, party->members[member]);
-    }
-}
-
-/* Chấp nhận lời mời vào nhóm có thể đổi cả trạng thái của người mời. */
-static void watchInviter(App *app, PresenceWatch *watch, const Envelope *envelope) {
-    json_object *idObj = NULL;
-    if (!envelope->payload || !json_object_object_get_ex(envelope->payload, "inviteId", &idObj) ||
-        !json_object_is_type(idObj, json_type_string)) {
-        return;
-    }
-    const char *inviteId = json_object_get_string(idObj);
-    for (int index = 0; index < MAX_INVITES; index++) {
-        const Invite *invite = &app->rooms->invites[index];
-        if (invite->active && strcmp(invite->inviteId, inviteId) == 0) {
-            watchAdd(app, watch, invite->senderId);
-            return;
-        }
-    }
-}
-
-static void watchEnd(App *app, PresenceWatch *watch) {
-    for (size_t index = 0; index < watch->count; index++) {
-        Presence now = socialPresenceOf(app, watch->users[index]);
-        /* onMatchStart đã báo in_match cho bạn bè, bỏ qua để tránh gửi trùng. */
-        if (now != watch->before[index] && now != PRESENCE_IN_MATCH) {
-            socialPresence(app, watch->users[index]);
-        }
-    }
-}
-
-/* Bao quanh lệnh phòng hoặc hàng chờ để so trạng thái trước và sau xử lý. */
-static Status dispatchWatched(App *app, ConnId conn, const Envelope *envelope, bool roomCommand) {
-    PresenceWatch watch;
-    UserId actor = 0;
-    memset(&watch, 0, sizeof watch);
-    if (app->rooms && sessionsUser(app, conn, &actor) == OK && actor != 0) {
-        watchBegin(app, &watch, actor);
-        if (strcmp(envelope->type, "INVITE_REPLY") == 0) watchInviter(app, &watch, envelope);
-    }
-    Status result = roomCommand ? roomsHandle(app, conn, envelope)
-                                : queueHandle(app, conn, envelope);
-    watchEnd(app, &watch);
-    return result;
-}
-
 bool appConnCheckRateLimit(AppConnSlot *slot, uint64_t nowMs) {
     if (!slot) return false;
     if (nowMs > slot->rateLastMs) {
@@ -343,7 +161,7 @@ void appUserLeave(App *app, ConnId conn, UserId user) {
     PresenceWatch watch;
     memset(&watch, 0, sizeof watch);
     /* Không cần chụp trạng thái hiện diện khi máy chủ đang đóng toàn bộ kết nối. */
-    if (app->running) watchBegin(app, &watch, user);
+    if (app->running) socialWatchBegin(app, &watch, user);
     uint64_t nowMs = appNowMs();
     /* Báo mất kết nối cho trận khi phiên còn gắn. Ghế trong trận đang chạy
      * được giữ để người chơi vào lại qua RESUME hoặc LOGIN. */
@@ -355,7 +173,7 @@ void appUserLeave(App *app, ConnId conn, UserId user) {
     roomsDisconnect(app, user, nowMs);
     sessionsDisconnect(app, conn);
     /* Đợi ngắt phiên để trạng thái gửi cho bạn bè phản ánh việc mất kết nối. */
-    watchEnd(app, &watch);
+    socialWatchEnd(app, &watch);
 }
 
 void appCloseSlot(App *app, int slotIndex) {
@@ -408,71 +226,8 @@ static Status onFrame(const Envelope *envelope, void *context) {
     slot->lastRequestId = envelope->id;
     slot->lastFrameMs = nowMs;
 
-    /* Xử lý lượt hết hạn trước để không nhận lệnh cho lượt đã hết giờ. */
-    matchesTick(app->matches, nowMs);
-
-    if (strcmp(envelope->type, "HELLO") == 0) {
-        /* HELLO cần giờ thực để client hiển thị mốc thời gian. Bộ đếm thời hạn
-         * nội bộ dùng CLOCK_MONOTONIC để không nhảy khi hệ thống chỉnh giờ. */
-        struct timespec wallClock;
-        clock_gettime(CLOCK_REALTIME, &wallClock);
-        uint64_t serverTimeMs = (uint64_t)wallClock.tv_sec * MS_PER_SECOND +
-                                (uint64_t)(wallClock.tv_nsec / NS_PER_MS);
-
-        struct json_object *payload = json_object_new_object();
-        json_object_object_add(payload, "serverTimeMs", json_object_new_int64(serverTimeMs));
-
-        Envelope response = {1, envelope->id, "OK", payload};
-        Status status = connQueue(&slot->conn, &response);
-        json_object_put(payload);
-        if (status != OK) return status;
-        return connFlush(&slot->conn);
-    }
-
-    if (strcmp(envelope->type, "PING") == 0) {
-        struct json_object *payload = json_object_new_object();
-        Envelope response = {1, envelope->id, "OK", payload};
-        Status status = connQueue(&slot->conn, &response);
-        json_object_put(payload);
-        if (status != OK) return status;
-        return connFlush(&slot->conn);
-    }
-
-    if (strcmp(envelope->type, "REGISTER") == 0 ||
-        strcmp(envelope->type, "LOGIN") == 0 ||
-        strcmp(envelope->type, "RESUME") == 0 ||
-        strcmp(envelope->type, "LOGOUT") == 0) {
-        return accountsHandle(app, conn, envelope);
-    }
-
-    if (isRoomCommand(envelope->type)) {
-        return dispatchWatched(app, conn, envelope, true);
-    }
-
-    if (strcmp(envelope->type, "QUEUE_JOIN") == 0 || strcmp(envelope->type, "QUEUE_LEAVE") == 0) {
-        return dispatchWatched(app, conn, envelope, false);
-    }
-
-    if (isSocialCommand(envelope->type)) {
-        return socialHandle(app, conn, envelope);
-    }
-
-    if (isMatchCommand(envelope->type)) {
-        UserId userId = 0;
-        if (sessionsUser(app, conn, &userId) != OK) {
-            appReplyStatus(app, conn, envelope->id, UNAUTHENTICATED);
-            return OK;
-        }
-        /* matchesHandle có thể gửi GAME_STATE trước phản hồi mang id yêu cầu. */
-        Status result = matchesHandle(app->matches, userId, envelope, nowMs);
-        appReplyStatus(app, conn, envelope->id, result);
-        return OK;
-    }
-
-    /* TIMEOUT và UNO_PENALTY do máy chủ sinh ra. Yêu cầu kiểu này chỉ nhận
-     * BAD_REQUEST để client vẫn có thể gửi lệnh hợp lệ tiếp theo. */
-    appReplyStatus(app, conn, envelope->id, BAD_REQUEST);
-    return OK;
+    /* Từ đây là tầng giao thức ứng dụng: chọn hàm xử lý theo loại lệnh. */
+    return dispatchRequest(app, conn, envelope, nowMs);
 }
 
 /**
@@ -599,7 +354,7 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath, 
     strncpy(app->dbPath, dbPath ? dbPath : "uno.db", sizeof(app->dbPath) - 1);
 
     sessionsInit(app);
-    roomsInit(&app->rooms, app, onMatchStart);
+    roomsInit(&app->rooms, app, dispatchMatchStart);
     Status status = queueInit(&app->queue);
     if (status != OK) return status;
 
@@ -877,7 +632,7 @@ static Status startServices(App *app, int heartbeatMs) {
         }
     }
 
-    app->matches = matchesCreate(app->store, onMatchPush, onMatchEnded, app);
+    app->matches = matchesCreate(app->store, dispatchMatchPush, dispatchMatchEnded, app);
     if (!app->matches) {
         fprintf(stderr, "Failed to create match coordinator\n");
         return BUSY;
