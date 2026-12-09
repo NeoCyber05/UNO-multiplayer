@@ -15,6 +15,4 @@ export const MODES = {
   side: { key: 'side', label: 'Side to Side', accent: '#22C3D6', teams: true, teammateSeat: 1, teammateOpen: true },
 };
 
-export const HAND_SIZE = 7;
 export const TURN_SECONDS = 20;
-export const UNO_GRACE_MS = 3000;

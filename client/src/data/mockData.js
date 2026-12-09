@@ -1,13 +1,5 @@
 // Dữ liệu mẫu — sau này thay bằng dữ liệu thật từ server.
 
-export const ME = { id: 'p-me', name: 'Bách', initials: 'BC', tint: '#4C86FF', level: 12, xp: 68, elo: 1491 };
-
-export const BOTS = [
-  { id: 'p-ma', name: 'Minh Anh', initials: 'MA', tint: '#FF5262' },
-  { id: 'p-hk', name: 'Hoàng Khang', initials: 'HK', tint: '#22C3D6' },
-  { id: 'p-tn', name: 'Thảo Nguyên', initials: 'TN', tint: '#35D399' },
-];
-
 // Độ khó bot: key lưu trong person.botLevel, tint = màu avatar + ô chọn độ khó
 export const BOT_LEVELS = [
   { key: 'easy', label: 'Dễ', tint: '#2FA37A' },

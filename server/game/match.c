@@ -72,12 +72,8 @@ static Match *findByUser(Matches *matches, UserId userId) {
 }
 
 bool matchesContains(const Matches *matches, UserId userId) {
-    if (!matches || !userId) return false;
-    for (int index = 0; index < MAX_MATCHES; index++) {
-        const Match *match = &matches->slots[index];
-        if (match->active && seatOf(match, userId) >= 0) return true;
-    }
-    return false;
+    /* findByUser chỉ đọc nên bỏ const ở đây là an toàn. */
+    return matches && findByUser((Matches *)matches, userId);
 }
 
 static uint64_t durationAt(const Match *match, uint64_t nowMs) {
@@ -239,11 +235,10 @@ static void beginFinish(Match *match, MatchStatus status, uint64_t nowMs) {
 }
 
 static json_object *resultJson(const Match *match) {
-    static const char *const MODE_NAMES[] = {"classic", "2v2", "side", "draft"};
     json_object *payload = json_object_new_object();
     json_object *players = json_object_new_array();
     json_object_object_add(payload, "matchId", json_object_new_string(match->result.matchId));
-    json_object_object_add(payload, "mode", json_object_new_string(MODE_NAMES[match->game.mode]));
+    json_object_object_add(payload, "mode", json_object_new_string(VIEW_MODE_NAMES[match->game.mode]));
     json_object_object_add(payload, "ranked", json_object_new_boolean(match->result.ranked));
     json_object_object_add(payload, "winnerSeat", json_object_new_int(match->result.winnerSeat));
     json_object_object_add(payload, "winnerTeam", json_object_new_int(match->result.winnerTeam));
@@ -494,9 +489,8 @@ static bool readIntent(const Envelope *request, Intent *intent) {
         if (json_object_object_get_ex(request->payload, "color", NULL)) {
             const char *color = readString(request->payload, "color", 6);
             if (!color) return false;
-            static const char *const COLOR_NAMES[] = {"", "red", "yellow", "green", "blue"};
             for (Color index = RED; index <= BLUE; index++) {
-                if (!strcmp(color, COLOR_NAMES[index])) intent->color = index;
+                if (!strcmp(color, VIEW_COLOR_NAMES[index])) intent->color = index;
             }
             if (intent->color == NO_COLOR) return false;
         }

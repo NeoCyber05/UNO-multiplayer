@@ -43,11 +43,11 @@ Status viewBuild(const Game *game, Seat viewer, GameView *view) {
     return OK;
 }
 
-static const char *const COLOR_NAMES[] = {"", "red", "yellow", "green", "blue", "wild"};
+const char *const VIEW_COLOR_NAMES[WILD_COLOR + 1] = {"", "red", "yellow", "green", "blue", "wild"};
 static const char *const CARD_VALUE_NAMES[] = {
     "0", "1", "2",    "3",       "4",     "5",           "6",    "7",
     "8", "9", "skip", "reverse", "draw2", "discard_all", "wild", "wild4"};
-static const char *const MODE_NAMES[] = {"classic", "2v2", "side", "draft"};
+const char *const VIEW_MODE_NAMES[DRAFT + 1] = {"classic", "2v2", "side", "draft"};
 static const char *const PHASE_NAMES[] = {"PLAYING", "FINISHED", "DRAFT"};
 static const char *const BOT_LEVEL_NAMES[] = {"easy", "normal", "hard"};
 
@@ -67,7 +67,7 @@ static bool appendItem(json_object *array, json_object *child) {
 static json_object *cardJson(const Card *card) {
     json_object *obj = json_object_new_object();
     if (addField(obj, "id", json_object_new_string(card->id)) &&
-        addField(obj, "color", json_object_new_string(COLOR_NAMES[card->color])) &&
+        addField(obj, "color", json_object_new_string(VIEW_COLOR_NAMES[card->color])) &&
         addField(obj, "value", json_object_new_string(CARD_VALUE_NAMES[card->value])))
         return obj;
     json_object_put(obj);
@@ -113,13 +113,13 @@ Status viewJson(const GameView *view, json_object **out) {
     if (!addField(root, "matchId", json_object_new_string(view->matchId)) ||
         !addField(root, "revision", json_object_new_uint64(view->revision)) ||
         !addField(root, "viewerSeat", json_object_new_int(view->viewerSeat)) ||
-        !addField(root, "mode", json_object_new_string(MODE_NAMES[view->mode])) ||
+        !addField(root, "mode", json_object_new_string(VIEW_MODE_NAMES[view->mode])) ||
         !addField(root, "teams",
                   json_object_new_boolean(view->mode == SIDE || view->mode == TWO_V_TWO)) ||
         !addField(root, "turn", json_object_new_int(view->turn)) ||
         !addField(root, "turnNo", json_object_new_uint64(view->turnNo)) ||
         !addField(root, "direction", json_object_new_int(view->direction)) ||
-        !addField(root, "currentColor", json_object_new_string(COLOR_NAMES[view->currentColor])) ||
+        !addField(root, "currentColor", json_object_new_string(VIEW_COLOR_NAMES[view->currentColor])) ||
         !addField(root, "topCard", cardJson(&view->topCard)) ||
         !addField(root, "drawCount", json_object_new_int(view->drawCount)) ||
         !addField(root, "phase", json_object_new_string(PHASE_NAMES[view->phase])) ||
