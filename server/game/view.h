@@ -29,6 +29,10 @@ typedef struct {
     uint64_t deadline, serverNowMs, durationMs;
 } GameView;
 
+/* Tên gửi qua mạng của Mode và Color, theo đúng thứ tự enum. */
+extern const char *const VIEW_MODE_NAMES[DRAFT + 1];
+extern const char *const VIEW_COLOR_NAMES[WILD_COLOR + 1];
+
 /**
  * @brief Tạo bản trạng thái chỉ lộ tay bài của người xem và đồng đội.
  * @param[in] game Trạng thái hiện tại của ván đấu.
