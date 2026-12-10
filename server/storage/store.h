@@ -7,212 +7,173 @@
 #include <stdint.h>
 #include <sqlite3.h>
 
+/* Kích thước cột chuỗi của bảng accounts, đã tính byte NUL. */
+enum {
+    EMAIL_SIZE = 255,          /* Email dài tối đa 254 byte. */
+    PASSWORD_HASH_SIZE = 128   /* Chuỗi crypt() SHA-512 dài khoảng 106 byte. */
+};
+
 typedef struct {
-    char email[255];
-    char hash[128];
-    char name[65];
-    char avatar[32];
+    char email[EMAIL_SIZE];
+    char hash[PASSWORD_HASH_SIZE];
+    char name[NAME_SIZE];
+    char avatar[AVATAR_SIZE];
 } AccountCreate;
 
 typedef struct {
     UserId id;
-    char email[255];
-    char hash[128];
-    char name[65];
-    char avatar[32];
+    char email[EMAIL_SIZE];
+    char hash[PASSWORD_HASH_SIZE];
+    char name[NAME_SIZE];
+    char avatar[AVATAR_SIZE];
     int elo;
 } Account;
 
 /**
- * @brief Open (or create) the database and get it ready for the poll loop.
+ * @brief Mở hoặc tạo kho dữ liệu, đánh dấu trận dở dang sau sự cố là ABORTED.
  *
- * Enables foreign keys, WAL and a 100 ms busy timeout, applies the embedded
- * schema and its migrations (tracked in PRAGMA user_version), marks matches
- * left ACTIVE by a crash as ABORTED, and prepares every statement once so
- * later calls never re-parse SQL.
- *
- * @param[out] out Receives the store; close it with storeClose.
- * @param[in] path File path or ":memory:".
- * @return OK, BAD_REQUEST for NULL arguments, or STORAGE_ERROR.
+ * Đường dẫn :memory: dùng RAM. Giải phóng kho bằng storeClose.
  */
 Status storeOpen(Store **out, const char *path);
 
-/** @brief Finalize all statements, close the database and free @p store; NULL is ignored. */
+/**
+ * @brief Đóng cơ sở dữ liệu và giải phóng store.
+ *
+ * Giá trị NULL được bỏ qua.
+ */
 void storeClose(Store *store);
 
 /**
- * @brief Insert a new ACTIVE match and its four seats in one transaction.
+ * @brief Ghi một trận ACTIVE và bốn ghế trong cùng giao dịch.
  *
- * Idempotent: repeating the call with the same id, mode, ranked flag and
- * players returns OK without writing.
- *
- * @return OK; BAD_REQUEST for missing arguments or an empty id; INVALID_ACTION
- *         when the id already exists with different data or is no longer
- *         ACTIVE; STORAGE_ERROR after a rolled-back write.
+ * Trùng mã trận trả INVALID_ACTION.
  */
 Status storeMatchStart(Store *store, const MatchId *matchId, const PlayerSpec players[4],
                          Mode mode, bool ranked);
 
 /**
- * @brief Append a batch of match events in one transaction.
+ * @brief Ghi cả lô sự kiện trong một giao dịch.
  *
- * An event whose seq already exists with the same content is skipped, so a
- * retried batch is harmless.
- *
- * @return OK (also for an empty batch); NOT_FOUND for an unknown match;
- *         INVALID_ACTION when a stored seq differs; STORAGE_ERROR after rollback.
+ * Lô rỗng thành công. Mã trận lạ hoặc số thứ tự đã lưu trả INVALID_ACTION.
  */
 Status storeEvents(Store *store, const MatchId *matchId, const EventBatch *batch);
 
 /**
- * @brief Close a match: status, seats, ELO, profile stats and badges in one
- *        transaction.
+ * @brief Chốt kết quả, ghế, ELO và hồ sơ trong một giao dịch.
  *
- * Idempotent per match id: finalizing an already FINALIZED match with the
- * same result returns OK and changes nothing, so ELO and stats are applied at
- * most once even when the caller retries after a crash or a timeout.
- *
- * @param[in] result Final result; eloAfter must already be filled (ratingApply).
- * @param[in] deltas Per-seat profile changes from profileCompute, or NULL.
- * @return OK; BAD_REQUEST; NOT_FOUND for an unknown match; INVALID_ACTION when
- *         the match was aborted or finalized with a different result;
- *         STORAGE_ERROR after rollback.
+ * Điền eloAfter trước khi gọi. deltas có thể là NULL. Trận chưa tồn tại trả NOT_FOUND, trận đã xử
+ * lý trả INVALID_ACTION.
  */
 Status storeFinalize(Store *store, const MatchResult *result, const ProfileDelta deltas[4]);
 
 /**
- * @brief Write one match, its seats and events as a JSON file (debug/demo aid).
- * @param[in] path Destination file; overwritten.
- * @return OK, BAD_REQUEST for NULL arguments, NOT_FOUND for an unknown match,
- *         or STORAGE_ERROR.
- */
-Status storeExportMatch(Store *store, const MatchId *matchId, const char *path);
-
-/**
- * @brief Mark an active match ABORTED and record its abort event atomically.
- * @param[in] store Open store.
- * @param[in] id Match to abort.
- * @param[in] event Abort event appended to the match log (e.g. MATCH_ABORTED).
- * @param[in] durationMs Played duration saved with the aborted match.
- * @return OK when the match is now ABORTED, including a retry on a match that
- *         is already ABORTED (nothing more is written);
- *         BAD_REQUEST for NULL arguments; NOT_FOUND for an unknown match;
- *         INVALID_ACTION when the match is already FINALIZED;
- *         STORAGE_ERROR when SQLite fails (the match stays ACTIVE).
+ * @brief Đánh dấu ABORTED và ghi sự kiện hủy trong một giao dịch.
+ *
+ * Trận không còn ACTIVE trả INVALID_ACTION.
  */
 Status storeAbort(Store *store, const MatchId *id, const MatchEvent *event, uint64_t durationMs);
 
 enum { STORE_LEADERBOARD_MAX = 20 };
 
-typedef struct { UserId userId; char name[65], avatar[32]; int elo; } LeaderboardEntry;
+typedef struct { UserId userId; char name[NAME_SIZE], avatar[AVATAR_SIZE]; int elo; } LeaderboardEntry;
 
 /**
- * @brief Read the top accounts by ELO.
- * @param[in] store Open store.
- * @param[out] out Receives up to STORE_LEADERBOARD_MAX rows, highest ELO first;
- *                 equal ELO is ordered by the lower account id first.
- * @param[out] count Number of rows written to out.
- * @return OK on success (count may be 0); BAD_REQUEST for NULL arguments;
- *         STORAGE_ERROR when SQLite fails (count is left unchanged).
+ * @brief Lấy tối đa STORE_LEADERBOARD_MAX tài khoản theo ELO giảm dần, hòa thì ưu tiên ID nhỏ.
+ *
+ * Giữ nguyên count nếu SQLite báo lỗi.
  */
 Status storeLeaderboard(Store *store, LeaderboardEntry out[STORE_LEADERBOARD_MAX], size_t *count);
 
 enum {
     STORE_FRIEND_MAX = 64,
     STORE_HISTORY_MAX = 20,
-    STORE_MODE_COUNT = 4 /* CLASSIC, TWO_V_TWO, SIDE, DRAFT */
+    STORE_MODE_COUNT = 4 /* Chỉ số theo thứ tự CLASSIC, TWO_V_TWO, SIDE, DRAFT. */
 };
 
-/* Relation as seen by the account that asked for the list: friends rows store
- * (user_id = sender, friend_id = receiver), so the direction of a pending row
- * tells who still has to reply. */
+/* Trạng thái tính từ người xem: user_id gửi và friend_id nhận lời mời. */
 typedef enum { FRIEND_NONE, FRIEND_PENDING_OUT, FRIEND_PENDING_IN, FRIEND_ACCEPTED } FriendLink;
 
-typedef struct { UserId userId; char name[65], avatar[32]; int elo; FriendLink link; } FriendRow;
+typedef struct { UserId userId; char name[NAME_SIZE], avatar[AVATAR_SIZE]; int elo; FriendLink link; } FriendRow;
 
 /**
- * @brief Send a friend request from one account to another.
- * @param[in] store Open store.
- * @param[in] from Account sending the request.
- * @param[in] to Account receiving the request.
- * @return OK when a pending request from -> to was stored;
- *         BAD_REQUEST for a NULL store or from == to;
- *         NOT_FOUND when the account to does not exist;
- *         INVALID_ACTION when the two accounts are already linked in either
- *         direction (pending or accepted);
- *         STORAGE_ERROR when SQLite fails (nothing is written).
+ * @brief Lưu lời mời đang chờ.
+ *
+ * Người nhận không tồn tại trả NOT_FOUND. Hai tài khoản đã liên kết theo bất kỳ chiều nào trả
+ * INVALID_ACTION.
  */
 Status storeFriendRequest(Store *store, UserId from, UserId to);
 
 /**
- * @brief Accept or reject a pending request sent by requester to me.
- * @param[in] store Open store.
- * @param[in] me Account that received the request.
- * @param[in] requester Account that sent the request.
- * @param[in] accept true marks the link accepted, false deletes the request so
- *                   it can be sent again later.
- * @return OK when the request was accepted or removed;
- *         BAD_REQUEST for a NULL store;
- *         NOT_FOUND when there is no pending request requester -> me;
- *         STORAGE_ERROR when SQLite fails (the request is unchanged).
+ * @brief Chấp nhận hoặc xóa lời mời đang chờ gửi từ requester đến me.
+ *
+ * Trả NOT_FOUND nếu lời mời không còn hoặc sai chiều.
  */
 Status storeFriendReply(Store *store, UserId me, UserId requester, bool accept);
 
 /**
- * @brief List every friend and pending request involving an account.
- * @param[in] store Open store.
- * @param[in] me Account whose links are listed.
- * @param[out] out Receives up to STORE_FRIEND_MAX rows: accepted friends first,
- *                 then pending requests, each group ordered by user id, so a
- *                 flood of requests never hides a real friend. Each row has the
- *                 other account's public identity and the link as seen from me.
- * @param[out] count Number of rows written to out.
- * @return OK on success (count may be 0); BAD_REQUEST for NULL arguments;
- *         STORAGE_ERROR when SQLite fails (count is left unchanged).
+ * @brief Lấy cả bạn bè và lời mời.
+ *
+ * Bạn đã chấp nhận xếp trước, trong mỗi nhóm theo ID. Giữ nguyên count nếu SQLite báo lỗi.
  */
 Status storeFriendList(Store *store, UserId me, FriendRow out[STORE_FRIEND_MAX], size_t *count);
 
-/* endedAt is Unix seconds, the same clock as matches.created_at. */
-typedef struct { char matchId[37]; Mode mode; bool won; int eloDelta; int64_t endedAt; } HistoryRow;
+/* endedAt tính bằng giây Unix, cùng đồng hồ với thời điểm tạo trận. */
+typedef struct { char matchId[MATCH_ID_SIZE]; Mode mode; bool won; int eloDelta; int64_t endedAt; } HistoryRow;
 
-/* Public profile only: no email, password hash or token, so callers can put
- * the whole struct on the wire for any viewer. */
+/* Hồ sơ công khai, có thể gửi cho mọi người xem. */
 typedef struct {
-    UserId userId; char name[65], avatar[32]; int elo;
-    ProfileStats stats; uint32_t badges;           /* bit OR from achievements */
-    struct { uint32_t matches, wins; } modes[STORE_MODE_COUNT]; /* finalized only */
-    HistoryRow history[STORE_HISTORY_MAX]; size_t historyCount; /* newest first */
+    UserId userId; char name[NAME_SIZE], avatar[AVATAR_SIZE]; int elo;
+    ProfileStats stats; uint32_t badges;           /* các bit huy hiệu đã lưu */
+    struct { uint32_t matches, wins; } modes[STORE_MODE_COUNT]; /* chỉ trận đã chốt */
+    HistoryRow history[STORE_HISTORY_MAX]; size_t historyCount; /* mới nhất trước */
 } Profile;
 
 /**
- * @brief Read an account's public profile, mode totals and recent history.
- * @param[in] store Open store.
- * @param[in] id Account to read.
- * @param[out] out Filled profile; modes and history count FINALIZED matches
- *                 only, and a player who left never counts as a winner.
- * @return OK on success; BAD_REQUEST for NULL arguments;
- *         NOT_FOUND when the account does not exist;
- *         STORAGE_ERROR when SQLite fails (out may be partly written).
+ * @brief Đọc hồ sơ và lịch sử các trận đã chốt.
+ *
+ * Người bỏ trận không được tính thắng. Tài khoản lạ trả NOT_FOUND. SQLite lỗi có thể chỉ điền một
+ * phần out.
  */
 Status storeProfileGet(Store *store, UserId id, Profile *out);
 
 /**
- * @brief Change an account's display name and avatar.
- * @param[in] store Open store.
- * @param[in] id Account to update.
- * @param[in] name New name, already checked by accountsValidateName.
- * @param[in] avatar New avatar key, already checked by accountsValidateAvatar.
- * @return OK when the account was updated; BAD_REQUEST for NULL arguments;
- *         NOT_FOUND when the account does not exist;
- *         STORAGE_ERROR when SQLite fails (the account is unchanged).
+ * @brief Cập nhật tên và avatar đã được xác thực.
+ *
+ * Tài khoản lạ trả NOT_FOUND.
  */
 Status storeProfileUpdate(Store *store, UserId id, const char *name, const char *avatar);
 
+/**
+ * @brief Tạo tài khoản và hồ sơ trống trong một giao dịch.
+ *
+ * Mật khẩu phải được băm trước. Email đã tồn tại trả BAD_REQUEST, SQLite lỗi trả STORAGE_ERROR.
+ */
 Status storeAccountCreate(Store *store, const AccountCreate *newAccount, UserId *outId);
+
+/**
+ * @brief Đọc tài khoản theo email để kiểm tra đăng nhập.
+ *
+ * Email lạ trả NOT_FOUND.
+ */
 Status storeAccountGet(Store *store, const char *email, Account *out);
+
+/**
+ * @brief Đọc tài khoản theo ID.
+ *
+ * ID lạ trả NOT_FOUND.
+ */
 Status storeAccountGetById(Store *store, UserId id, Account *out);
+
+/**
+ * @brief Đọc thống kê tích lũy dùng để xét huy hiệu.
+ *
+ * Tài khoản lạ trả NOT_FOUND.
+ */
 Status storeProfileStats(Store *store, UserId userId, ProfileStats *out);
 
+/**
+ * @brief Mượn kết nối SQLite cho đến khi store đóng.
+ */
 sqlite3 *storeGetDb(Store *store);
 
 #endif
