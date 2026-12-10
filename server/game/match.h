@@ -8,64 +8,78 @@ typedef void (*MatchPush)(void *context, UserId userId, const char *type, json_o
 typedef void (*MatchEnded)(void *context, const char *roomId);
 
 /**
- * @brief Tạo bộ điều phối trận do vòng lặp poll của máy chủ quản lý.
- * @param[in] store Kho dữ liệu đã mở, phải còn hiệu lực suốt đời bộ điều phối.
- * @param[in] push Callback xếp thông báo gửi đến tài khoản đã xác thực.
- * @param[in] ended Callback tùy chọn để cập nhật phòng sau khi lưu kết quả.
- * @param[in] context Ngữ cảnh do bên gọi giữ và truyền cho các callback.
- * @return Bộ điều phối cần giải phóng bằng matchesDestroy, hoặc NULL khi thất bại.
+ * @brief Tạo bộ điều phối trận cho vòng lặp poll.
+ * @param[in] store   Kho dữ liệu, phải tồn tại lâu hơn bộ điều phối.
+ * @param[in] push    Callback gửi GAME_STATE, GAME_CHAT, MATCH_RESULT cho người chơi.
+ * @param[in] ended   Callback khi trận kết thúc, có thể là NULL.
+ * @param[in] context Đối số truyền lại cho hai callback.
+ * @return Bộ điều phối mới, giải phóng bằng matchesDestroy. NULL nếu thiếu đối số hay bộ nhớ.
  */
 Matches *matchesCreate(Store *store, MatchPush push, MatchEnded ended, void *context);
 
 /**
- * @brief Giải phóng bộ điều phối khi vòng lặp poll đã ngừng dùng nó.
- * @param[in] matches Bộ điều phối do bên gọi sở hữu, có thể là NULL.
+ * @brief Giải phóng bộ điều phối sau khi vòng lặp ngừng dùng.
+ * @param[in] matches Bộ điều phối, có thể là NULL.
  */
 void matchesDestroy(Matches *matches);
 
 /**
- * @brief Lưu trận mới trước khi gửi trạng thái ban đầu cho người chơi.
- * @param[in,out] matches Bộ điều phối do vòng lặp poll quản lý.
- * @param[in] room Cấu hình ghế của phòng. Chỉ trận không xếp hạng mới cho ghế bot.
- * @param[in] nowMs Thời điểm hiện tại theo đồng hồ đơn điệu.
- * @param[out] outMatchId Nhận mã trận mới nếu thành công.
- * @return OK khi thành công hoặc mã lỗi kiểm tra dữ liệu, sức chứa hay lưu trữ.
+ * @brief Dùng seed cố định cho bài và bot để kiểm thử tái lập được.
+ * @param[in,out] matches Bộ điều phối.
+ * @param[in]     state   Seed. Giá trị 0 quay lại dùng /dev/urandom.
+ */
+void matchesSetSeed(Matches *matches, uint64_t state);
+
+/**
+ * @brief Tạo trận mới, lưu vào kho rồi gửi trạng thái ban đầu.
+ * @param[in,out] matches    Bộ điều phối.
+ * @param[in]     room       Bốn ghế, mode và cờ xếp hạng. Chỉ trận không xếp hạng mới có bot.
+ * @param[in]     nowMs      Thời điểm theo đồng hồ đơn điệu.
+ * @param[out]    outMatchId Mã trận mới.
+ * @return OK, BAD_REQUEST nếu ghế không hợp lệ, BUSY nếu người chơi đang ở trận khác,
+ *         SERVER_FULL nếu hết chỗ, hoặc lỗi kho dữ liệu.
  */
 Status matchesStart(Matches *matches, const RoomStart *room, uint64_t nowMs, MatchId *outMatchId);
 
 /**
- * @brief Kiểm tra tài khoản còn gắn với trận đang diễn ra hoặc đang chờ lưu kết quả.
- * @param[in] matches Bộ điều phối do vòng lặp poll quản lý.
- * @param[in] userId Mã tài khoản cần kiểm tra.
- * @return true nếu trận vẫn giữ ghế của tài khoản, kể cả khi người chơi đã rời trận.
+ * @brief Kiểm tra tài khoản còn giữ ghế trong một trận đang chạy.
+ *
+ * Tính cả người đã bỏ trận hoặc trận đang chờ lưu kết quả.
+ *
+ * @return true nếu tài khoản còn ghế.
  */
 bool matchesContains(const Matches *matches, UserId userId);
 
 /**
- * @brief Cập nhật kết nối của ghế khi phiên ngắt hoặc LOGIN/RESUME thành công.
- * @param[in,out] matches Bộ điều phối do vòng lặp poll quản lý.
- * @param[in] userId Mã tài khoản lấy từ phiên đã xác thực.
- * @param[in] connected true nếu phiên có kết nối, false nếu vừa ngắt.
- * @param[in] nowMs Thời điểm hiện tại theo đồng hồ đơn điệu.
- * @return OK nếu xử lý được, BAD_REQUEST nếu thiếu bộ điều phối, NOT_FOUND nếu
- *         không còn trận, hoặc FORBIDDEN nếu người chơi đã gửi MATCH_LEAVE.
+ * @brief Cập nhật trạng thái kết nối của ghế khi mất mạng hoặc LOGIN/RESUME.
+ *
+ * Khi kết nối lại, người chơi nhận ngay GAME_STATE hiện tại.
+ *
+ * @param[in,out] matches   Bộ điều phối.
+ * @param[in]     userId    Tài khoản.
+ * @param[in]     connected true khi có socket mới, false khi mất socket.
+ * @param[in]     nowMs     Thời điểm theo đồng hồ đơn điệu.
+ * @return OK, NOT_FOUND nếu không ở trận nào, FORBIDDEN nếu đã gửi MATCH_LEAVE.
  */
 Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_t nowMs);
 
 /**
- * @brief Xử lý lệnh theo danh tính đã xác thực và trạng thái ván hiện tại.
- * @param[in,out] matches Bộ điều phối do vòng lặp poll quản lý.
- * @param[in] userId Mã tài khoản gắn với phiên gửi lệnh.
- * @param[in] request Thông điệp mượn trong lúc xử lý.
- * @param[in] nowMs Thời điểm dùng để xử lý lượt hết hạn trước khi xét lệnh.
- * @return OK khi thành công hoặc mã trạng thái dùng trong phản hồi ERROR.
+ * @brief Xử lý lệnh trận đấu của người chơi đã xác thực.
+ *
+ * Lượt đã hết hạn được xử lý trước, nên lệnh cũ nhận STALE_TURN.
+ *
+ * @param[in,out] matches Bộ điều phối.
+ * @param[in]     userId  Tài khoản lấy từ phiên, không lấy từ payload.
+ * @param[in]     request Envelope PLAY, DRAW, PASS, SAY_UNO, DRAFT_PICK, MATCH_LEAVE hoặc CHAT.
+ * @param[in]     nowMs   Thời điểm theo đồng hồ đơn điệu.
+ * @return OK, hoặc mã lỗi luật chơi như NOT_YOUR_TURN, STALE_TURN, INVALID_ACTION.
  */
 Status matchesHandle(Matches *matches, UserId userId, const Envelope *request, uint64_t nowMs);
 
 /**
- * @brief Xử lý lượt hết hạn, nước đi của bot và lần thử lưu đã đến hạn.
- * @param[in,out] matches Bộ điều phối do vòng lặp poll quản lý, bỏ qua nếu NULL.
- * @param[in] nowMs Thời điểm hiện tại theo cùng đồng hồ với matchesStart.
+ * @brief Xử lý lượt hết giờ, nước đi bot và lần thử lưu đến hạn của mọi trận.
+ * @param[in,out] matches Bộ điều phối, có thể là NULL.
+ * @param[in]     nowMs   Thời điểm theo đồng hồ đơn điệu.
  */
 void matchesTick(Matches *matches, uint64_t nowMs);
 

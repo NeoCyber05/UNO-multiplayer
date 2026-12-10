@@ -3,7 +3,12 @@
 
 #include "shared/contracts.h"
 
-enum { CARD_COUNT = 112, SEAT_COUNT = 4, DRAFT_OFFER_COUNT = SEAT_COUNT };
+enum {
+    CARD_COUNT = 112,
+    SEAT_COUNT = 4,
+    DRAFT_OFFER_COUNT = SEAT_COUNT,
+    CARD_ID_SIZE = 5 /* Mã lá "c1".."c112" và byte NUL. */
+};
 typedef enum { NO_COLOR, RED, YELLOW, GREEN, BLUE, WILD_COLOR } Color;
 typedef enum {
     ZERO,
@@ -24,7 +29,7 @@ typedef enum {
     WILD_FOUR
 } Value;
 typedef struct {
-    char id[5];
+    char id[CARD_ID_SIZE];
     Color color;
     Value value;
 } Card;
@@ -37,7 +42,7 @@ typedef struct {
     IntentKind kind;
     MatchId matchId; /* Bộ điều phối dùng mã này để xác định trận nhận lệnh. */
     uint32_t turnNo, draftTurn;
-    char cardId[5];
+    char cardId[CARD_ID_SIZE];
     Color color;
     int index, chatId;
 } Intent;
@@ -60,73 +65,54 @@ typedef struct {
     Seat turn;
     uint32_t turnNo;
     int direction, winnerSeat, winnerTeam, team[SEAT_COUNT];
-    char drawnCardId[5]; /* Nếu có, đây là lá duy nhất được đánh sau khi rút. */
+    char drawnCardId[CARD_ID_SIZE]; /* Nếu có, đây là lá duy nhất được đánh sau khi rút. */
     bool unoDeclared[SEAT_COUNT];
     PlayerStats stats[SEAT_COUNT];
     uint64_t rng, revision, eventSeq;
 } Game;
 
 /**
- * @brief Khởi tạo và chia bài theo seed để có thể tái lập ván đấu.
- * @param[out] game Trạng thái được khởi tạo sau khi kiểm tra người chơi.
- * @param[in] mode Chế độ quyết định cách chia đội và giai đoạn đầu trận.
- * @param[in] players Thông tin người chơi theo ghế, được sao chép vào ván đấu.
- * @param[in] seed Giá trị khởi tạo bộ xáo bài, có thể bằng 0.
- * @return OK khi thành công, BAD_REQUEST nếu đầu vào không hợp lệ.
+ * @brief Chia bài theo seed để tái lập ván.
+ *
+ * Thông tin người chơi được sao chép.
  */
 Status gameInit(Game *game, Mode mode, const PlayerSpec players[SEAT_COUNT], uint64_t seed);
 
 /**
- * @brief Kiểm tra và áp dụng một nước đi lên bản sao trước khi bộ điều phối lưu.
- * @param[in,out] game Trạng thái dự kiến để bộ điều phối lưu và công bố.
- * @param[in] actor Ghế thực hiện nước đi, có thể do người chơi hoặc bot điều khiển.
- * @param[in] intent Nước đi và số lượt đánh hoặc lượt chọn bài tương ứng.
- * @param[out] out Nhận các sự kiện phát sinh khi áp dụng nước đi.
- * @return OK khi thành công hoặc mã nêu lý do từ chối nước đi.
+ * @brief Áp dụng nước đi lên trạng thái dự kiến và trả các sự kiện để bộ điều phối lưu.
  */
 Status gameApply(Game *game, Seat actor, const Intent *intent, EventBatch *out);
 
 /**
- * @brief Chuyển lượt khi hết giờ và rút một lá nếu ghế hiện tại chưa rút.
- * @param[in,out] game Trạng thái dự kiến trong giai đoạn đánh bài.
- * @param[in] expectedTurn Số lượt đã ghi nhận để tránh hết giờ nhầm lượt.
- * @param[out] out Nhận sự kiện hết giờ và các sự kiện phát sinh.
- * @return OK, STALE_TURN nếu lượt đã đổi, BAD_REQUEST nếu thiếu con trỏ,
- *         hoặc INVALID_ACTION nếu ván đang ở giai đoạn khác.
+ * @brief Hết giờ đánh bài sẽ chuyển lượt, rút một lá nếu chưa rút.
+ *
+ * Lượt đã đổi trả STALE_TURN.
  */
 Status gameTimeout(Game *game, uint32_t expectedTurn, EventBatch *out);
 
 /**
- * @brief Khi hết giờ, tự chọn lá chưa được lấy có chỉ số nhỏ nhất.
- * @param[in,out] game Trạng thái dự kiến trong giai đoạn chọn bài.
- * @param[in] expectedPick Số lượt chọn đã ghi nhận để tránh chọn nhầm lượt.
- * @param[out] out Nhận các sự kiện do lượt chọn tự động tạo ra.
- * @return OK, STALE_TURN nếu lượt chọn đã đổi, BAD_REQUEST nếu thiếu con trỏ,
- *         hoặc INVALID_ACTION nếu sai giai đoạn hay hết lá để chọn.
+ * @brief Hết giờ chọn bài sẽ lấy ô còn lá có chỉ số nhỏ nhất.
+ *
+ * Lượt chọn đã đổi trả STALE_TURN.
  */
 Status gameDraftTimeout(Game *game, uint32_t expectedPick, EventBatch *out);
 
 /**
- * @brief Kiểm tra luật đánh một lá bài trong lượt hiện tại.
- * @param[in] game Trạng thái ván hiện tại.
- * @param[in] actor Ghế muốn đánh lá bài.
- * @param[in] card Lá bài lấy từ tay của ghế đó. Hàm không kiểm tra quyền sở hữu lá.
- * @return true nếu đúng lượt, lá đánh được theo luật và thỏa giới hạn sau khi rút.
+ * @brief Kiểm tra luật và giới hạn sau khi rút.
+ *
+ * Bên gọi xác nhận lá thuộc tay actor.
  */
 bool gamePlayable(const Game *game, Seat actor, const Card *card);
 
 /**
- * @brief Kiểm tra quyền hô UNO trước một nước đi khiến tay bài còn đúng một lá.
- * @param[in] game Trạng thái ván hiện tại.
- * @param[in] seat Ghế muốn hô UNO.
- * @return true nếu ghế chưa hô UNO và có nước đi hợp lệ như trên trong lượt này.
+ * @brief Chỉ được hô UNO khi chưa hô ở lượt này và có nước đi hợp lệ để còn một lá.
  */
 bool gameCanSayUno(const Game *game, Seat seat);
 
 /**
- * @brief Sinh giá trị giả ngẫu nhiên có thể tái lập bằng SplitMix64.
- * @param[in,out] state Trạng thái được cập nhật, chấp nhận cả giá trị ban đầu bằng 0.
- * @return Giá trị 64 bit tiếp theo trong chuỗi.
+ * @brief Cập nhật state và trả số kế tiếp theo SplitMix64.
+ *
+ * Seed 0 cũng hợp lệ.
  */
 uint64_t gameRandom(uint64_t *state);
 
