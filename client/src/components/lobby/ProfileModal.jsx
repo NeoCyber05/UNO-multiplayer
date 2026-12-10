@@ -16,7 +16,7 @@ import {
   IconTrophy,
   IconUser,
 } from '../Icons.jsx';
-import { RANKS } from '../../data/ranks';
+import { RANKS, rankOf } from '../../data/ranks';
 import { BADGES } from '../../data/mockData';
 import { MODES } from '../../game/constants';
 import { useSession } from '../../net/session';
@@ -33,10 +33,9 @@ const TABS = [
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 
 /** Bậc hiện tại + bậc kế tiếp + % tiến độ lên bậc. */
-function rankOf(elo) {
-  const i = RANKS.findLastIndex((r) => elo >= r.min);
-  const cur = RANKS[i];
-  const next = RANKS[i + 1];
+function rankProgress(elo) {
+  const cur = rankOf(elo);
+  const next = RANKS[RANKS.indexOf(cur) + 1];
   const progress = next ? pct(elo - cur.min, next.min - cur.min) : 100;
   return { cur, next, progress };
 }
@@ -146,10 +145,13 @@ function Medal({ icon, tier }) {
   );
 }
 
-function Badges({ stats }) {
+// Server quyết định huy hiệu đã mở (profile.badges); goal chỉ dùng để vẽ thanh tiến độ.
+function Badges({ stats, badges = [] }) {
   if (!stats) return <p className="muted">Chưa có dữ liệu thành tựu.</p>;
-  const list = BADGES.map((badge) => ({ ...badge, progress: stats[badge.stat] ?? 0 }));
-  const done = list.filter((b) => b.progress >= b.goal).length;
+  const list = BADGES.map((badge) => ({
+    ...badge, progress: stats[badge.stat] ?? 0, got: badges.includes(badge.key),
+  }));
+  const done = list.filter((b) => b.got).length;
   return (
     <>
       <div className="pf-ach-sum">
@@ -158,16 +160,15 @@ function Badges({ stats }) {
       </div>
       <div className="pf-badges">
         {list.map((b) => {
-          const got = b.progress >= b.goal;
           return (
-            <div key={b.key} className={`pf-badge pf-badge--${b.tier} ${got ? '' : 'is-locked'}`}>
+            <div key={b.key} className={`pf-badge pf-badge--${b.tier} ${b.got ? '' : 'is-locked'}`}>
               <Medal icon={b.icon} tier={b.tier} />
               <span className="pf-badge__body">
                 <span className="pf-badge__name">{b.name}</span>
                 <span className="pf-badge__desc">{b.desc}</span>
                 <span className="pf-bar pf-badge__bar"><i style={{ width: `${pct(Math.min(b.progress, b.goal), b.goal)}%` }} /></span>
                 <span className="pf-badge__meta">
-                  <span>{got ? 'Hoàn thành' : `${b.progress.toLocaleString('vi-VN')}/${b.goal.toLocaleString('vi-VN')}`}</span>
+                  <span>{b.got ? 'Hoàn thành' : `${b.progress.toLocaleString('vi-VN')}/${b.goal.toLocaleString('vi-VN')}`}</span>
                   <span className="pf-badge__tier">{TIERS[b.tier].label}</span>
                 </span>
               </span>
@@ -182,7 +183,7 @@ function Badges({ stats }) {
 export default function ProfileModal({ open, onClose, me }) {
   const [tab, setTab] = useState('overview');
   const [copied, setCopied] = useState(false);
-  const { cur, next, progress } = rankOf(me.elo);
+  const { cur, next, progress } = rankProgress(me.elo);
   const { updateProfile } = useSocial();
   const { profile } = useSession();
   const [error, setError] = useState('');
@@ -317,7 +318,7 @@ export default function ProfileModal({ open, onClose, me }) {
           <div key={tab} className="profile__panel">
             {tab === 'overview' && <Overview profile={profile} />}
             {tab === 'history' && <History matches={profile?.history ?? []} />}
-            {tab === 'badges' && <Badges stats={profile?.stats} />}
+            {tab === 'badges' && <Badges stats={profile?.stats} badges={profile?.badges} />}
           </div>
         </section>
       </div>
