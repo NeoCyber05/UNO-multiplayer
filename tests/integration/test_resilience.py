@@ -12,7 +12,6 @@ from tests.integration.helpers import (
 from tests.integration.test_match import recv_game_state, start_classic_match, wait_for_eof
 from tests.integration.test_social import assert_ok
 
-AUTH_LIMIT = 100
 SEAT_COUNT = 4
 PUSH_TIMEOUT_S = 3.0
 MATCH_TIMEOUT_S = 60
@@ -84,7 +83,7 @@ def start_bot_room(test, human):
 
 class TestResilience(unittest.TestCase):
     def test_fragmented_frame_mid_match(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, states = start_classic_match(server)
             try:
                 actor, state = current_turn(clients)
@@ -110,7 +109,7 @@ class TestResilience(unittest.TestCase):
                 close_all(clients)
 
     def test_killed_client_keeps_seat(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, states = start_classic_match(server)
             fresh = None
             try:
@@ -140,7 +139,7 @@ class TestResilience(unittest.TestCase):
 
     def test_default_heartbeat_drops_silent_player(self):
         # Real time on purpose: this checks the shipped 15 s default, not a test override.
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, _ = start_classic_match(server)
             try:
                 silent = clients[KILLED_SEAT]
@@ -166,7 +165,7 @@ class TestResilience(unittest.TestCase):
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
             db_path = tmp.name
         try:
-            with ServerProcess(db=db_path, auth_limit=AUTH_LIMIT) as server:
+            with ServerProcess(db=db_path) as server:
                 clients, states = start_classic_match(server)
                 lock = sqlite3.connect(db_path, isolation_level=None)
                 try:
@@ -213,7 +212,7 @@ class TestResilience(unittest.TestCase):
             remove_db(db_path)
 
     def test_full_server_rooms_are_isolated(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             humans = login_many(server, MAX_ROOMS + 1)
             hosts, latecomer = humans[:MAX_ROOMS], humans[MAX_ROOMS]
             try:

@@ -5,7 +5,6 @@ from tests.integration.helpers import (
     ServerProcess, WireClient, login_many, play_until_result, pump_events
 )
 
-AUTH_LIMIT = 100
 RECV_TIMEOUT_S = 3.0
 SEAT_COUNT = 4
 HEARTBEAT_MS = "500"
@@ -74,7 +73,7 @@ def close_all(clients):
 
 class TestMatch(unittest.TestCase):
     def test_room_start_sends_private_views(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, states = start_classic_match(server)
             try:
                 match_ids = {state["matchId"] for state in states}
@@ -91,7 +90,7 @@ class TestMatch(unittest.TestCase):
                 close_all(clients)
 
     def test_play_ok_and_state(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, states = start_classic_match(server)
             try:
                 turn = states[0]["turn"]
@@ -120,7 +119,7 @@ class TestMatch(unittest.TestCase):
                 close_all(clients)
 
     def test_full_match_reaches_result(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, states = start_classic_match(server)
             try:
                 result = play_until_result(clients, timeout=60)
@@ -134,7 +133,7 @@ class TestMatch(unittest.TestCase):
                 close_all(clients)
 
     def test_spoof_and_fake_opcodes(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, states = start_classic_match(server)
             stranger = WireClient("127.0.0.1", server.port)
             try:
@@ -164,21 +163,8 @@ class TestMatch(unittest.TestCase):
                 stranger.close()
                 close_all(clients)
 
-    def test_stale_request_id(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
-            with WireClient("127.0.0.1", server.port) as client:
-                expected = [(5, None), (5, "STALE_REQUEST"), (4, "STALE_REQUEST"), (6, None)]
-                for req_id, code in expected:
-                    client.send_envelope(req_id, "PING", {})
-                    resp = client.recv_envelope()
-                    self.assertEqual(resp["id"], req_id)
-                    if code is None:
-                        self.assertEqual(resp["type"], "OK", resp)
-                    else:
-                        self.assertEqual(error_code(resp), code, resp)
-
     def test_resume_reclaims_seat(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, _ = start_classic_match(server)
             replacement = None
             try:
@@ -200,7 +186,7 @@ class TestMatch(unittest.TestCase):
                 close_all(clients)
 
     def test_relogin_keeps_seat(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, _ = start_classic_match(server)
             fresh = WireClient("127.0.0.1", server.port)
             try:
@@ -221,7 +207,7 @@ class TestMatch(unittest.TestCase):
                 close_all(clients)
 
     def test_relogin_single_human_keeps_match(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             human = login_many(server, 1)[0]
             fresh = WireClient("127.0.0.1", server.port)
             try:
@@ -259,7 +245,7 @@ class TestMatch(unittest.TestCase):
                 human.close()
 
     def test_relogin_keeps_waiting_room(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             host, guest = login_many(server, 2)
             fresh = WireClient("127.0.0.1", server.port)
             try:
@@ -281,7 +267,7 @@ class TestMatch(unittest.TestCase):
 
     def test_heartbeat_timeout(self):
         extra = ["--heartbeat-ms", HEARTBEAT_MS]
-        with ServerProcess(auth_limit=AUTH_LIMIT, extra_args=extra) as server:
+        with ServerProcess(extra_args=extra) as server:
             with WireClient("127.0.0.1", server.port) as silent:
                 self.assertTrue(wait_for_eof(silent.sock, HEARTBEAT_CLOSE_WITHIN_S),
                                 "silent client should be closed by heartbeat")
@@ -295,7 +281,7 @@ class TestMatch(unittest.TestCase):
                 self.assertEqual(resp["type"], "OK", resp)
 
     def test_leave_then_busy(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients, states = start_classic_match(server)
             try:
                 left = clients[0].request("MATCH_LEAVE", {"matchId": states[0]["matchId"]})

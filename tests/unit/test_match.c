@@ -4,7 +4,6 @@
 #include "server/storage/store.h"
 
 #include <assert.h>
-#include <sodium.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -12,30 +11,6 @@ typedef struct {
     json_object *views[5];
     int results, chats, finished;
 } Capture;
-
-static uint64_t randomState = 1;
-
-static const char *randomName(void) {
-    return "match-test";
-}
-
-static uint32_t randomWord(void) {
-    return (uint32_t)gameRandom(&randomState);
-}
-
-static void randomBuffer(void *buffer, size_t size) {
-    unsigned char *cursor = buffer;
-    while (size) {
-        uint64_t word = gameRandom(&randomState);
-        size_t length = size < sizeof word ? size : sizeof word;
-        memcpy(cursor, &word, length);
-        cursor += length;
-        size -= length;
-    }
-}
-
-static randombytes_implementation testRandom = {
-    .implementation_name = randomName, .random = randomWord, .buf = randomBuffer};
 
 static void ended(void *context, const char *roomId) {
     Capture *messages = context;
@@ -94,7 +69,7 @@ static void checkDrawDeadline(Matches *matches, const RoomStart *room, Capture *
         assert(gameInit(&game, CLASSIC, room->players, gameRandom(&trialState)) == OK);
         Card drawn = game.deck.cards[game.deck.count - 1];
         if (!gamePlayable(&game, 0, &drawn)) continue;
-        randomState = trial;
+        matchesSetSeed(matches, trial);
         found = true;
         break;
     }
@@ -126,7 +101,7 @@ static void checkDraftAndResult(Matches *matches, RoomStart room, Capture *messa
         room.players[seat].isBot = true;
         room.players[seat].botLevel = HARD;
     }
-    randomState = 42;
+    matchesSetSeed(matches, 42);
     MatchId matchId;
     uint64_t nowMs = 800000;
     assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
@@ -266,7 +241,7 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
     }
     room.mode = CLASSIC;
     room.ranked = true;
-    randomState = 7;
+    matchesSetSeed(matches, 7);
     MatchId matchId;
     uint64_t nowMs = 1000000;
     assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
@@ -314,7 +289,6 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
 }
 
 int main(void) {
-    assert(randombytes_set_implementation(&testRandom) == 0);
     Store *store = NULL;
     assert(storeOpen(&store, ":memory:") == OK);
     Capture messages = {0};
