@@ -9,11 +9,10 @@ import time
 import uuid
 
 class ServerProcess:
-    def __init__(self, bind="127.0.0.1", port=0, db=":memory:", auth_limit=5, extra_args=None):
+    def __init__(self, bind="127.0.0.1", port=0, db=":memory:", extra_args=None):
         self.bind = bind
         self.requested_port = port
         self.db = db
-        self.auth_limit = auth_limit
         self.extra_args = extra_args or []
         self.proc = None
         self.port = None
@@ -27,8 +26,7 @@ class ServerProcess:
             binary,
             "--bind", self.bind,
             "--port", str(self.requested_port),
-            "--db", self.db,
-            "--auth-limit", str(self.auth_limit)
+            "--db", self.db
         ] + self.extra_args
 
         self.proc = subprocess.Popen(
@@ -188,7 +186,6 @@ class WireClient:
 ACCOUNT_PASSWORD = "password123"
 # Codes that only mean the acting client's snapshot was older than the server's.
 STALE_SNAPSHOT_CODES = ("STALE_TURN", "NOT_YOUR_TURN")
-RATE_LIMIT_BACKOFF_S = 0.1
 PUMP_WAIT_S = 0.005
 WILD_COLOR_CHOICE = "red"
 
@@ -311,9 +308,6 @@ def play_until_result(clients, timeout=60):
             continue
         code = resp.get("payload", {}).get("code")
         if code in STALE_SNAPSHOT_CODES:
-            continue
-        if code == "RATE_LIMITED":
-            time.sleep(RATE_LIMIT_BACKOFF_S)
             continue
         raise AssertionError(f"{msg_type} {payload} rejected: {resp}")
     raise TimeoutError("Match did not reach MATCH_RESULT in time")

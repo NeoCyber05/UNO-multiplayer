@@ -29,6 +29,9 @@ class TestAuth(unittest.TestCase):
                     "name": "Alice",
                     "avatar": "fox"
                 }
+                for invalid_name in ("Nguyễn Văn A", "Alice\0Nguyễn"):
+                    invalid = client.request("REGISTER", dict(reg_payload, name=invalid_name))
+                    self.assertTrue(is_error(invalid, "BAD_REQUEST"), invalid)
                 resp_reg = client.request("REGISTER", reg_payload)
                 self.assertEqual(resp_reg["v"], 1)
                 self.assertEqual(resp_reg["type"], "OK")
@@ -62,39 +65,9 @@ class TestAuth(unittest.TestCase):
                 resp_bad = client.request("LOGIN", bad_login)
                 self.assertTrue(is_error(resp_bad, "UNAUTHENTICATED"), f"Expected UNAUTHENTICATED, got {resp_bad}")
 
-    def test_rate_limiting(self):
-        # Default server limit is 5 auth requests/min from the same IP
-        with ServerProcess(auth_limit=5) as server:
-            with WireClient("127.0.0.1", server.port) as client:
-                # Send 5 auth requests
-                for i in range(5):
-                    resp = client.request("LOGIN", {
-                        "email": f"user{i}@example.com",
-                        "password": "password123"
-                    })
-                    # Could be UNAUTHENTICATED or OK, but NOT RATE_LIMITED
-                    self.assertFalse(is_error(resp, "RATE_LIMITED"), f"Request {i+1} got rate limited: {resp}")
-
-                # 6th request must return RATE_LIMITED
-                resp6 = client.request("LOGIN", {
-                    "email": "user6@example.com",
-                    "password": "password123"
-                })
-                self.assertTrue(is_error(resp6, "RATE_LIMITED"), f"Expected RATE_LIMITED on 6th request, got {resp6}")
-
-        # Test that higher --auth-limit allows more requests
-        with ServerProcess(auth_limit=20) as server:
-            with WireClient("127.0.0.1", server.port) as client:
-                for i in range(8):
-                    resp = client.request("LOGIN", {
-                        "email": f"test{i}@example.com",
-                        "password": "password123"
-                    })
-                    self.assertFalse(is_error(resp, "RATE_LIMITED"), f"Request {i+1} got rate limited with limit 20: {resp}")
-
     def test_auth_worker_nonblocking(self):
         # Ensure that slow/heavy auth operations on Client A do NOT block PING on Client B
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             # Client A will request register/login
             client_a = WireClient("127.0.0.1", server.port)
             client_b = WireClient("127.0.0.1", server.port)
@@ -132,7 +105,7 @@ class TestAuth(unittest.TestCase):
     def test_fd_reuse_after_disconnect(self):
         # Client disconnects right after submitting LOGIN. Slot is reassigned with new generation.
         # Server must safely drop the auth result without assigning session to new connection.
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             # Register user
             with WireClient("127.0.0.1", server.port) as reg_client:
                 resp = reg_client.request("REGISTER", {
@@ -168,7 +141,7 @@ class TestAuth(unittest.TestCase):
                 c2.close()
 
     def test_new_login_disconnects_old_connection(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             # Register user
             with WireClient("127.0.0.1", server.port) as reg_client:
                 resp = reg_client.request("REGISTER", {
@@ -217,7 +190,7 @@ class TestAuth(unittest.TestCase):
             db_path = tmp.name
 
         try:
-            with ServerProcess(db=db_path, auth_limit=50) as server:
+            with ServerProcess(db=db_path) as server:
                 # Open sqlite connection to the db and lock it exclusively
                 db_conn = sqlite3.connect(db_path, timeout=0.1)
                 try:

@@ -60,7 +60,7 @@ class TestTransport(unittest.TestCase):
                 # Send frames exceeding 256 KiB buffer without reading
                 body = json.dumps({"v": 1, "id": 1, "type": "PING", "payload": {}}).encode("utf-8")
                 frame = struct.pack(">I", len(body)) + body
-                batch = frame * 25000
+                batch = frame * 100000
                 closed = False
                 try:
                     slow_sock.sendall(batch)

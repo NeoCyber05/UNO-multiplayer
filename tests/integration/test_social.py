@@ -1,12 +1,13 @@
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from tests.integration.helpers import (
     ServerProcess, WireClient, login_many, play_until_result
 )
 
-AUTH_LIMIT = 100
 SEAT_COUNT = 4
 PUSH_TIMEOUT_S = 3.0
 MATCH_TIMEOUT_S = 60
@@ -14,9 +15,9 @@ WINNER_ELO = 1516
 LOSER_ELO = 1484
 BOT_SEATS = (1, 2, 3)
 SECRET_KEYS = ("email", "hash", "token")
-# 16 code points but more than 16 bytes, so the limit must count code points.
 VIETNAMESE_NAME = "Nguyễn Văn Thành"
-TOO_LONG_NAME = VIETNAMESE_NAME + "!"
+ASCII_NAME = "Nguyen Van Thanh"
+TOO_LONG_NAME = ASCII_NAME + "!"
 NEW_AVATAR = "owl"
 
 
@@ -99,7 +100,7 @@ def relogin(test, server, client):
 
 class TestSocial(unittest.TestCase):
     def test_friend_flow(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             alice, bob = login_many(server, 2)
             try:
                 assert_ok(self, alice.request("FRIEND_REQUEST", {"tag": bob.me["tag"]}))
@@ -136,7 +137,7 @@ class TestSocial(unittest.TestCase):
                 close_all([alice, bob])
 
     def test_presence_updates(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             alice, bob = login_many(server, 2)
             try:
                 make_friends(self, alice, bob)
@@ -159,7 +160,7 @@ class TestSocial(unittest.TestCase):
                 close_all([alice, bob])
 
     def test_abort_presence_goes_straight_offline(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             alice, bob = login_many(server, 2)
             try:
                 make_friends(self, alice, bob)
@@ -179,7 +180,7 @@ class TestSocial(unittest.TestCase):
                 close_all([alice, bob])
 
     def test_profile_privacy(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             alice, bob = login_many(server, 2)
             try:
                 payload = assert_ok(self, alice.request("PROFILE_GET",
@@ -203,7 +204,7 @@ class TestSocial(unittest.TestCase):
                 close_all([alice, bob])
 
     def test_profile_update_rules(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             alice, bob = login_many(server, 2)
             try:
                 code = assert_ok(self, alice.request("ROOM_CREATE", {"mode": "classic"}))["code"]
@@ -216,31 +217,56 @@ class TestSocial(unittest.TestCase):
                     "name": TOO_LONG_NAME, "avatar": "fox"
                 })), "BAD_REQUEST")
                 self.assertEqual(error_code(alice.request("PROFILE_UPDATE", {
+                    "name": VIETNAMESE_NAME, "avatar": "fox"
+                })), "BAD_REQUEST")
+                self.assertEqual(error_code(alice.request("PROFILE_UPDATE", {
                     "name": "Alice", "avatar": "not-an-avatar"
                 })), "BAD_REQUEST")
 
                 updated = assert_ok(self, alice.request("PROFILE_UPDATE", {
-                    "name": VIETNAMESE_NAME, "avatar": NEW_AVATAR
+                    "name": ASCII_NAME, "avatar": NEW_AVATAR
                 }))
-                self.assertEqual(updated["profile"]["name"], VIETNAMESE_NAME)
+                self.assertEqual(updated["profile"]["name"], ASCII_NAME)
                 pushed = alice.recv_event("PROFILE_STATE", timeout=PUSH_TIMEOUT_S)["payload"]
-                self.assertEqual(pushed["name"], VIETNAMESE_NAME)
+                self.assertEqual(pushed["name"], ASCII_NAME)
                 self.assertEqual(pushed["avatar"], NEW_AVATAR)
 
                 def renamed(state):
                     return any(seat and seat.get("userId") == alice.me["userId"]
-                               and seat["name"] == VIETNAMESE_NAME
+                               and seat["name"] == ASCII_NAME
                                and seat["avatar"] == NEW_AVATAR
                                for seat in state["seats"])
                 recv_until(bob, "ROOM_STATE", renamed)
             finally:
                 close_all([alice, bob])
 
+    def test_avatar_update_preserves_existing_accented_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db_path = os.path.join(folder, "uno.db")
+            with ServerProcess(db=db_path) as server:
+                alice, = login_many(server, 1)
+                alice.close()
+                with closing(sqlite3.connect(db_path)) as db:
+                    db.execute("UPDATE accounts SET name = ? WHERE id = ?",
+                               (VIETNAMESE_NAME, alice.me["userId"]))
+                    db.commit()
+
+                with relogin(self, server, alice) as client:
+                    self.assertEqual(client.me["name"], VIETNAMESE_NAME)
+                    self.assertEqual(error_code(client.request("PROFILE_UPDATE", {
+                        "name": VIETNAMESE_NAME + "\0x", "avatar": NEW_AVATAR
+                    })), "BAD_REQUEST")
+                    updated = assert_ok(self, client.request("PROFILE_UPDATE", {
+                        "name": VIETNAMESE_NAME, "avatar": NEW_AVATAR
+                    }))["profile"]
+                    self.assertEqual(updated["name"], VIETNAMESE_NAME)
+                    self.assertEqual(updated["avatar"], NEW_AVATAR)
+
     def test_persist_after_restart(self):
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
             db_path = tmp.name
         try:
-            with ServerProcess(db=db_path, auth_limit=AUTH_LIMIT) as server:
+            with ServerProcess(db=db_path) as server:
                 alice, bob = login_many(server, 2)
                 try:
                     make_friends(self, alice, bob)
@@ -250,7 +276,7 @@ class TestSocial(unittest.TestCase):
                 finally:
                     close_all([alice, bob])
 
-            with ServerProcess(db=db_path, auth_limit=AUTH_LIMIT) as server:
+            with ServerProcess(db=db_path) as server:
                 fresh = relogin(self, server, alice)
                 try:
                     listed = assert_ok(self, fresh.request("FRIEND_LIST", {}))
@@ -273,7 +299,7 @@ class TestSocial(unittest.TestCase):
                     os.remove(path)
 
     def test_resume_and_login_resync(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             host, queued = login_many(server, 2)
             extra = []
             try:
@@ -306,7 +332,7 @@ class TestSocial(unittest.TestCase):
                 close_all([host, queued] + extra)
 
     def test_leaderboard(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients = login_many(server, SEAT_COUNT)
             try:
                 for client in clients:

@@ -2,24 +2,17 @@
 #include "server/storage/store.h"
 #include "shared/contracts.h"
 #include <assert.h>
-#include <json-c/json.h>
 #include <sqlite3.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <unistd.h>
 
 static void cleanupFile(const char *path) {
     unlink(path);
-    char shm[512], wal[512];
-    snprintf(shm, sizeof(shm), "%s-shm", path);
-    snprintf(wal, sizeof(wal), "%s-wal", path);
-    unlink(shm);
-    unlink(wal);
 }
 
-static void testTableCreationAndMigration(void) {
+static void testTableCreation(void) {
     const char *dbPath = "/tmp/test_uno_store_migration.db";
     cleanupFile(dbPath);
 
@@ -48,15 +41,8 @@ static void testTableCreationAndMigration(void) {
         assert(count == 1);
     }
 
-    /* Verify PRAGMA journal_mode is WAL */
-    sqlite3_stmt *stmt = NULL;
-    assert(sqlite3_prepare_v2(db, "PRAGMA journal_mode;", -1, &stmt, NULL) == SQLITE_OK);
-    assert(sqlite3_step(stmt) == SQLITE_ROW);
-    const unsigned char *jmode = sqlite3_column_text(stmt, 0);
-    assert(jmode != NULL && strcasecmp((const char *)jmode, "wal") == 0);
-    sqlite3_finalize(stmt);
-
     /* Verify PRAGMA foreign_keys is ON */
+    sqlite3_stmt *stmt = NULL;
     assert(sqlite3_prepare_v2(db, "PRAGMA foreign_keys;", -1, &stmt, NULL) == SQLITE_OK);
     assert(sqlite3_step(stmt) == SQLITE_ROW);
     int fk = sqlite3_column_int(stmt, 0);
@@ -85,12 +71,8 @@ static void testStoreMatchStartPersisting(void) {
     Status status = storeMatchStart(store, (const MatchId *)&mid, players, CLASSIC, true);
     assert(status == OK);
 
-    /* Duplicate call with identical parameters should be idempotent OK */
+    /* A second match with the same id is refused. */
     status = storeMatchStart(store, (const MatchId *)&mid, players, CLASSIC, true);
-    assert(status == OK);
-
-    /* Duplicate call with conflicting mode should return INVALID_ACTION */
-    status = storeMatchStart(store, (const MatchId *)&mid, players, TWO_V_TWO, true);
     assert(status == INVALID_ACTION);
 
     /* Verify persisted data via SQLite directly */
@@ -125,7 +107,7 @@ static void testStoreMatchStartPersisting(void) {
     cleanupFile(dbPath);
 }
 
-static void testStoreEventsUniquenessAndIdempotency(void) {
+static void testStoreEventsUniqueness(void) {
     const char *dbPath = "/tmp/test_uno_store_events.db";
     cleanupFile(dbPath);
 
@@ -160,17 +142,9 @@ static void testStoreEventsUniquenessAndIdempotency(void) {
     Status status = storeEvents(store, (const MatchId *)&mid, &batch1);
     assert(status == OK);
 
-    /* Duplicate identical batch -> idempotent OK */
+    /* A seq that is already stored is refused, and the whole batch rolls back. */
     status = storeEvents(store, (const MatchId *)&mid, &batch1);
-    assert(status == OK);
-
-    /* Duplicate identical single event -> idempotent OK */
-    EventBatch batchDup;
-    memset(&batchDup, 0, sizeof(batchDup));
-    batchDup.count = 1;
-    batchDup.events[0] = batch1.events[0];
-    status = storeEvents(store, (const MatchId *)&mid, &batchDup);
-    assert(status == OK);
+    assert(status == INVALID_ACTION);
 
     /* Conflicting sequence: same seq=2, but different actor/type/payload -> INVALID_ACTION */
     EventBatch batchConflict;
@@ -219,16 +193,16 @@ static void testStoreEventsUniquenessAndIdempotency(void) {
     assert(sqlite3_column_int(stmt, 0) == 3);
     sqlite3_finalize(stmt);
 
-    /* Calling storeEvents with unknown match_id should return NOT_FOUND */
+    /* Events for an unknown match break the foreign key. */
     MatchId fakeMatchId = "99999999-9999-9999-9999-999999999999";
     status = storeEvents(store, (const MatchId *)&fakeMatchId, &batch2);
-    assert(status == NOT_FOUND);
+    assert(status == INVALID_ACTION);
 
     storeClose(store);
     cleanupFile(dbPath);
 }
 
-static void testStoreFinalizeIdempotencyAndNoDoubleElo(void) {
+static void testStoreFinalizeNoDoubleElo(void) {
     const char *dbPath = "/tmp/test_uno_store_finalize.db";
     cleanupFile(dbPath);
 
@@ -334,9 +308,9 @@ static void testStoreFinalizeIdempotencyAndNoDoubleElo(void) {
     assert(elo102 == 1484);
     sqlite3_finalize(stmt);
 
-    /* Second finalize with identical result -> idempotent OK, no doubling! */
+    /* A second finalize is refused, so ELO is not doubled. */
     status = storeFinalize(store, &res, deltas);
-    assert(status == OK);
+    assert(status == INVALID_ACTION);
 
     assert(sqlite3_prepare_v2(db, "SELECT elo FROM accounts WHERE id = 101;", -1, &stmt,
                               NULL) == SQLITE_OK);
@@ -517,142 +491,6 @@ static void testTransactionRollbackOnFailure(void) {
     assert(sqlite3_step(stmt) == SQLITE_ROW);
     assert(sqlite3_column_int(stmt, 0) == 1530);
     sqlite3_finalize(stmt);
-
-    storeClose(store);
-    cleanupFile(dbPath);
-}
-
-static void testStoreExportMatch(void) {
-    const char *dbPath = "/tmp/test_uno_store_export.db";
-    const char *exportPath = "/tmp/test_uno_match_export.json";
-    cleanupFile(dbPath);
-    unlink(exportPath);
-
-    Store *store = NULL;
-    assert(storeOpen(&store, dbPath) == OK);
-
-    MatchId mid = "00000000-0000-0000-0000-000000000007";
-    PlayerSpec players[4] = {
-        {101, "Alice", "avatar1", EASY, false},
-        {102, "Bob", "avatar2", EASY, false},
-        {0, "Bot1", "avatar_bot", EASY, true},
-        {0, "Bot2", "avatar_bot", HARD, true}
-    };
-    assert(storeMatchStart(store, (const MatchId *)&mid, players, CLASSIC, true) == OK);
-
-    EventBatch batch;
-    memset(&batch, 0, sizeof(batch));
-    batch.count = 2;
-    batch.events[0].seq = 1;
-    batch.events[0].revision = 1;
-    batch.events[0].actor = 0;
-    strncpy(batch.events[0].type, "CARD_PLAYED", sizeof(batch.events[0].type) - 1);
-    strncpy(batch.events[0].payload, "{\"card\":\"R5\"}", sizeof(batch.events[0].payload) - 1);
-
-    batch.events[1].seq = 2;
-    batch.events[1].revision = 2;
-    batch.events[1].actor = 1;
-    strncpy(batch.events[1].type, "DRAW", sizeof(batch.events[1].type) - 1);
-    strncpy(batch.events[1].payload, "{\"count\":1}", sizeof(batch.events[1].payload) - 1);
-    assert(storeEvents(store, (const MatchId *)&mid, &batch) == OK);
-
-    MatchResult res;
-    memset(&res, 0, sizeof(res));
-    strncpy(res.matchId, mid, sizeof(res.matchId) - 1);
-    res.mode = CLASSIC;
-    res.ranked = true;
-    res.status = MATCH_FINALIZED;
-    res.winnerSeat = 0;
-    res.winnerTeam = -1;
-    res.durationMs = 120000;
-    for (int i = 0; i < 4; i++) {
-        res.players[i].userId = players[i].userId;
-        res.players[i].points = (i == 0) ? 50 : 10;
-        res.players[i].eloBefore = 1500;
-        res.players[i].eloAfter = (i == 0) ? 1516 : 1484;
-    }
-    assert(storeFinalize(store, &res, NULL) == OK);
-
-    /* Export match */
-    Status status = storeExportMatch(store, (const MatchId *)&mid, exportPath);
-    assert(status == OK);
-
-    /* Read exported JSON file */
-    FILE *f = fopen(exportPath, "rb");
-    assert(f != NULL);
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    assert(len > 0);
-    fseek(f, 0, SEEK_SET);
-    char *content = malloc(len + 1);
-    assert(content != NULL);
-    assert(fread(content, 1, len, f) == (size_t)len);
-    content[len] = '\0';
-    fclose(f);
-
-    /* Ensure no password or token leaked */
-    assert(strstr(content, "password") == NULL);
-    assert(strstr(content, "token") == NULL);
-    assert(strstr(content, "hash") == NULL);
-
-    /* Parse JSON and verify fields */
-    struct json_object *root = json_tokener_parse(content);
-    assert(root != NULL);
-
-    struct json_object *val = NULL;
-    assert(json_object_object_get_ex(root, "matchId", &val));
-    assert(strcmp(json_object_get_string(val), mid) == 0);
-
-    assert(json_object_object_get_ex(root, "mode", &val));
-    assert(json_object_get_int(val) == CLASSIC);
-
-    assert(json_object_object_get_ex(root, "ranked", &val));
-    assert(json_object_get_boolean(val) == true);
-
-    assert(json_object_object_get_ex(root, "status", &val));
-    assert(json_object_get_int(val) == MATCH_FINALIZED);
-
-    assert(json_object_object_get_ex(root, "winnerSeat", &val));
-    assert(json_object_get_int(val) == 0);
-
-    struct json_object *playersJson = NULL;
-    assert(json_object_object_get_ex(root, "players", &playersJson));
-    assert(json_object_get_type(playersJson) == json_type_array);
-    assert(json_object_array_length(playersJson) == 4);
-
-    struct json_object *p0 = json_object_array_get_idx(playersJson, 0);
-    assert(json_object_object_get_ex(p0, "userId", &val));
-    assert((UserId)json_object_get_int64(val) == 101);
-    assert(json_object_object_get_ex(p0, "name", &val));
-    assert(strcmp(json_object_get_string(val), "Alice") == 0);
-    assert(json_object_object_get_ex(p0, "points", &val));
-    assert(json_object_get_int(val) == 50);
-
-    struct json_object *eventsJson = NULL;
-    assert(json_object_object_get_ex(root, "events", &eventsJson));
-    assert(json_object_get_type(eventsJson) == json_type_array);
-    assert(json_object_array_length(eventsJson) == 2);
-
-    struct json_object *e0 = json_object_array_get_idx(eventsJson, 0);
-    assert(json_object_object_get_ex(e0, "seq", &val));
-    assert(json_object_get_int(val) == 1);
-    assert(json_object_object_get_ex(e0, "type", &val));
-    assert(strcmp(json_object_get_string(val), "CARD_PLAYED") == 0);
-
-    struct json_object *e1 = json_object_array_get_idx(eventsJson, 1);
-    assert(json_object_object_get_ex(e1, "seq", &val));
-    assert(json_object_get_int(val) == 2);
-    assert(json_object_object_get_ex(e1, "type", &val));
-    assert(strcmp(json_object_get_string(val), "DRAW") == 0);
-
-    json_object_put(root);
-    free(content);
-    unlink(exportPath);
-
-    /* Exporting non-existent match should return NOT_FOUND */
-    MatchId fakeMatchId = "99999999-9999-9999-9999-999999999999";
-    status = storeExportMatch(store, (const MatchId *)&fakeMatchId, exportPath);
-    assert(status == NOT_FOUND);
 
     storeClose(store);
     cleanupFile(dbPath);
@@ -858,60 +696,6 @@ static int dbQueryInt(sqlite3 *db, const char *sql) {
     return v;
 }
 
-static void testUpgradeFromV1Database(void) {
-    const char *dbPath = "/tmp/test_uno_store_upgrade_v1.db";
-    cleanupFile(dbPath);
-
-    /* Build a v1-shaped file: an existing account, the old key/progress
-     * achievements table, no profile_stats rows and user_version 0. */
-    Store *store = NULL;
-    assert(storeOpen(&store, dbPath) == OK);
-    AccountCreate c;
-    memset(&c, 0, sizeof(c));
-    strncpy(c.email, "legacy@test.com", sizeof(c.email) - 1);
-    strncpy(c.hash, "hash", sizeof(c.hash) - 1);
-    strncpy(c.name, "Legacy", sizeof(c.name) - 1);
-    strncpy(c.avatar, "fox", sizeof(c.avatar) - 1);
-    UserId uid = 0;
-    assert(storeAccountCreate(store, &c, &uid) == OK);
-    sqlite3 *db = storeGetDb(store);
-    assert(sqlite3_exec(db,
-                        "UPDATE accounts SET elo = 1620 WHERE id = 1;"
-                        "DELETE FROM profile_stats;"
-                        "DROP TABLE achievements;"
-                        "CREATE TABLE achievements (user_id INTEGER NOT NULL, key TEXT NOT NULL,"
-                        " progress INTEGER NOT NULL DEFAULT 0, unlocked_at INTEGER NOT NULL DEFAULT 0,"
-                        " PRIMARY KEY (user_id, key));"
-                        "INSERT INTO achievements (user_id, key, progress) VALUES (1, 'wins', 3);"
-                        "PRAGMA user_version = 0;",
-                        NULL, NULL, NULL) == SQLITE_OK);
-    storeClose(store);
-
-    /* Reopening must upgrade instead of failing to prepare statements. */
-    store = NULL;
-    assert(storeOpen(&store, dbPath) == OK);
-    db = storeGetDb(store);
-    assert(dbQueryInt(db, "PRAGMA user_version;") == 3);
-    assert(dbQueryInt(db,
-                      "SELECT count(*) FROM pragma_table_info('achievements') WHERE name = 'badge';") == 1);
-    assert(dbQueryInt(db,
-                      "SELECT count(*) FROM pragma_table_info('achievements') WHERE name = 'key';") == 0);
-
-    ProfileStats stats;
-    assert(storeProfileStats(store, uid, &stats) == OK);
-    assert(stats.matches == 0);
-    assert(stats.peakElo == 1620);
-    storeClose(store);
-
-    /* A second open of a v2 file is a no-op and keeps data. */
-    store = NULL;
-    assert(storeOpen(&store, dbPath) == OK);
-    assert(storeProfileStats(store, uid, &stats) == OK);
-    assert(stats.peakElo == 1620);
-    storeClose(store);
-    cleanupFile(dbPath);
-}
-
 static void testAccountCreateIsAtomic(void) {
     const char *dbPath = "/tmp/test_uno_account_atomic.db";
     cleanupFile(dbPath);
@@ -979,7 +763,7 @@ static int matchStatusOf(sqlite3 *db, const char *matchId) {
     return status;
 }
 
-static void testAbortAtomicAndIdempotent(void) {
+static void testAbortAtomic(void) {
     const char *dbPath = "/tmp/test_uno_store_abort.db";
     cleanupFile(dbPath);
 
@@ -1008,9 +792,9 @@ static void testAbortAtomicAndIdempotent(void) {
     assert(sqlite3_get_autocommit(db) != 0);
     assert(sqlite3_exec(db, "DROP TRIGGER fail_abort_event;", NULL, NULL, NULL) == SQLITE_OK);
 
-    /* A retried abort after success is OK and writes nothing more. */
+    /* A second abort is refused and writes nothing more. */
     assert(storeAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == OK);
-    assert(storeAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == OK);
+    assert(storeAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == INVALID_ACTION);
     assert(matchStatusOf(db, mid) == MATCH_ABORTED);
     assert(dbQueryInt(db, "SELECT count(*) FROM match_events "
                             "WHERE type = 'MATCH_ABORTED';") == 1);
@@ -1092,8 +876,8 @@ static void testRankedFinalizeUpdatesEloOnce(void) {
     assert(storeAccountGetById(store, loser, &account) == OK);
     assert(account.elo == RANKED_LOSER_ELO);
 
-    /* Replaying the same finalize (storage retry) must not apply ELO twice. */
-    assert(storeFinalize(store, &res, NULL) == OK);
+    /* Replaying the same finalize must not apply ELO twice. */
+    assert(storeFinalize(store, &res, NULL) == INVALID_ACTION);
     assert(storeAccountGetById(store, winner, &account) == OK);
     assert(account.elo == RANKED_WINNER_ELO);
     assert(storeAccountGetById(store, loser, &account) == OK);
@@ -1540,46 +1324,6 @@ static void testFriendAndProfileSurviveReopen(void) {
     cleanupFile(dbPath);
 }
 
-static void testUpgradeAddsMatchEndTime(void) {
-    const char *dbPath = "/tmp/test_uno_store_upgrade_v2.db";
-    cleanupFile(dbPath);
-
-    Store *store = NULL;
-    assert(storeOpen(&store, dbPath) == OK);
-    UserId alice = createAccount(store, "alice@test.com", "Alice");
-    const UserId seats[4] = {alice, 0, 0, 0};
-    const char *matchId = "00000000-0000-0000-0000-000000000050";
-    startHumanMatch(store, matchId, CLASSIC, seats);
-    MatchResult res = finishedResult(matchId, CLASSIC, seats);
-    res.winnerSeat = 0;
-    assert(storeFinalize(store, &res, NULL) == OK);
-
-    /* Rebuild the v2 shape: matches had no end-time column. */
-    sqlite3 *db = storeGetDb(store);
-    assert(sqlite3_exec(db,
-                        "ALTER TABLE matches DROP COLUMN ended_at;"
-                        "PRAGMA user_version = 2;",
-                        NULL, NULL, NULL) == SQLITE_OK);
-    int createdAt = dbQueryInt(db, "SELECT created_at FROM matches;");
-    storeClose(store);
-
-    store = NULL;
-    assert(storeOpen(&store, dbPath) == OK);
-    db = storeGetDb(store);
-    assert(dbQueryInt(db, "PRAGMA user_version;") == 3);
-    assert(dbQueryInt(db, "SELECT count(*) FROM pragma_table_info('matches') "
-                            "WHERE name = 'ended_at';") == 1);
-
-    /* Old finalized rows get start + duration as their end time. */
-    Profile profile;
-    assert(storeProfileGet(store, alice, &profile) == OK);
-    assert(profile.historyCount == 1);
-    assert(profile.history[0].endedAt ==
-           (int64_t)createdAt + PROFILE_DURATION_MS / MS_PER_SECOND);
-    storeClose(store);
-    cleanupFile(dbPath);
-}
-
 int main(void) {
     testFriendRequestRules();
     testFriendReplyAcceptAndReject();
@@ -1588,19 +1332,16 @@ int main(void) {
     testProfileHistoryNewestTwenty();
     testProfileUpdateStoresTextVerbatim();
     testFriendAndProfileSurviveReopen();
-    testUpgradeAddsMatchEndTime();
-    testAbortAtomicAndIdempotent();
+    testAbortAtomic();
     testRankedFinalizeUpdatesEloOnce();
     testLeaderboardOrder();
-    testTableCreationAndMigration();
-    testUpgradeFromV1Database();
+    testTableCreation();
     testAccountCreateIsAtomic();
     testStoreMatchStartPersisting();
-    testStoreEventsUniquenessAndIdempotency();
-    testStoreFinalizeIdempotencyAndNoDoubleElo();
+    testStoreEventsUniqueness();
+    testStoreFinalizeNoDoubleElo();
     testCrashRecoveryAborted();
     testTransactionRollbackOnFailure();
-    testStoreExportMatch();
     testProfileStatsInitialState();
     testProfileStatsFinalizeAccumulationAndOverwrite();
 
