@@ -5,7 +5,6 @@ from tests.integration.helpers import ServerProcess, WireClient, login_many, pla
 from tests.integration.test_ranking import make_party, recv_queue_state
 from tests.integration.test_social import assert_ok, friend_row, make_friends
 
-AUTH_LIMIT = 100
 SEAT_COUNT = 4
 PUSH_TIMEOUT_S = 3.0
 MATCH_TIMEOUT_S = 60
@@ -73,7 +72,7 @@ class TestFullFlow(unittest.TestCase):
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
             db_path = tmp.name
         try:
-            with ServerProcess(db=db_path, auth_limit=AUTH_LIMIT) as server:
+            with ServerProcess(db=db_path) as server:
                 clients = login_many(server, SEAT_COUNT)
                 leader, partner, *solos = clients
                 try:
@@ -104,7 +103,7 @@ class TestFullFlow(unittest.TestCase):
                     close_all(clients)
 
             # Everything above must come back from the database alone.
-            with ServerProcess(db=db_path, auth_limit=AUTH_LIMIT) as server:
+            with ServerProcess(db=db_path) as server:
                 for client in clients:
                     with WireClient("127.0.0.1", server.port) as fresh:
                         me = assert_ok(self, fresh.request("LOGIN", {

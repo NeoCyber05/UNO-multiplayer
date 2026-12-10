@@ -61,36 +61,18 @@ static void testPasswordValidation(void) {
 }
 
 static void testNameValidation(void) {
-    /* Valid: UTF-8 1..16 code points, max 64 bytes */
     assert(accountsValidateName("Alice") == true);
     assert(accountsValidateName("A") == true);
-    assert(accountsValidateName("Nguyễn Văn A") == true); /* 12 code points */
-    assert(accountsValidateName("Trần Thị Hương") == true); /* 14 code points */
-
-    /* 16 code points */
-    assert(accountsValidateName("1234567890123456") == true);
-    /* 16 Vietnamese code points */
-    assert(accountsValidateName("Một hai ba bốn n") == true);
-
-    /* Invalid: 17 code points */
+    assert(accountsValidateName("A-N_1!") == true);
+    assert(accountsValidateName("Nguyen Van Thanh") == true);
     assert(accountsValidateName("12345678901234567") == false);
-    assert(accountsValidateName("Một hai ba bốn nă") == false); /* 17 code points */
-    assert(accountsValidateName("Một hai ba bốn năm") == false); /* 18 code points */
-
-    /* Invalid: empty */
     assert(accountsValidateName(NULL) == false);
     assert(accountsValidateName("") == false);
-
-    /* Invalid: control characters */
+    assert(accountsValidateName("  ") == false);
     assert(accountsValidateName("Alice\n") == false);
     assert(accountsValidateName("Bob\t") == false);
-
-    /* Invalid: broken UTF-8 byte sequences */
-    char badUtf8[] = {'A', 'l', (char)0xC3, '\0'}; /* incomplete 2-byte sequence */
-    assert(accountsValidateName(badUtf8) == false);
-
-    char badUtf8Second[] = {'A', (char)0xFF, 'B', '\0'}; /* invalid byte */
-    assert(accountsValidateName(badUtf8Second) == false);
+    assert(accountsValidateName("Nguyễn Văn A") == false);
+    assert(accountsValidateName("Alice 🃏") == false);
 }
 
 static void testAvatarValidation(void) {
@@ -145,7 +127,7 @@ static void testTagGeneration(void) {
 static void testSessionLifecycle(void) {
     App *app = calloc(1, sizeof(App));
     assert(app != NULL);
-    assert(appInit(app, "127.0.0.1", 0, ":memory:", 5) == OK);
+    assert(appInit(app, "127.0.0.1", 0, ":memory:") == OK);
 
     /* Allocate slot 0 with generation 1 */
     app->slots[0].active = true;
@@ -214,7 +196,7 @@ static void testSessionLifecycle(void) {
 static void testToken24hExpiration(void) {
     App *app = calloc(1, sizeof(App));
     assert(app != NULL);
-    assert(appInit(app, "127.0.0.1", 0, ":memory:", 5) == OK);
+    assert(appInit(app, "127.0.0.1", 0, ":memory:") == OK);
 
     app->slots[0].active = true;
     app->slots[0].generation = 1;

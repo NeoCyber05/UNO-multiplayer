@@ -220,19 +220,6 @@ static void testConnCloseIdempotent(void) {
     assert(connection.fd == -1);
 }
 
-static void testClientConnectFail(void) {
-    Client *client = NULL;
-    /* Connecting to a non-listening port should return error, not hang */
-    Status status = clientConnect(&client, "127.0.0.1", 1);
-    assert(status != OK);
-    assert(client == NULL);
-
-    /* Invalid hostname */
-    status = clientConnect(&client, "this.host.does.not.exist.invalid.local", 9090);
-    assert(status != OK);
-    assert(client == NULL);
-}
-
 static void testClientResolve(void) {
     ClientAddress address;
     assert(clientResolve(NULL, 9090, &address) == BAD_REQUEST);
@@ -241,7 +228,7 @@ static void testClientResolve(void) {
 
     /* A numeric address resolves without DNS. */
     assert(clientResolve("127.0.0.1", 9090, &address) == OK);
-    assert(address.length > 0);
+    assert(address.sin_family == AF_INET && address.sin_port == htons(9090));
 
     assert(clientResolve("this.host.does.not.exist.invalid.local", 9090, &address) == NOT_FOUND);
 }
@@ -316,38 +303,6 @@ static void testClientConnectStartFinish(void) {
     close(listenFd);
 }
 
-static void testTokenBucketRateLimiter(void) {
-    AppConnSlot slot;
-    memset(&slot, 0, sizeof(slot));
-    uint64_t nowMs = 1000000;
-    slot.rateLastMs = nowMs;
-    slot.rateTokens = 60.0;
-
-    /* Burst cap: 60 requests in the same millisecond should succeed */
-    for (int i = 0; i < 60; i++) {
-        assert(appConnCheckRateLimit(&slot, nowMs) == true);
-    }
-
-    /* 61st request in the same millisecond should be rejected */
-    assert(appConnCheckRateLimit(&slot, nowMs) == false);
-
-    /* After 100ms, refill: 100ms * 0.03 = 3 tokens */
-    nowMs += 100;
-    for (int i = 0; i < 3; i++) {
-        assert(appConnCheckRateLimit(&slot, nowMs) == true);
-    }
-    /* 4th request after refill should be rejected */
-    assert(appConnCheckRateLimit(&slot, nowMs) == false);
-
-    /* Burst cap clamp: after 10000ms (+300 tokens), should be capped at 60 */
-    nowMs += 10000;
-    for (int i = 0; i < 60; i++) {
-        assert(appConnCheckRateLimit(&slot, nowMs) == true);
-    }
-    /* 61st request should be rejected */
-    assert(appConnCheckRateLimit(&slot, nowMs) == false);
-}
-
 /* Copy of the one envelope a rejected client receives; the decoder frees its own. */
 typedef struct {
     int count;
@@ -416,12 +371,10 @@ static void testRejectConnectionReportsBrokenPeer(void) {
 }
 
 int main(void) {
-    testTokenBucketRateLimiter();
     testPartialWriteAndFlush();
     testFragmentedRead();
     testSlowConsumerThreshold();
     testConnCloseIdempotent();
-    testClientConnectFail();
     testClientResolve();
     testClientConnectStartFinish();
     testRejectConnectionSendsServerFull();

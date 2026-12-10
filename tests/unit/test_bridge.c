@@ -130,7 +130,6 @@ static void testSendFailureReportsDisconnect(void) {
     Client *client = calloc(1, sizeof(*client));
     assert(client != NULL);
     assert(connInit(&client->conn, fds[0], 0, 0) == OK);
-    client->connected = true;
     assert(close(fds[1]) == 0);
 
     NetSession *session = connectedSession();

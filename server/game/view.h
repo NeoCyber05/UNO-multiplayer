@@ -29,24 +29,15 @@ typedef struct {
     uint64_t deadline, serverNowMs, durationMs;
 } GameView;
 
-/* Tên gửi qua mạng của Mode và Color, theo đúng thứ tự enum. */
-extern const char *const VIEW_MODE_NAMES[DRAFT + 1];
-extern const char *const VIEW_COLOR_NAMES[WILD_COLOR + 1];
-
 /**
- * @brief Tạo bản trạng thái chỉ lộ tay bài của người xem và đồng đội.
- * @param[in] game Trạng thái hiện tại của ván đấu.
- * @param[in] viewer Ghế nhận bản trạng thái.
- * @param[out] view Nhận dữ liệu ván. Bộ điều phối bổ sung thời gian và kết nối.
- * @return OK khi thành công, BAD_REQUEST nếu đối số không hợp lệ.
+ * @brief Tạo dữ liệu chỉ lộ tay bài của người xem và đồng đội.
  */
 Status viewBuild(const Game *game, Seat viewer, GameView *view);
 
 /**
- * @brief Mã hóa bản trạng thái riêng của một ghế thành payload GAME_STATE.
- * @param[in] view Bản trạng thái đã lọc theo ghế nhận.
- * @param[out] out Nhận tham chiếu JSON mà bên gọi phải giải phóng nếu thành công.
- * @return OK khi thành công, BAD_REQUEST nếu đối số sai, BUSY nếu không tạo được JSON.
+ * @brief Tạo payload GAME_STATE.
+ *
+ * Bên gọi giải phóng JSON khi thành công. Không tạo được JSON trả BUSY.
  */
 Status viewJson(const GameView *view, json_object **out);
 

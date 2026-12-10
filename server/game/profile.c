@@ -32,12 +32,33 @@ static uint32_t addCount(uint32_t base, uint32_t increment) {
     return increment > UINT32_MAX - base ? UINT32_MAX : base + increment;
 }
 
+static void updateCompetitiveStats(ProfileStats *stats, const PlayerResult *player,
+                                   bool won, bool teamMode) {
+    stats->wins = addCount(stats->wins, won);
+    stats->teamWins = addCount(stats->teamWins, won && teamMode);
+    stats->plus4 = addCount(stats->plus4, player->stats.plus4);
+    stats->unoCalls = addCount(stats->unoCalls, player->stats.unoCalls);
+    if (won) {
+        stats->streak = stats->streak < 0            ? 1
+                       : stats->streak == INT32_MAX ? INT32_MAX
+                                                    : stats->streak + 1;
+        if ((uint32_t)stats->streak > stats->bestStreak) {
+            stats->bestStreak = (uint32_t)stats->streak;
+        }
+    } else {
+        stats->streak = stats->streak > 0            ? -1
+                       : stats->streak == INT32_MIN ? INT32_MIN
+                                                    : stats->streak - 1;
+    }
+    if (player->eloAfter > stats->peakElo) stats->peakElo = player->eloAfter;
+}
+
 Status profileCompute(Store *store, const MatchResult *result,
                       ProfileDelta out[PROFILE_SEAT_COUNT]) {
     if (!store || !result || !out || result->status == MATCH_ACTIVE) return BAD_REQUEST;
     ProfileDelta deltas[PROFILE_SEAT_COUNT] = {0};
     bool teamMode = result->mode == TWO_V_TWO || result->mode == SIDE;
-    // Ghế bot ban đầu có userId bằng 0. Người rời trận vẫn giữ userId để tính kết quả.
+    /* Ghế bot ban đầu có userId bằng 0. Người rời trận vẫn giữ userId để tính kết quả. */
     bool vsBots = false;
     for (Seat seat = 0; seat < PROFILE_SEAT_COUNT; seat++) {
         if (!result->players[seat].userId) vsBots = true;
@@ -52,27 +73,11 @@ Status profileCompute(Store *store, const MatchResult *result,
 
             ProfileStats after = before;
             after.matches = addCount(before.matches, 1);
-            // Các mốc này được ghi theo giá trị tuyệt đối, nên trận có bot giữ số liệu cũ.
+            /* Các mốc này được ghi theo giá trị tuyệt đối, nên trận có bot giữ số liệu cũ. */
             if (!vsBots) {
                 bool won = !player->left && (teamMode ? player->team == result->winnerTeam
                                                       : seat == result->winnerSeat);
-                after.wins = addCount(before.wins, won);
-                after.teamWins = addCount(before.teamWins, won && teamMode);
-                after.plus4 = addCount(before.plus4, player->stats.plus4);
-                after.unoCalls = addCount(before.unoCalls, player->stats.unoCalls);
-                if (won) {
-                    after.streak = before.streak < 0            ? 1
-                                   : before.streak == INT32_MAX ? INT32_MAX
-                                                                : before.streak + 1;
-                    if ((uint32_t)after.streak > before.bestStreak) {
-                        after.bestStreak = (uint32_t)after.streak;
-                    }
-                } else {
-                    after.streak = before.streak > 0            ? -1
-                                   : before.streak == INT32_MIN ? INT32_MIN
-                                                                : before.streak - 1;
-                }
-                if (player->eloAfter > before.peakElo) after.peakElo = player->eloAfter;
+                updateCompetitiveStats(&after, player, won, teamMode);
             }
             deltas[seat] =
                 (ProfileDelta){.add = {.matches = after.matches - before.matches,

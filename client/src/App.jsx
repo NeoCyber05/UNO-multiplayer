@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Stage from './components/Stage.jsx';
-import MusicPlayer from './components/MusicPlayer.jsx';
 import Login from './pages/Login.jsx';
 import Lobby from './pages/Lobby.jsx';
 import CustomRoom from './pages/CustomRoom.jsx';
@@ -36,7 +35,6 @@ export default function App() {
 
   return (
     <Stage>
-      <MusicPlayer />
       {(reconnecting || (me && connection === 'disconnected')) && (
         <div className="connection-banner" role="status">
           {reconnecting ? 'Đang kết nối lại với máy chủ…' : 'Đã mất kết nối với máy chủ.'}

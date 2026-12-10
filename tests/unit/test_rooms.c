@@ -184,19 +184,19 @@ static void testHostMigration(void) {
 
     /* When host (User1) leaves before start, host migrates to the remaining human
      * with the lowest seat number (User2, seat 1). */
-    assert(roomsLeave(rooms, 201) == OK);
+    roomsLeave(rooms, 201);
     assert(!room->seats[0].occupied);
     assert(room->hostSeat == 1);
     assert(room->seats[1].occupied && room->seats[1].userId == 202);
 
     /* User2 leaves -> host migrates to User3 (seat 2) */
-    assert(roomsLeave(rooms, 202) == OK);
+    roomsLeave(rooms, 202);
     assert(!room->seats[1].occupied);
     assert(room->hostSeat == 2);
     assert(room->seats[2].occupied && room->seats[2].userId == 203);
 
     /* User3 (last human) leaves -> room is cleaned up even if bot was in seat 3 */
-    assert(roomsLeave(rooms, 203) == OK);
+    roomsLeave(rooms, 203);
     assert(roomsFindByCode(rooms, code) == NULL);
 
     roomsDestroy(rooms);
@@ -317,13 +317,13 @@ static void testInvite30sSlotReclamation(void) {
     assert(roomsInit(&rooms, NULL, NULL) == OK);
 
     /* Fill all 64 invite slots with expired invites (31 seconds ago) */
-    uint64_t now = accountsGetNowMs();
+    uint64_t now = appNowMs();
     for (int i = 0; i < MAX_INVITES; i++) {
         rooms->invites[i].active = true;
         snprintf(rooms->invites[i].inviteId, sizeof(rooms->invites[i].inviteId), "inv-%03d", i);
         rooms->invites[i].senderId = 100 + (UserId)i;
         rooms->invites[i].recipientId = 200 + (UserId)i;
-        strcpy(rooms->invites[i].kind, "party");
+        rooms->invites[i].isParty = true;
         rooms->invites[i].createdAtMs = now - 31000ULL;
     }
 
@@ -333,10 +333,11 @@ static void testInvite30sSlotReclamation(void) {
     /* Slot 1 is expired (created 31s ago) */
     rooms->invites[1].createdAtMs = now - 31000ULL;
 
-    char outId[37] = {0};
     /* Creating an invite should reclaim an expired slot (e.g. slot 1),
      * NOT overwrite active slot 0. */
-    assert(roomsInviteCreate(rooms, 999, 888, "party", NULL, outId) == OK);
+    const Invite *created = roomsInviteCreate(rooms, 999, 888, true, TWO_V_TWO, NULL);
+    assert(created != NULL);
+    const char *outId = created->inviteId;
 
     /* Verify slot 0 is STILL active and untouched */
     assert(rooms->invites[0].active == true);

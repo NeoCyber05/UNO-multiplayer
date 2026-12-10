@@ -5,51 +5,50 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Kết quả của mọi thao tác. Tên enum cũng là mã lỗi gửi trên wire (xem
- * statusCode), nên không được đổi thứ tự. */
+/* statusCode dùng thứ tự enum để chọn mã lỗi gửi qua mạng. Giữ nguyên thứ tự này. */
 typedef enum {
     OK, BAD_REQUEST, UNAUTHENTICATED, FORBIDDEN, BUSY, NOT_FOUND, ROOM_FULL,
     INVALID_ACTION, NOT_YOUR_TURN, STALE_TURN, STALE_REQUEST, RATE_LIMITED,
     STORAGE_ERROR, SERVER_FULL
 } Status;
 
+/* Kích thước bộ đệm chuỗi dùng chung, đã tính byte NUL kết thúc. */
 enum {
-    /* UUID dạng chuỗi 36 ký tự cộng NUL. */
-    MATCH_ID_SIZE = 37,
-    /* Tên hiển thị tối đa 64 byte UTF-8 cộng NUL. */
-    PLAYER_NAME_SIZE = 65,
-    AVATAR_ID_SIZE = 32,
+    NAME_SIZE = 65,      /* Tên hiển thị tối đa 64 byte. */
+    AVATAR_SIZE = 32,    /* Mã avatar, ví dụ "fox". */
+    MATCH_ID_SIZE = 37,  /* Mã trận 32 ký tự hex, dư chỗ cho dạng UUID 36 ký tự. */
+    ROOM_CODE_SIZE = 7,  /* Mã phòng 6 ký tự, ví dụ "AB12CD" hoặc mã hàng chờ "Q00042". */
     EVENT_TYPE_SIZE = 32,
-    /* Đủ chứa danh sách cả 112 mã lá bài trong một payload JSON. */
+    /* Đối tượng JSON đủ chỗ cho danh sách ID của cả 112 lá bài. */
     EVENT_PAYLOAD_SIZE = 2048,
-    EVENT_BATCH_CAPACITY = 32,
-    MATCH_SEAT_COUNT = 4
+    /* Một nước đi sinh tối đa vài chục sự kiện (rút phạt, đổi lượt, thắng). */
+    EVENT_BATCH_MAX = 32
 };
 
 typedef uint64_t UserId;
 typedef uint8_t Seat;
 typedef char MatchId[MATCH_ID_SIZE];
-/* Định danh kết nối logic: chỉ số slot cộng bộ đếm tái sử dụng, không bao giờ là fd. */
+/* Định danh kết nối bằng chỉ số slot và số lần tái sử dụng slot. */
 typedef struct { uint32_t slot, generation; } ConnId;
 typedef enum { CLASSIC, TWO_V_TWO, SIDE, DRAFT } Mode;
 typedef enum { EASY, NORMAL, HARD } BotLevel;
 
 typedef struct {
     UserId userId;
-    char name[PLAYER_NAME_SIZE], avatar[AVATAR_ID_SIZE];
+    char name[NAME_SIZE], avatar[AVATAR_SIZE];
     BotLevel botLevel;
     bool isBot;
 } PlayerSpec;
 
 typedef struct {
     uint64_t seq, revision;
-    int actor; /* -1 cho sự kiện do server sinh ra */
-    char type[EVENT_TYPE_SIZE], payload[EVENT_PAYLOAD_SIZE]; /* payload là một object JSON */
+    int actor; /* -1 for server events */
+    char type[EVENT_TYPE_SIZE], payload[EVENT_PAYLOAD_SIZE];
 } MatchEvent;
 
 typedef struct {
     size_t count;
-    MatchEvent events[EVENT_BATCH_CAPACITY];
+    MatchEvent events[EVENT_BATCH_MAX];
 } EventBatch;
 
 typedef struct {
@@ -70,9 +69,9 @@ typedef struct {
     Mode mode;
     bool ranked;
     MatchStatus status;
-    int winnerSeat, winnerTeam; /* -1 khi không có */
+    int winnerSeat, winnerTeam; /* -1 if absent */
     uint64_t durationMs;
-    PlayerResult players[MATCH_SEAT_COUNT];
+    PlayerResult players[4];
 } MatchResult;
 
 typedef enum {

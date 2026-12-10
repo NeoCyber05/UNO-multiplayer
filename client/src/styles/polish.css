@@ -134,7 +134,7 @@ button svg { flex-shrink:0; }
 .mr__head { color:white; }.mr__title { -webkit-text-stroke:0; font-size:64px; text-shadow:0 4px 0 #b37731; }.mr__solo,.mr__team { border-radius:23px; padding:20px; }.mr-row { background:#f1f6f9; border-radius:14px; }.mr__unranked { background:var(--surface); }
 .seg { background:#eaf1f5; border-radius:13px; }.seg__btn { border-radius:10px; }.seg__btn.is-on { background:#ffe6a0; color:#886629; }
 .pf-card { background:linear-gradient(#fff8e4,#f2f7fa); }.pf-card__title { background:#e4f1f6; color:#4e8b9b; }.pf-tile,.pf-mode,.pf-match { background:#f0f5f8; }.pf-bar,.pf-mode__bar { background:#e1eaf0; }.pf-card__foot { border-color:var(--line); }.pf-fun span { background:#edf3f7; }.pf-badge.is-locked { background:#f1f4f6; }
-.set-group,.settings__group { background:#eff4f7; border:1px solid #e2ebf0; }.set-nav__item.is-on { background:#fff1c9; color:#a0782c; }.settings { color:var(--text); }
+.set-group { background:#eff4f7; border:1px solid #e2ebf0; }.set-nav__item.is-on { background:#fff1c9; color:#a0782c; }.settings { color:var(--text); }
 
 /* Shared overlay focus behavior and enter/exit motion. */
 .modal { animation:none; background:#244b704d; backdrop-filter:blur(4px); transition:background-color 200ms ease-out,backdrop-filter 200ms ease-out,display 240ms allow-discrete; }

@@ -5,7 +5,7 @@
 
 enum { WINNING_PLAY_SCORE = 1000 };
 
-/* Lấy mẫu hồ chứa để các lựa chọn đồng điểm có cùng xác suất được chọn. */
+/* Chọn lại với xác suất 1/số nước đồng điểm để chúng có cơ hội như nhau. */
 static bool prefer(int score, int *best, unsigned *ties, uint64_t *randomState) {
     if (score < *best) return false;
     if (score > *best) {
@@ -14,6 +14,21 @@ static bool prefer(int score, int *best, unsigned *ties, uint64_t *randomState) 
         return true;
     }
     return gameRandom(randomState) % ++*ties == 0;
+}
+
+/**
+ * @brief Chấm điểm lá tấn công (rút bài, mất lượt) theo người ngồi kế tiếp.
+ * @param[in] friendly    Người kế tiếp là đồng đội.
+ * @param[in] threat      Người kế tiếp còn tối đa hai lá.
+ * @param[in] ifFriendly  Điểm khi đánh vào đồng đội (thường âm).
+ * @param[in] ifThreat    Điểm khi chặn đối thủ sắp thắng.
+ * @param[in] otherwise   Điểm trong các trường hợp còn lại.
+ * @return Điểm cộng thêm cho nước đi.
+ */
+static int attackScore(bool friendly, bool threat, int ifFriendly, int ifThreat, int otherwise) {
+    if (friendly) return ifFriendly;
+    if (threat) return ifThreat;
+    return otherwise;
 }
 
 static int scorePlay(const GameView *view, const Card *card, BotLevel level, int sameColorCount) {
@@ -30,7 +45,7 @@ static int scorePlay(const GameView *view, const Card *card, BotLevel level, int
         break;
     case DRAW_TWO:
     case SKIP:
-        score += friendly ? -8 : threat ? 12 : 6;
+        score += attackScore(friendly, threat, -8, 12, 6);
         break;
     case REVERSE:
         score += 2;
@@ -39,7 +54,7 @@ static int scorePlay(const GameView *view, const Card *card, BotLevel level, int
         score -= 4;
         break;
     case WILD_FOUR:
-        score += friendly ? -16 : threat ? 14 : -2;
+        score += attackScore(friendly, threat, -16, 14, -2);
         break;
     default:
         break;
@@ -57,6 +72,61 @@ static int scorePlay(const GameView *view, const Card *card, BotLevel level, int
     return score;
 }
 
+static int pickDraftOffer(const GameView *view, uint64_t *randomState) {
+    int best = INT_MIN;
+    unsigned ties = 0;
+    int selected = -1;
+    for (int i = 0; i < DRAFT_OFFER_COUNT; i++) {
+        if (view->draft.offers[i].occupied && prefer(0, &best, &ties, randomState))
+            selected = i;
+    }
+    return selected;
+}
+
+/* Bot mức thường và khó ưu tiên màu còn nhiều lá để dễ đánh tiếp. */
+static Color pickWildColor(const int colorCounts[], BotLevel level, uint64_t *randomState) {
+    int best = INT_MIN;
+    unsigned ties = 0;
+    Color selected = NO_COLOR;
+    for (Color color = RED; color <= BLUE; color++) {
+        if (prefer(level == EASY ? 0 : colorCounts[color], &best, &ties, randomState))
+            selected = color;
+    }
+    return selected;
+}
+
+static bool pickAction(const GameView *view, BotLevel level, uint64_t *randomState,
+                       Intent *intent) {
+    const Pile *hand = &view->players[view->viewerSeat].hand;
+    int colorCounts[WILD_COLOR + 1] = {0};
+    for (int i = 0; i < hand->count; i++) {
+        colorCounts[hand->cards[i].color]++;
+    }
+    int best = INT_MIN;
+    int selected = -1;
+    unsigned ties = 0;
+    for (int i = 0; i < hand->count; i++) {
+        if (!view->legal[i]) continue;
+        const Card *card = &hand->cards[i];
+        int score = scorePlay(view, card, level, colorCounts[card->color]);
+        if (prefer(score, &best, &ties, randomState)) selected = i;
+    }
+    if (selected >= 0) {
+        const Card *card = &hand->cards[selected];
+        intent->kind = PLAY;
+        memcpy(intent->cardId, card->id, sizeof intent->cardId);
+        if (card->color == WILD_COLOR)
+            intent->color = pickWildColor(colorCounts, level, randomState);
+    } else if (view->canPass) {
+        intent->kind = PASS;
+    } else if (view->canDraw) {
+        intent->kind = DRAW;
+    } else {
+        return false;
+    }
+    return true;
+}
+
 Status botChoose(const GameView *view, BotLevel level, uint64_t *randomState, Intent *out) {
     if (!view || !randomState || !out || view->viewerSeat >= SEAT_COUNT || (unsigned)level > HARD)
         return BAD_REQUEST;
@@ -70,48 +140,11 @@ Status botChoose(const GameView *view, BotLevel level, uint64_t *randomState, In
     } else if (view->viewerSeat != view->turn) {
         return NOT_YOUR_TURN;
     } else if (view->phase == DRAFTING) {
-        int best = INT_MIN;
-        unsigned ties = 0;
         intent.kind = DRAFT_PICK;
-        for (int i = 0; i < DRAFT_OFFER_COUNT; i++) {
-            if (view->draft.offers[i].occupied && prefer(0, &best, &ties, randomState))
-                intent.index = i;
-        }
-        if (!ties) return INVALID_ACTION;
-    } else {
-        const Pile *hand = &view->players[view->viewerSeat].hand;
-        int colorCounts[WILD_COLOR + 1] = {0};
-        for (int i = 0; i < hand->count; i++)
-            colorCounts[hand->cards[i].color]++;
-        int best = INT_MIN, selectedIndex = -1;
-        unsigned ties = 0;
-        for (int i = 0; i < hand->count; i++) {
-            if (!view->legal[i]) continue;
-            const Card *card = &hand->cards[i];
-            if (prefer(scorePlay(view, card, level, colorCounts[card->color]), &best, &ties,
-                       randomState))
-                selectedIndex = i;
-        }
-        if (selectedIndex >= 0) {
-            Card card = hand->cards[selectedIndex];
-            intent.kind = PLAY;
-            memcpy(intent.cardId, card.id, sizeof intent.cardId);
-            /* Bot mức thường và khó ưu tiên màu còn nhiều lá để dễ đánh tiếp. */
-            if (card.color == WILD_COLOR) {
-                best = INT_MIN;
-                ties = 0;
-                for (Color color = RED; color <= BLUE; color++) {
-                    if (prefer(level == EASY ? 0 : colorCounts[color], &best, &ties, randomState))
-                        intent.color = color;
-                }
-            }
-        } else if (view->canPass) {
-            intent.kind = PASS;
-        } else if (view->canDraw) {
-            intent.kind = DRAW;
-        } else {
-            return INVALID_ACTION;
-        }
+        intent.index = pickDraftOffer(view, randomState);
+        if (intent.index < 0) return INVALID_ACTION;
+    } else if (!pickAction(view, level, randomState, &intent)) {
+        return INVALID_ACTION;
     }
     *out = intent;
     return OK;

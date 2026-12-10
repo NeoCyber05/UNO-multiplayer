@@ -7,11 +7,11 @@
 #include <stdint.h>
 
 enum {
-    /* Số byte chưa gửi tối đa cho mỗi kết nối trước khi coi là client đọc quá chậm. */
+    /* Giới hạn dữ liệu chưa gửi để một client đọc chậm không chiếm hết bộ nhớ. */
     CONN_OUT_BUF_SIZE = 262144 /* 256 KiB */
 };
 
-/* Một luồng TCP non-blocking kèm bộ ghép frame và phần dữ liệu chờ gửi. */
+/* Kết nối TCP không chặn, giữ frame nhận dở và các byte chưa gửi. */
 typedef struct {
     int fd;
     uint32_t slot;
@@ -24,58 +24,39 @@ typedef struct {
 } Conn;
 
 /**
- * @brief Nhận quyền sở hữu socket đã kết nối và chuyển nó sang non-blocking.
- * @param[out] connection Kết nối cần khởi tạo.
- * @param[in] fd Socket đã kết nối, hoặc -1 cho chỗ trống chưa có kết nối.
- * @param[in] slot Chỉ số slot logic; không phải fd.
- * @param[in] generation Bộ đếm tái sử dụng slot để phát hiện tham chiếu cũ.
- * @return OK; BAD_REQUEST khi @p connection là NULL hoặc fcntl() không đặt được
- *         O_NONBLOCK. Khi fcntl() lỗi, struct vẫn được khởi tạo đủ nên caller
- *         phải gọi connClose để đóng socket.
+ * @brief Nhận quyền đóng socket và bật chế độ không chặn.
+ *
+ * fd bằng -1 để giữ chỗ. slot là chỉ số trong bảng, generation phân biệt các lần tái sử dụng slot.
  */
 Status connInit(Conn *connection, int fd, uint32_t slot, uint32_t generation);
 
 /**
- * @brief Đọc cho tới khi socket báo hết dữ liệu và giải mã mọi frame đầy đủ.
- * @param[in,out] connection Kết nối có socket đang đọc được.
- * @param[in] onFrame Được gọi cho mỗi frame; xem frameFeed về vòng đời envelope.
- * @param[in] context Chuyển nguyên cho @p onFrame.
- * @return OK khi recv() báo EAGAIN/EWOULDBLOCK. BAD_REQUEST khi gặp EOF (recv()
- *         trả 0) hoặc lỗi socket; lỗi frame hoặc kết quả khác OK của callback
- *         được trả nguyên; mọi trường hợp này đều bật `closing`. Trả
- *         RATE_LIMITED mà không đọc khi kết nối đã `closing`, và BAD_REQUEST
- *         khi đối số NULL hoặc fd đã đóng.
+ * @brief Đọc và chuyển từng frame đầy đủ cho callback, dừng ở EAGAIN/EWOULDBLOCK.
+ *
+ * EOF, lỗi socket, lỗi frame hoặc callback trả lỗi sẽ đánh dấu closing. Kết nối đã closing trả
+ * RATE_LIMITED. Đối số sai hoặc fd đã đóng trả BAD_REQUEST.
  */
 Status connRead(Conn *connection, FrameCallback onFrame, void *context);
 
 /**
- * @brief Mã hóa envelope và nối vào phần dữ liệu chờ gửi.
+ * @brief Mã hóa và xếp frame, vẫn để nơi gọi sở hữu payload.
  *
- * Hàm không gửi gì; hãy gọi connFlush hoặc chờ POLLOUT.
- *
- * @param[in,out] connection Kết nối đích.
- * @param[in] envelope Thông điệp cần xếp hàng; payload không bị chiếm quyền sở hữu.
- * @return OK, lỗi mã hóa, hoặc RATE_LIMITED khi buffer gửi sẽ vượt
- *         CONN_OUT_BUF_SIZE (kết nối khi đó bị đánh dấu `closing`).
+ * Gửi bằng connFlush hoặc khi có POLLOUT. Nếu vượt giới hạn đệm thì trả RATE_LIMITED và đánh dấu
+ * closing.
  */
 Status connQueue(Conn *connection, const Envelope *envelope);
 
 /**
- * @brief Gửi phần dữ liệu chờ cho tới khi hết hoặc socket báo sẽ chặn.
+ * @brief Gửi tới khi hết đệm hoặc socket tạm đầy.
  *
- * send() có thể nhận ít byte hơn số được đưa; phần còn lại vẫn nằm trong hàng
- * đợi và `outPos` ghi lại số byte kernel đã nhận.
- *
- * @param[in,out] connection Kết nối có dữ liệu chờ gửi.
- * @return OK khi đã gửi hết hoặc socket sẽ chặn (xem `outLen > outPos` để biết
- *         có cần chờ POLLOUT không). BAD_REQUEST khi lỗi socket, đồng thời bật
- *         `closing`.
+ * outLen > outPos thì vẫn cần chờ POLLOUT. Lỗi socket trả BAD_REQUEST và đánh dấu closing.
  */
 Status connFlush(Conn *connection);
 
 /**
- * @brief Đóng socket và đặt lại kết nối; gọi hai lần vẫn an toàn.
- * @param[in,out] connection Kết nối cần đóng; fd chỉ bị đóng tối đa một lần.
+ * @brief Đóng fd và đặt lại kết nối.
+ *
+ * Có thể gọi hai lần.
  */
 void connClose(Conn *connection);
 

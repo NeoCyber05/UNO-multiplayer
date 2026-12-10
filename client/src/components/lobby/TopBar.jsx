@@ -1,10 +1,9 @@
 import Avatar from '../Avatar.jsx';
 import RankBadge from '../RankBadge.jsx';
-import { IconGear, IconMute, IconSound } from '../Icons.jsx';
+import { IconGear } from '../Icons.jsx';
 import { ASSETS } from '../../config/assets';
 
-/** Thanh trên Sảnh: thẻ hồ sơ (bấm mở hồ sơ), logo, nút âm thanh + cài đặt. */
-export default function TopBar({ me, muted, onToggleMute, onProfile, onSettings }) {
+export default function TopBar({ me, onProfile, onSettings }) {
   return (
     <header className="topbar">
       <button type="button" className="topbar__profile" onClick={onProfile} aria-label="Hồ sơ">
@@ -25,9 +24,6 @@ export default function TopBar({ me, muted, onToggleMute, onProfile, onSettings 
       </div>
 
       <div className="topbar__actions">
-        <button type="button" className="topbar__btn" onClick={onToggleMute} aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}>
-          {muted ? <IconMute size={22} /> : <IconSound size={22} />}
-        </button>
         <button type="button" className="topbar__btn" onClick={onSettings} aria-label="Cài đặt">
           <IconGear size={22} />
         </button>

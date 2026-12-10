@@ -9,7 +9,6 @@ SEAT_COUNT = 4
 KICKED_SEAT = 1
 MATCH_TIMEOUT_S = 60
 PUSH_TIMEOUT_S = 3.0
-AUTH_LIMIT = 100
 
 def is_error(resp, expected_code):
     if resp.get("type") == expected_code:
@@ -58,7 +57,7 @@ def register_and_login(server, email, name, avatar):
 
 class TestRooms(unittest.TestCase):
     def test_room_creation_and_join_broadcast(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             client_a, uid_a = register_and_login(server, "alice@test.com", "Alice", "fox")
             client_b, uid_b = register_and_login(server, "bob@test.com", "Bob", "bear")
             try:
@@ -115,7 +114,7 @@ class TestRooms(unittest.TestCase):
                 client_b.close()
 
     def test_host_privileges_and_bots(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             client_a, uid_a = register_and_login(server, "host@test.com", "HostUser", "fox")
             client_b, uid_b = register_and_login(server, "guest@test.com", "GuestUser", "bear")
             try:
@@ -153,7 +152,7 @@ class TestRooms(unittest.TestCase):
                 client_b.close()
 
     def test_invite_flow(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             client_a, uid_a = register_and_login(server, "inviter@test.com", "Inviter", "fox")
             client_b, uid_b = register_and_login(server, "invitee@test.com", "Invitee", "owl")
             try:
@@ -188,7 +187,7 @@ class TestRooms(unittest.TestCase):
                 client_b.close()
 
     def test_party_limits(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             client_a, uid_a = register_and_login(server, "p1@test.com", "Party1", "fox")
             client_b, uid_b = register_and_login(server, "p2@test.com", "Party2", "bear")
             client_c, uid_c = register_and_login(server, "p3@test.com", "Party3", "cat")
@@ -222,7 +221,7 @@ class TestRooms(unittest.TestCase):
                 client_c.close()
 
     def test_race_for_last_seat(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             host, uid_h = register_and_login(server, "host_race@test.com", "HostRace", "fox")
             c1, uid_1 = register_and_login(server, "joiner1@test.com", "Joiner1", "bear")
             c2, uid_2 = register_and_login(server, "joiner2@test.com", "Joiner2", "cat")
@@ -265,7 +264,7 @@ class TestRooms(unittest.TestCase):
                 c2.close()
 
     def test_party_leave_broadcast(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             client_a, uid_a = register_and_login(server, "pa@test.com", "PartyA", "fox")
             client_b, uid_b = register_and_login(server, "pb@test.com", "PartyB", "bear")
             try:
@@ -301,7 +300,7 @@ class TestRooms(unittest.TestCase):
                 client_b.close()
 
     def test_kick_notifies_target(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             host, uid_h = register_and_login(server, "kickhost@test.com", "KickHost", "fox")
             guest, uid_g = register_and_login(server, "kicked@test.com", "Kicked", "bear")
             try:
@@ -322,7 +321,7 @@ class TestRooms(unittest.TestCase):
                 guest.close()
 
     def test_party_invite_keeps_mode(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             client_a, uid_a = register_and_login(server, "sidea@test.com", "SideA", "fox")
             client_b, uid_b = register_and_login(server, "sideb@test.com", "SideB", "bear")
             client_c, uid_c = register_and_login(server, "sidec@test.com", "SideC", "cat")
@@ -353,7 +352,7 @@ class TestRooms(unittest.TestCase):
                 client_c.close()
 
     def test_room_closed_after_match(self):
-        with ServerProcess(auth_limit=100) as server:
+        with ServerProcess() as server:
             clients = login_many(server, SEAT_COUNT)
             host, guest = clients[0], clients[1]
             try:
@@ -380,7 +379,7 @@ class TestRooms(unittest.TestCase):
                     client.close()
 
     def test_relogin_receives_room_state(self):
-        with ServerProcess(auth_limit=50) as server:
+        with ServerProcess() as server:
             host, uid_h = register_and_login(server, "rehost@test.com", "ReHost", "fox")
             guest, uid_g = register_and_login(server, "reguest@test.com", "ReGuest", "bear")
             fresh = WireClient("127.0.0.1", server.port)
@@ -423,7 +422,7 @@ class TestSessionLeave(unittest.TestCase):
     outside a match drops queue, invites and room/party membership at once."""
 
     def test_logout_leaves_waiting_room(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             host, guest = login_many(server, 2)
             try:
                 created = host.request("ROOM_CREATE", {"mode": "classic"})
@@ -440,7 +439,7 @@ class TestSessionLeave(unittest.TestCase):
                 close_all([host, guest])
 
     def test_logout_dissolves_party(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             leader, partner = login_many(server, 2)
             try:
                 make_party(leader, partner, "2v2")
@@ -452,7 +451,7 @@ class TestSessionLeave(unittest.TestCase):
                 close_all([leader, partner])
 
     def test_logout_leaves_queue(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             leaver, stayer = login_many(server, 2)
             try:
                 for client in (leaver, stayer):
@@ -472,7 +471,7 @@ class TestSessionLeave(unittest.TestCase):
                 close_all([leaver, stayer])
 
     def test_login_other_account_leaves_room(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             host, first, second = login_many(server, 3)
             second.close()
             try:
@@ -506,7 +505,7 @@ class TestSessionLeave(unittest.TestCase):
                 close_all([host, first, second])
 
     def test_resume_other_account_leaves_room(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             host, first, second = login_many(server, 3)
             # Dropping the socket keeps the session, so its token can RESUME.
             second.close()

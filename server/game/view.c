@@ -43,11 +43,11 @@ Status viewBuild(const Game *game, Seat viewer, GameView *view) {
     return OK;
 }
 
-const char *const VIEW_COLOR_NAMES[WILD_COLOR + 1] = {"", "red", "yellow", "green", "blue", "wild"};
+static const char *const COLOR_NAMES[] = {"", "red", "yellow", "green", "blue", "wild"};
 static const char *const CARD_VALUE_NAMES[] = {
     "0", "1", "2",    "3",       "4",     "5",           "6",    "7",
     "8", "9", "skip", "reverse", "draw2", "discard_all", "wild", "wild4"};
-const char *const VIEW_MODE_NAMES[DRAFT + 1] = {"classic", "2v2", "side", "draft"};
+static const char *const MODE_NAMES[] = {"classic", "2v2", "side", "draft"};
 static const char *const PHASE_NAMES[] = {"PLAYING", "FINISHED", "DRAFT"};
 static const char *const BOT_LEVEL_NAMES[] = {"easy", "normal", "hard"};
 
@@ -67,7 +67,7 @@ static bool appendItem(json_object *array, json_object *child) {
 static json_object *cardJson(const Card *card) {
     json_object *obj = json_object_new_object();
     if (addField(obj, "id", json_object_new_string(card->id)) &&
-        addField(obj, "color", json_object_new_string(VIEW_COLOR_NAMES[card->color])) &&
+        addField(obj, "color", json_object_new_string(COLOR_NAMES[card->color])) &&
         addField(obj, "value", json_object_new_string(CARD_VALUE_NAMES[card->value])))
         return obj;
     json_object_put(obj);
@@ -105,6 +105,37 @@ fail:
     return NULL;
 }
 
+static bool addPlayers(json_object *root, const GameView *view) {
+    json_object *seats = json_object_new_array();
+    if (!addField(root, "players", seats)) return false;
+    for (Seat seat = 0; seat < SEAT_COUNT; seat++)
+        if (!appendItem(seats, playerJson(&view->players[seat], seat))) return false;
+    json_object *ids = json_object_new_array();
+    if (!addField(root, "legalCardIds", ids)) return false;
+    const Pile *hand = &view->players[view->viewerSeat].hand;
+    for (int i = 0; i < hand->count; i++)
+        if (view->legal[i] && !appendItem(ids, json_object_new_string(hand->cards[i].id)))
+            return false;
+    return true;
+}
+
+static bool addDraft(json_object *root, const GameView *view) {
+    json_object *offers = json_object_new_array();
+    if (!addField(root, "offers", offers)) return false;
+    if (view->phase == DRAFTING) {
+        if (!addField(root, "draftTurn", json_object_new_uint64(view->draft.turn))) return false;
+        /* Giữ null ở ô đã lấy để chỉ số client gửi vẫn khớp với ô trên máy chủ. */
+        for (int i = 0; i < DRAFT_OFFER_COUNT; i++) {
+            if (view->draft.offers[i].occupied) {
+                if (!appendItem(offers, cardJson(&view->draft.offers[i].card))) return false;
+            } else if (json_object_array_add(offers, NULL) < 0)
+                return false;
+        }
+    } else if (json_object_object_add(root, "draftTurn", NULL) < 0)
+        return false;
+    return true;
+}
+
 Status viewJson(const GameView *view, json_object **out) {
     if (!out) return BAD_REQUEST;
     *out = NULL;
@@ -113,13 +144,13 @@ Status viewJson(const GameView *view, json_object **out) {
     if (!addField(root, "matchId", json_object_new_string(view->matchId)) ||
         !addField(root, "revision", json_object_new_uint64(view->revision)) ||
         !addField(root, "viewerSeat", json_object_new_int(view->viewerSeat)) ||
-        !addField(root, "mode", json_object_new_string(VIEW_MODE_NAMES[view->mode])) ||
+        !addField(root, "mode", json_object_new_string(MODE_NAMES[view->mode])) ||
         !addField(root, "teams",
                   json_object_new_boolean(view->mode == SIDE || view->mode == TWO_V_TWO)) ||
         !addField(root, "turn", json_object_new_int(view->turn)) ||
         !addField(root, "turnNo", json_object_new_uint64(view->turnNo)) ||
         !addField(root, "direction", json_object_new_int(view->direction)) ||
-        !addField(root, "currentColor", json_object_new_string(VIEW_COLOR_NAMES[view->currentColor])) ||
+        !addField(root, "currentColor", json_object_new_string(COLOR_NAMES[view->currentColor])) ||
         !addField(root, "topCard", cardJson(&view->topCard)) ||
         !addField(root, "drawCount", json_object_new_int(view->drawCount)) ||
         !addField(root, "phase", json_object_new_string(PHASE_NAMES[view->phase])) ||
@@ -130,29 +161,7 @@ Status viewJson(const GameView *view, json_object **out) {
         !addField(root, "canPass", json_object_new_boolean(view->canPass)) ||
         !addField(root, "canSayUno", json_object_new_boolean(view->canSayUno)))
         goto fail;
-    json_object *seats = json_object_new_array();
-    if (!addField(root, "players", seats)) goto fail;
-    for (Seat seat = 0; seat < SEAT_COUNT; seat++)
-        if (!appendItem(seats, playerJson(&view->players[seat], seat))) goto fail;
-    json_object *ids = json_object_new_array();
-    if (!addField(root, "legalCardIds", ids)) goto fail;
-    const Pile *hand = &view->players[view->viewerSeat].hand;
-    for (int i = 0; i < hand->count; i++)
-        if (view->legal[i] && !appendItem(ids, json_object_new_string(hand->cards[i].id)))
-            goto fail;
-    json_object *offers = json_object_new_array();
-    if (!addField(root, "offers", offers)) goto fail;
-    if (view->phase == DRAFTING) {
-        if (!addField(root, "draftTurn", json_object_new_uint64(view->draft.turn))) goto fail;
-        /* Giữ null ở ô đã lấy để chỉ số client gửi vẫn khớp với ô trên máy chủ. */
-        for (int i = 0; i < DRAFT_OFFER_COUNT; i++) {
-            if (view->draft.offers[i].occupied) {
-                if (!appendItem(offers, cardJson(&view->draft.offers[i].card))) goto fail;
-            } else if (json_object_array_add(offers, NULL) < 0)
-                goto fail;
-        }
-    } else if (json_object_object_add(root, "draftTurn", NULL) < 0)
-        goto fail;
+    if (!addPlayers(root, view) || !addDraft(root, view)) goto fail;
     if (view->phase == FINISHED) {
         json_object *winner = json_object_new_object();
         if (!addField(root, "winner", winner) ||

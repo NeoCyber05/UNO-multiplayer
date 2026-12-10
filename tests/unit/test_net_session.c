@@ -268,50 +268,6 @@ static void testInternalPingDropped(void) {
     nsDestroy(session);
 }
 
-static void testBackoffSequence(void) {
-    NetSession *session = nsCreate();
-    assert(nsNextBackoffMs(session) == 1000);
-    assert(nsNextBackoffMs(session) == 2000);
-    assert(nsNextBackoffMs(session) == 4000);
-    assert(nsNextBackoffMs(session) == 8000);
-    assert(nsNextBackoffMs(session) == 8000);
-
-    nsOnConnected(session);
-    assert(nsNextBackoffMs(session) == 1000);
-
-    nsDestroy(session);
-}
-
-static void testBackoffKeptUntilResumed(void) {
-    NetSession *session = nsCreate();
-    nsOnConnected(session);
-    loginWithToken(session);
-    nsOnDisconnected(session);
-    assert(nsNextBackoffMs(session) == 1000);
-    assert(nsNextBackoffMs(session) == 2000);
-
-    /* A server that accepts and then closes before answering RESUME must
-     * not reset the backoff, or it would be retried every second. */
-    nsOnConnected(session);
-    assert(nsState(session) == NS_RESUMING);
-    nsOnDisconnected(session);
-    assert(nsNextBackoffMs(session) == 4000);
-
-    /* Once RESUME is answered the session is usable again: start over. */
-    nsOnConnected(session);
-    int32_t resumeId = nsInternal(session, "RESUME");
-    assert(resumeId > 0);
-    Envelope okResponse = makeEnvelope(resumeId, "OK", NULL);
-    json_object *connState = NULL;
-    assert(nsIncoming(session, &okResponse, NULL, &connState) == NS_DROP);
-    json_object_put(connState);
-    assert(nsState(session) == NS_CONNECTED);
-    nsOnDisconnected(session);
-    assert(nsNextBackoffMs(session) == 1000);
-
-    nsDestroy(session);
-}
-
 static void testWireIdsResetPerConnection(void) {
     NetSession *session = nsCreate();
     nsOnConnected(session);
@@ -348,8 +304,6 @@ int main(void) {
     testPendingTableFull();
     testResumeFlow();
     testInternalPingDropped();
-    testBackoffSequence();
-    testBackoffKeptUntilResumed();
     testWireIdsResetPerConnection();
     nsDestroy(NULL);
     puts("net_session: OK");

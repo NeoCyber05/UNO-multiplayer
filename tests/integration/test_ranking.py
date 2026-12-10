@@ -7,7 +7,6 @@ from tests.integration.helpers import (
     ServerProcess, WireClient, login_many, play_until_result
 )
 
-AUTH_LIMIT = 100
 SEAT_COUNT = 4
 PUSH_TIMEOUT_S = 3.0
 MATCH_TIMEOUT_S = 60
@@ -99,7 +98,7 @@ def assert_ranked_result(test, result):
 
 class TestRanking(unittest.TestCase):
     def test_queue_ranked_match(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             clients = login_many(server, SEAT_COUNT)
             try:
                 queue_classic_match(self, clients)
@@ -112,7 +111,7 @@ class TestRanking(unittest.TestCase):
                 close_all(clients)
 
     def test_queue_then_room_busy(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             queued, roomed = login_many(server, 2)
             try:
                 joined = queued.request("QUEUE_JOIN", {"mode": "classic"})
@@ -144,7 +143,7 @@ class TestRanking(unittest.TestCase):
                 close_all([queued, roomed])
 
     def test_disconnect_removes_party_entry(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             leader, partner = login_many(server, 2)
             try:
                 make_party(leader, partner, "2v2")
@@ -166,7 +165,7 @@ class TestRanking(unittest.TestCase):
                 close_all([leader, partner])
 
     def test_party_leave_removes_party_entry(self):
-        with ServerProcess(auth_limit=AUTH_LIMIT) as server:
+        with ServerProcess() as server:
             leader, partner, solo = login_many(server, 3)
             try:
                 make_party(leader, partner, "side")
@@ -186,7 +185,7 @@ class TestRanking(unittest.TestCase):
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
             db_path = tmp.name
         try:
-            with ServerProcess(db=db_path, auth_limit=AUTH_LIMIT) as server:
+            with ServerProcess(db=db_path) as server:
                 clients = login_many(server, SEAT_COUNT)
                 try:
                     queue_classic_match(self, clients)
@@ -196,7 +195,7 @@ class TestRanking(unittest.TestCase):
                     close_all(clients)
 
             # Same DB after a restart: ELO survived, then a ranked match is cut by SIGTERM.
-            with ServerProcess(db=db_path, auth_limit=AUTH_LIMIT) as server:
+            with ServerProcess(db=db_path) as server:
                 for client in clients:
                     reconnected = WireClient("127.0.0.1", server.port)
                     resp = reconnected.request("LOGIN", {
@@ -224,7 +223,7 @@ class TestRanking(unittest.TestCase):
                 db.close()
             self.assertEqual(row, (1, MATCH_ABORTED))
 
-            with ServerProcess(db=db_path, auth_limit=AUTH_LIMIT) as server:
+            with ServerProcess(db=db_path) as server:
                 for client in clients:
                     me = relogin(server, client)
                     self.assertEqual(me["elo"], elo_by_user[client.me["userId"]])

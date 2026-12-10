@@ -28,8 +28,12 @@ export function useSocial() {
     tag: person.tag ?? `UNO#${person.id}`,
   });
   const updateProfile = async ({ name = me.name, avatar = me.avatar }) => {
-    if (!validDisplayName(name)) throw new Error(INVALID_DISPLAY_NAME);
-    const response = await session.request('PROFILE_UPDATE', { name: name.trim(), avatar });
+    const displayName = name === me.name ? name : name.trim();
+    // Giữ nguyên tên cũ khi người chơi chỉ đổi avatar.
+    if (displayName !== me.name && !validDisplayName(displayName)) {
+      throw new Error(INVALID_DISPLAY_NAME);
+    }
+    const response = await session.request('PROFILE_UPDATE', { name: displayName, avatar });
     if (!response.profile) {
       const updated = await session.request('PROFILE_GET');
       if (updated.profile ?? updated.userId) session.receive('PROFILE_STATE', updated.profile ?? updated);

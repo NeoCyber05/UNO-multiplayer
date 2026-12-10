@@ -80,8 +80,7 @@ Desktop chạy trong WSL cần WSLg (Windows 11) để hiện cửa sổ.
    - Các máy khác: ghế B hiện `connected:false` rồi trở lại `true`.
    - Nếu mạng mất mà TCP chưa báo lỗi, desktop tự coi là mất kết nối sau 15 giây không nhận được gì (log `connection lost (heartbeat timeout)`).
 3. Tắt server (Ctrl+C): mọi desktop hiện `reconnecting` và vẫn mở. Bật lại server: desktop nối lại, `RESUME` bị từ chối nên UI nhận `CONNECTION_STATE` `connected` với `sessionExpired:true` và quay về màn đăng nhập.
-4. Đóng cửa sổ desktop khi đang `reconnecting`: chương trình thoát ngay, không treo. `connect` chạy non-blocking nên UI không bao giờ bị đứng; mỗi lần thử tới một IP không phản hồi bị hủy sau 3 giây rồi chờ backoff.
+4. Đóng cửa sổ desktop khi đang `reconnecting`: chương trình thoát ngay, không treo. `connect` chạy non-blocking nên UI không bao giờ bị đứng; mỗi lần thử tới một IP không phản hồi bị hủy sau 3 giây rồi chờ 2 giây trước lần thử sau.
 
-Chẩn đoán: thêm `--loop-probe` để desktop in ra stderr mỗi khi vòng lặp GTK bị đứng quá 500 ms (`main loop stalled for N ms`) và độ trễ lớn nhất lúc thoát (`loop probe max gap N ms`).
 
 Trong lúc chưa nối lại (hoặc đang `RESUME`), mọi yêu cầu từ UI bị trả ngay `ERROR` với `code:"DISCONNECTED"`; desktop không xếp hàng hay gửi lại yêu cầu cũ.

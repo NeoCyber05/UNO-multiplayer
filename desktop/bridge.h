@@ -12,105 +12,81 @@
 typedef void (*BridgeDoneCallback)(void *context);
 typedef void (*BridgeDisconnectCallback)(void *context);
 
-/** @brief Directory served under uno://app/; ignored when NULL or empty (copied). */
+/**
+ * @brief Sao chép đường dẫn dùng cho uno://app/.
+ *
+ * Bỏ qua NULL hoặc chuỗi rỗng.
+ */
 void bridgeSetAssetsDir(const char *assetsDir);
 
-/** @brief Current asset directory; "./client/dist" until set. */
+/**
+ * @brief Trả về đường dẫn hiện tại, mặc định là "./client/dist".
+ */
 const char *bridgeGetAssetsDir(void);
 
 /**
- * @brief Set who handles a SPIKE_DONE message (desktop smoke test).
- * @param[in] callback Callback, or NULL to quit the GTK main loop instead.
- * @param[in] context Passed to @p callback unchanged.
+ * @brief SPIKE_DONE gọi callback.
+ *
+ * Nếu callback là NULL thì thoát vòng lặp GTK.
  */
 void bridgeSetDoneCallback(BridgeDoneCallback callback, void *context);
 
 /**
- * @brief Set who is told when sending a JS request broke the connection.
+ * @brief Gọi khi gửi thất bại và kết nối đã hỏng, kể cả khi đệm gửi đầy.
  *
- * Called from bridgeDispatch after clientSend fails and the client can no
- * longer be used (peer gone, write error, output buffer overflow), so the
- * host can tear down and reconnect at once. The callback may close and free
- * the client. A frame that merely fails to encode does not trigger it.
- * @param[in] callback Callback, or NULL to disable.
- * @param[in] context Passed to @p callback unchanged.
+ * Callback có thể giải phóng client. Lỗi mã hóa frame không gọi callback.
  */
 void bridgeSetDisconnectCallback(BridgeDisconnectCallback callback, void *context);
 
 /**
- * @brief Register the uno:// scheme and the "uno" script message handler.
+ * @brief Đăng ký URI và nhận yêu cầu JS qua WebView.
  *
- * JS requests are mapped through @p session and sent on whatever client
- * @p clientSlot points at when each message arrives, so the host can swap
- * clients on reconnect without re-registering. A request that cannot be sent
- * because the session is not connected is answered at once with
- * {v:1,id:<js id>,type:"ERROR",payload:{code:"DISCONNECTED",message}};
- * requests are never queued, so nothing is replayed after a reconnect. Any
- * other rejection of a request with a positive id is answered the same way
- * with the Status name as code (e.g. "BAD_REQUEST") and a fixed message.
- * @param[in] webView View whose JS talks to native; must outlive the bridge.
- * @param[in] session Session used to map ids; must outlive @p webView.
- * @param[in] clientSlot Address of the host's current client variable
- *            (the variable may be NULL while disconnected).
- * @return OK when registered; BAD_REQUEST when an argument is NULL.
+ * Bridge mượn session và clientSlot. clientSlot trỏ đến biến do nơi gọi giữ, có thể đổi client khi
+ * kết nối lại. Yêu cầu bị từ chối với ID dương nhận ERROR ngay, không xếp hàng để gửi lại.
  */
 Status bridgeInit(WebKitWebView *webView, NetSession *session, Client **clientSlot);
 
 /**
- * @brief Validate one JS message and send it to the server.
+ * @brief Đổi ID của JS sang ID trên TCP.
  *
- * The JS id is replaced by a per-connection wire id from nsOutgoing; the
- * response is mapped back by nsIncoming. SPIKE_DONE (smoke test) is handled
- * locally and never sent. RESUME is not accepted from JS.
- * @param[in,out] session Session that allocates the wire id.
- * @param[in] client Connection to send on; NULL skips sending (tests).
- * @param[in] jsonText Message text from JS, not necessarily NUL-terminated.
- * @param[in] length Length of @p jsonText in bytes.
- * @param[out] outJsId Set to the JS id once it has been parsed, else 0, so
- *             the caller can answer the request with an ERROR. May be NULL.
- * @return OK when sent (or handled locally);
- *         BAD_REQUEST when the message is malformed, its type is not allowed
- *         from JS, its id is not positive, or @p session is NULL;
- *         BUSY when the session is not connected (or resuming) or has no free
- *         request slot; any other Status is a send failure from clientSend
- *         (if it broke the link, the disconnect callback has already run and
- *         @p client may have been freed).
+ * SPIKE_DONE xử lý tại chỗ và JS không được gửi RESUME. Khi client là NULL, chỉ kiểm tra và đăng
+ * ký yêu cầu. jsonText dài đúng length byte. Ghi ID đọc được vào outJsId (nếu có) để nơi gọi trả
+ * lỗi. Callback có thể giải phóng client. BAD_REQUEST nếu thông điệp không hợp lệ, BUSY khi phiên
+ * bận. Lỗi gửi trả nguyên mã.
  */
 Status bridgeDispatch(NetSession *session, Client *client, const char *jsonText, size_t length,
                        int32_t *outJsId);
 
-/** @brief Deliver @p envelope to JS as a "uno:message" event; see bridgeFormatEmitScript. */
+/**
+ * @brief Phát envelope cho JS dưới dạng sự kiện "uno:message".
+ */
 void bridgeEmit(WebKitWebView *webView, const Envelope *envelope);
 
 /**
- * @brief Build the JS that dispatches @p envelope as a "uno:message" event.
+ * @brief Bỏ trường token trước khi tạo script, kể cả trong phản hồi LOGIN.
  *
- * A "token" key is removed from the payload first: the session token never
- * reaches JS, not even inside a LOGIN reply.
- *
- * @return A g_malloc'd script the caller frees with g_free, or NULL.
+ * Nơi gọi giải phóng script bằng g_free. Trả NULL nếu không tạo được.
  */
 char *bridgeFormatEmitScript(const Envelope *envelope);
 
 /**
- * @brief Map a uno:// URI to a file below @p assetsDir.
+ * @brief Giải mã URI dưới thư mục asset.
  *
- * The path is percent-decoded first, then rejected if it contains "..", a
- * backslash, a NUL byte or starts with '/', so a page can never read files
- * outside the asset directory. An empty path serves index.html.
- *
- * @param[out] outPath Buffer of @p maxLength bytes for "<assetsDir>/<path>".
- * @return OK, or BAD_REQUEST for a rejected URI or a path that does not fit.
+ * Chặn NUL, dấu gạch ngược, đường dẫn tuyệt đối và "..". Đường dẫn rỗng mở index.html. Trả
+ * BAD_REQUEST nếu URI bị từ chối hoặc outPath quá nhỏ.
  */
 Status bridgeResolvePath(const char *assetsDir, const char *uri, char *outPath, size_t maxLength);
 
-/** @brief Content type for a file name by extension; application/octet-stream if unknown. */
+/**
+ * @brief Trả MIME theo đuôi file, mặc định application/octet-stream.
+ */
 const char *bridgeMimeType(const char *path);
 
 /**
- * @brief Serve uno:// from the asset directory; safe to call more than once.
- * @param[in] context Web context, or NULL for the default one.
- * @param[in] assetsDir Unused; the directory is read through bridgeGetAssetsDir.
+ * @brief Đăng ký uno:// một lần.
+ *
+ * context là NULL thì dùng WebContext mặc định. assetsDir giữ trong chữ ký để tương thích. Đọc
+ * đường dẫn từ bridgeGetAssetsDir.
  */
 void bridgeRegisterUriScheme(WebKitWebContext *context, const char *assetsDir);
 

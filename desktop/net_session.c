@@ -1,17 +1,14 @@
 #include "net_session.h"
-#include <sodium.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum {
-    BACKOFF_INITIAL_MS = 1000,
-    BACKOFF_MAX_MS = 8000,
-    NO_WIRE_ID = 0, /* id 0 is reserved for server pushes */
-    /* Server tokens are 64 hex chars; the margin tolerates a longer format. */
+    NO_WIRE_ID = 0, /* Máy chủ dùng ID 0 cho thông báo chủ động. */
+    /* Token hiện có 64 ký tự hex. Chừa chỗ nếu định dạng dài hơn. */
     TOKEN_CAPACITY = 128
 };
 
-/* Only these request types change native state when their response arrives. */
+/* Các lệnh này có phản hồi làm đổi trạng thái phiên trong mã C. */
 typedef enum {
     REQUEST_OTHER,
     REQUEST_LOGIN,
@@ -21,7 +18,7 @@ typedef enum {
 
 typedef struct {
     bool used;
-    bool internal; /* sent by native code: response is never forwarded */
+    bool internal; /* Mã C tự gửi và tự xử lý phản hồi của yêu cầu nội bộ. */
     int32_t wireId;
     int32_t jsId;
     RequestKind kind;
@@ -30,9 +27,7 @@ typedef struct {
 struct NetSession {
     NsState state;
     int32_t lastWireId;
-    uint32_t backoffMs;
-    /* Stored inline rather than on the heap so wiping it is the only way it
-     * ever goes away: no freed allocation can keep a copy of the secret. */
+    /* Giữ token trong phiên để xóa nội dung trước khi giải phóng. */
     bool hasToken;
     char token[TOKEN_CAPACITY];
     PendingRequest pending[NS_MAX_PENDING];
@@ -56,26 +51,24 @@ static void clearPending(NetSession *session) {
 }
 
 static void clearToken(NetSession *session) {
-    /* sodium_memzero cannot be optimised away like a memset before free. */
-    sodium_memzero(session->token, sizeof(session->token));
+    memset(session->token, 0, sizeof(session->token));
     session->hasToken = false;
 }
 
-/* Copies the token so it outlives the response envelope it came from. */
+/* Sao chép token vì envelope của phản hồi sẽ được giải phóng. */
 static void storeToken(NetSession *session, const char *token) {
     size_t length = strlen(token);
     clearToken(session);
     if (length == 0 || length >= sizeof(session->token)) {
-        /* Without a token the session simply cannot resume later. */
         return;
     }
     memcpy(session->token, token, length + 1);
     session->hasToken = true;
 }
 
-/* Registers a request; returns its wire id or NO_WIRE_ID if none is free. */
+/* Trả ID TCP mới, hoặc NO_WIRE_ID nếu hết ID hay hết chỗ trong bảng chờ. */
 static int32_t registerRequest(NetSession *session, int32_t jsId, RequestKind kind, bool internal) {
-    /* The server rejects non-increasing ids, so wrapping is not an option. */
+    /* Server yêu cầu ID tăng dần, nên không quay về 1 khi tràn. */
     if (session->lastWireId == INT32_MAX) {
         return NO_WIRE_ID;
     }
@@ -120,7 +113,7 @@ static json_object *resumeConnState(const Envelope *envelope, bool resumed) {
     }
     json_object *me = NULL;
     if (envelope->payload != NULL && json_object_object_get_ex(envelope->payload, "me", &me)) {
-        /* Take a reference so `me` survives the caller freeing the envelope. */
+        /* Giữ thêm tham chiếu để dữ liệu me còn sống sau khi giải phóng envelope. */
         json_object_object_add(connState, "me", json_object_get(me));
     }
     return connState;
@@ -129,12 +122,10 @@ static json_object *resumeConnState(const Envelope *envelope, bool resumed) {
 static json_object *finishResume(NetSession *session, const Envelope *envelope) {
     bool resumed = isOkResponse(envelope);
     if (!resumed) {
-        /* The server no longer accepts this token; JS must log in again. */
+        /* Server từ chối token cũ, nên người dùng cần đăng nhập lại. */
         clearToken(session);
     }
     session->state = NS_CONNECTED;
-    /* Any RESUME answer proves the server is really serving us. */
-    session->backoffMs = 0;
     return resumeConnState(envelope, resumed);
 }
 
@@ -178,11 +169,6 @@ void nsOnConnected(NetSession *session) {
     session->lastWireId = NO_WIRE_ID;
     clearPending(session);
     session->state = session->hasToken ? NS_RESUMING : NS_CONNECTED;
-    /* While resuming the backoff is kept: a server that accepts and then
-     * drops us before answering must not be retried every second. */
-    if (session->state == NS_CONNECTED) {
-        session->backoffMs = 0;
-    }
 }
 
 void nsOnDisconnected(NetSession *session) {
@@ -198,8 +184,7 @@ NsState nsState(const NetSession *session) {
 }
 
 Status nsOutgoing(NetSession *session, int32_t jsId, const char *type, int32_t *wireId) {
-    /* id 0 marks pushes and native requests, so a JS id must be positive or
-     * its response could not be told apart from them. */
+    /* ID 0 dành cho push và yêu cầu nội bộ, nên ID của JS phải dương. */
     if (session == NULL || type == NULL || wireId == NULL || jsId <= 0) {
         return BAD_REQUEST;
     }
@@ -207,7 +192,7 @@ Status nsOutgoing(NetSession *session, int32_t jsId, const char *type, int32_t *
     if (kind == REQUEST_RESUME) {
         return BAD_REQUEST;
     }
-    /* While RESUMING, JS requests would run unauthenticated; hold them off. */
+    /* Trong lúc RESUME, yêu cầu từ JS chưa được xác thực. */
     if (session->state != NS_CONNECTED) {
         return BUSY;
     }
@@ -245,7 +230,7 @@ NsVerdict nsIncoming(NetSession *session, const Envelope *envelope, int32_t *jsI
     }
     PendingRequest *slot = findPending(session, envelope->id);
     if (slot == NULL) {
-        /* Duplicate or late response from an earlier connection. */
+        /* Phản hồi trùng hoặc đến muộn từ một kết nối cũ. */
         return NS_DROP;
     }
     PendingRequest request = *slot;
@@ -275,19 +260,4 @@ bool nsHasToken(const NetSession *session) {
 
 const char *nsToken(const NetSession *session) {
     return nsHasToken(session) ? session->token : NULL;
-}
-
-uint32_t nsNextBackoffMs(NetSession *session) {
-    if (session == NULL) {
-        return 0;
-    }
-    if (session->backoffMs == 0) {
-        session->backoffMs = BACKOFF_INITIAL_MS;
-    } else if (session->backoffMs < BACKOFF_MAX_MS) {
-        session->backoffMs *= 2;
-        if (session->backoffMs > BACKOFF_MAX_MS) {
-            session->backoffMs = BACKOFF_MAX_MS;
-        }
-    }
-    return session->backoffMs;
 }
