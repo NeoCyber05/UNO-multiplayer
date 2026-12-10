@@ -28,7 +28,6 @@ export function toTableView(snapshot, receivedAt) {
     durationMs: snapshot.durationMs,
     localDeadline: receivedAt + snapshot.deadline - snapshot.serverNowMs,
     receivedAt,
-    paused: snapshot.paused,
     viewerSeat: snapshot.viewerSeat,
   };
 }

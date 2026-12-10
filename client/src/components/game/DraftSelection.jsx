@@ -61,10 +61,9 @@ export default function DraftSelection({ state, onPick, hidden, canAct }) {
 
   useEffect(() => {
     setNow(performance.now());
-    if (state.paused) return;
     const timer = setInterval(() => setNow(performance.now()), 200);
     return () => clearInterval(timer);
-  }, [state.localDeadline, state.paused]);
+  }, [state.localDeadline]);
   useEffect(() => () => {
     if (flight.current) {
       clearTimeout(flight.current.timer);

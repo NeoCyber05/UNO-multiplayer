@@ -12,17 +12,13 @@
 enum {
     MAX_MATCHES = 16,
     TURN_MS = 20000,
-    BOT_DELAY_MS = 700,
-    STORAGE_RETRY_MS = 1000
+    BOT_DELAY_MS = 700
 };
 
 /*
- * Tạm dừng khi SQLite lỗi:
- * - Nước đi chỉ được công bố sau khi lưu xong. Nếu lưu lỗi, trận tạm dừng: đồng hồ lượt
- *   đứng ở pausedAt và retryAt hẹn lần thử lại sau STORAGE_RETRY_MS.
- * - Đến retryAt, tickMatch thử lại việc đang dở: lưu kết quả nếu trận đang kết thúc,
- *   chạy lại hết giờ hoặc nước bot đã đến hạn lúc dừng, hoặc chỉ thử lấy quyền ghi.
- * - Lưu được thì resumeClock cộng thời gian đã dừng vào các mốc rồi xóa retryAt.
+ * Khi SQLite lỗi: nước đi chỉ được công bố sau khi lưu xong, nên lưu lỗi thì ván giữ nguyên
+ * và người gửi nhận STORAGE_ERROR. Việc do đồng hồ gây ra (hết giờ, bot đi, lưu kết quả)
+ * vẫn đến hạn, nên tickMatch tự làm lại ở vòng poll kế tiếp.
  */
 typedef struct {
     Game game;
@@ -36,8 +32,6 @@ typedef struct {
     uint64_t deadline;       /* Hết giờ lượt hiện tại. */
     uint64_t botAt;          /* Thời điểm bot được đi. */
     uint64_t botRng;
-    uint64_t retryAt;        /* Khác 0 nghĩa là đang tạm dừng vì lỗi lưu. */
-    uint64_t pausedAt;       /* Thời điểm bắt đầu tạm dừng. */
     uint64_t finishRevision; /* Revision lúc chốt kết quả, dùng lại khi lưu lại. */
 } Match;
 
@@ -92,24 +86,8 @@ bool matchesContains(const Matches *matches, UserId userId) {
     return matches && findByUser((Matches *)matches, userId) != NULL;
 }
 
-static bool isPaused(const Match *match) {
-    return match->retryAt != 0;
-}
-
 static uint64_t durationAt(const Match *match, uint64_t nowMs) {
     return match->played ? nowMs - match->playStartedAt : 0;
-}
-
-/**
- * @brief Tính hạn lượt gửi cho client.
- * @return 0 khi trận đang kết thúc. Khi tạm dừng, trả nowMs cộng thời gian còn lại
- *         tại lúc dừng để đồng hồ phía client đứng yên.
- */
-static uint64_t viewDeadline(const Match *match, uint64_t nowMs) {
-    if (match->finishing) return 0;
-    if (!isPaused(match)) return match->deadline;
-    uint64_t remaining = match->deadline > match->pausedAt ? match->deadline - match->pausedAt : 0;
-    return nowMs + remaining;
 }
 
 static void sendView(Matches *matches, const Match *match, Seat seat, uint64_t nowMs) {
@@ -117,14 +95,14 @@ static void sendView(Matches *matches, const Match *match, Seat seat, uint64_t n
     json_object *payload = NULL;
     if (viewBuild(&match->game, seat, &view) != OK) return;
     memcpy(view.matchId, match->result.matchId, sizeof view.matchId);
-    view.deadline = viewDeadline(match, nowMs);
+    /* deadline 0 báo client rằng trận đang kết thúc, không còn đếm giờ lượt. */
+    view.deadline = match->finishing ? 0 : match->deadline;
     view.serverNowMs = nowMs;
     view.durationMs = match->finishing ? match->result.durationMs : durationAt(match, nowMs);
     for (Seat index = 0; index < SEAT_COUNT; index++) {
         view.players[index].connected = match->connected[index];
     }
     if (viewJson(&view, &payload) != OK) return;
-    json_object_object_add(payload, "paused", json_object_new_boolean(isPaused(match)));
     json_object_object_add(payload, "unoCalls",
                            json_object_new_uint64(match->game.stats[seat].unoCalls));
     matches->push(matches->context, match->result.players[seat].userId, "GAME_STATE", payload);
@@ -241,24 +219,9 @@ static Status persistMatchAbort(Store *store, const Match *match) {
 }
 
 /**
- * @brief Tạm dừng trận sau lỗi lưu và hẹn lần thử lại.
- *
- * Chỉ lần lỗi đầu tiên ghi pausedAt và báo cho người chơi. Các lần lỗi sau chỉ dời retryAt,
- * nên thời gian còn lại của lượt vẫn tính từ lúc bắt đầu dừng.
- *
- * @return Luôn trả STORAGE_ERROR để nơi gọi chuyển tiếp cho client.
+ * @brief Lưu kết quả trận rồi báo cho người chơi.
+ * @return OK, hoặc lỗi lưu. Khi lỗi, trận vẫn ở trạng thái finishing để tickMatch lưu lại.
  */
-static Status pauseMatch(Matches *matches, Match *match, uint64_t nowMs) {
-    bool firstFailure = !isPaused(match);
-    match->retryAt = nowMs + STORAGE_RETRY_MS;
-    if (firstFailure) {
-        match->pausedAt = nowMs;
-        match->game.revision++;
-        if (!match->finishing) broadcastView(matches, match, nowMs);
-    }
-    return STORAGE_ERROR;
-}
-
 static Status finishMatch(Matches *matches, Match *match, uint64_t nowMs) {
     bool aborted = match->result.status == MATCH_ABORTED;
     Status status;
@@ -270,9 +233,8 @@ static Status finishMatch(Matches *matches, Match *match, uint64_t nowMs) {
         status = profileCompute(matches->store, &match->result, deltas);
         if (status == OK) status = storeFinalize(matches->store, &match->result, deltas);
     }
-    if (status != OK) return pauseMatch(matches, match, nowMs);
+    if (status != OK) return status;
 
-    match->retryAt = 0;
     if (!aborted) {
         broadcastView(matches, match, nowMs);
         json_object *payload = matchResultJson(&match->game, &match->result);
@@ -284,38 +246,15 @@ static Status finishMatch(Matches *matches, Match *match, uint64_t nowMs) {
     return OK;
 }
 
-/* Lưu đã thành công: dời các mốc thời gian thêm đúng khoảng đã dừng. */
-static void resumeClock(Match *match, uint64_t nowMs) {
-    if (!isPaused(match)) return;
-    uint64_t pausedFor = nowMs - match->pausedAt;
-    match->deadline += pausedFor;
-    match->botAt += pausedFor;
-    match->retryAt = 0;
-}
-
-/* Không có hành động nào đến hạn lúc dừng: chỉ cần SQLite ghi được là chạy tiếp. */
-static void retryPausedTurn(Matches *matches, Match *match, uint64_t nowMs) {
-    sqlite3 *db = storeGetDb(matches->store);
-    /* Thử lấy quyền ghi SQLite rồi nhả ngay, tránh chạy lại lệnh đã báo lỗi cho client. */
-    if (sqlite3_exec(db, "BEGIN IMMEDIATE; ROLLBACK", NULL, NULL, NULL) != SQLITE_OK) {
-        match->retryAt = nowMs + STORAGE_RETRY_MS;
-        return;
-    }
-    resumeClock(match, nowMs);
-    match->game.revision++;
-    broadcastView(matches, match, nowMs);
-}
-
 static Status applyEvents(Matches *matches, Match *match, const Game *candidate,
                           const EventBatch *events, uint64_t nowMs) {
     /* Chỉ công bố nước đi sau khi lưu sự kiện để bộ nhớ và nhật ký khớp nhau. */
     if (storeEvents(matches->store, (const MatchId *)&match->result.matchId, events) != OK) {
-        return pauseMatch(matches, match, nowMs);
+        return STORAGE_ERROR;
     }
     bool turnChanged = candidate->turnNo != match->game.turnNo ||
                        candidate->phase != match->game.phase ||
                        candidate->draft.turn != match->game.draft.turn;
-    resumeClock(match, nowMs);
     match->game = *candidate;
     if (candidate->phase == FINISHED) {
         beginFinish(match, MATCH_FINALIZED, nowMs);
@@ -367,20 +306,14 @@ static void runDueAction(Matches *matches, Match *match, bool expired, uint64_t 
 }
 
 static void tickMatch(Matches *matches, Match *match, uint64_t nowMs) {
-    if (nowMs < match->retryAt) return;
+    /* Kết quả chưa lưu được thì thử lại ở mỗi vòng poll. */
     if (match->finishing) {
         finishMatch(matches, match, nowMs);
         return;
     }
-    /* Khi tạm dừng, đồng hồ đứng ở pausedAt: chỉ làm lại việc đã đến hạn lúc dừng. */
-    uint64_t clockMs = isPaused(match) ? match->pausedAt : nowMs;
-    bool expired = clockMs >= match->deadline;
-    bool botReady = match->game.players[match->game.turn].isBot && clockMs >= match->botAt;
-    if (expired || botReady) {
-        runDueAction(matches, match, expired, nowMs);
-    } else if (isPaused(match)) {
-        retryPausedTurn(matches, match, nowMs);
-    }
+    bool expired = nowMs >= match->deadline;
+    bool botReady = match->game.players[match->game.turn].isBot && nowMs >= match->botAt;
+    if (expired || botReady) runDueAction(matches, match, expired, nowMs);
 }
 
 void matchesTick(Matches *matches, uint64_t nowMs) {
@@ -428,9 +361,8 @@ static Status leaveMatch(Matches *matches, Match *match, Seat seat, uint64_t now
                                     .type = "MATCH_LEAVE",
                                     .payload = "{}"};
     if (storeEvents(matches->store, (const MatchId *)&match->result.matchId, &events) != OK) {
-        return pauseMatch(matches, match, nowMs);
+        return STORAGE_ERROR;
     }
-    resumeClock(match, nowMs);
     candidate.players[seat].isBot = true;
     candidate.players[seat].botLevel = NORMAL;
     match->game = candidate;
@@ -451,7 +383,6 @@ Status matchesHandle(Matches *matches, UserId userId, const Envelope *request, u
     if (!match->connected[seat]) return FORBIDDEN;
     tickMatch(matches, match, nowMs);
     if (!match->active || match->finishing) return INVALID_ACTION;
-    if (nowMs < match->retryAt) return STORAGE_ERROR;
     if (intent.kind == LEAVE) return leaveMatch(matches, match, seat, nowMs);
     if (intent.kind == CHAT) {
         json_object *payload = json_object_new_object();
