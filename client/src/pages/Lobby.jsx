@@ -64,8 +64,6 @@ export default function Lobby() {
 
       <TopBar
         me={me}
-        muted={settings.muted}
-        onToggleMute={() => setSetting('muted', !settings.muted)}
         onProfile={() => openPanel('profile')}
         onSettings={() => setModal('settings')}
       />

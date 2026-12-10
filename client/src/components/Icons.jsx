@@ -106,21 +106,12 @@ export const IconPlay = ({ size = 18 }) => (
 export const IconClose = ({ size = 18 }) => (
   <svg {...base(size, 2.4)}><path d="M6 6l12 12M18 6L6 18" /></svg>
 );
-export const IconSound = ({ size = 20 }) => (
-  <svg {...base(size, 2.1)}><path d="M4 9v6h4l5 4V5L8 9H4z" /><path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12" /></svg>
-);
-export const IconMute = ({ size = 20 }) => (
-  <svg {...base(size, 2.1)}><path d="M4 9v6h4l5 4V5L8 9H4z" /><path d="M17 9.5l5 5M22 9.5l-5 5" /></svg>
-);
 export const IconBook = ({ size = 22 }) => (
   <svg {...base(size, 2)}><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2V5z" /><path d="M4 19a2 2 0 012-2h13" /><path d="M9 7h6" /></svg>
 );
 
 export const IconEdit = ({ size = 16 }) => (
   <svg {...base(size, 2.1)}><path d="M4 20h4L19 9l-4-4L4 16v4z" /><path d="M13.5 6.5l4 4" /></svg>
-);
-export const IconMusic = ({ size = 20 }) => (
-  <svg {...base(size, 2)}><path d="M9 18V5l11-2v13" /><circle cx="6.5" cy="18" r="2.5" /><circle cx="17.5" cy="16" r="2.5" /></svg>
 );
 export const IconCards = ({ size = 20 }) => (
   <svg {...base(size, 2)}><rect x="3" y="6" width="11" height="15" rx="2" transform="rotate(-8 8.5 13.5)" /><path d="M13 3.5l5.5 1a2 2 0 011.6 2.3L18 19" /></svg>

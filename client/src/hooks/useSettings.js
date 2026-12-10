@@ -3,12 +3,6 @@ import { useCallback, useEffect, useState } from 'react';
 const KEY = 'uno.settings';
 
 export const DEFAULT_SETTINGS = {
-  muted: false,
-  sfxVolume: 80,
-  musicVolume: 40,
-  musicOn: true,
-  sfxOn: true,
-  turnSound: true,
   autoSort: true,
   highlightPlayable: true,
   confirmWild: false,
@@ -20,7 +14,10 @@ export const DEFAULT_SETTINGS = {
 
 export function loadSettings() {
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(KEY) || '{}') };
+    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    return Object.fromEntries(
+      Object.entries(DEFAULT_SETTINGS).map(([key, value]) => [key, saved?.[key] ?? value]),
+    );
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -32,8 +29,6 @@ export default function useSettings() {
 
   useEffect(() => {
     localStorage.setItem(KEY, JSON.stringify(settings));
-    // báo cho MusicPlayer (instance khác) đọc lại cài đặt
-    window.dispatchEvent(new Event('uno-settings'));
   }, [settings]);
 
   const set = useCallback((key, value) => setSettings((s) => ({ ...s, [key]: value })), []);

@@ -1,19 +1,12 @@
 import Modal from '../Modal.jsx';
-import Toggle from '../Toggle.jsx';
 import { IconClose } from '../Icons.jsx';
 
-export default function SettingsModal({ open, onClose, onLeave, turnSound, onTurnSound, music, onMusic, sound, onSound }) {
-
+export default function MatchMenu({ open, onClose, onLeave }) {
   return (
-    <Modal open={open} onClose={onClose} className="settings" label="Cài đặt">
+    <Modal open={open} onClose={onClose} className="settings" label="Tùy chọn trận">
       <div className="settings__head">
-        <div className="display settings__title">Cài đặt</div>
+        <div className="display settings__title">Tùy chọn trận</div>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Đóng"><IconClose /></button>
-      </div>
-      <div className="settings__group">
-        <Toggle label="Hiệu ứng âm thanh" value={sound} onChange={onSound} />
-        <Toggle label="Nhạc nền" value={music} onChange={onMusic} />
-        <Toggle label="Âm báo tới lượt" value={turnSound} onChange={onTurnSound} />
       </div>
       <div className="settings__rules">
         <b>Luật nhanh:</b> đánh lá cùng màu hoặc cùng số/ký hiệu. Không có lá phù hợp thì rút 1 lá.

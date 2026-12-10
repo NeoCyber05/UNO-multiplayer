@@ -877,7 +877,6 @@
 .settings { width: 480px; display: flex; flex-direction: column; gap: 20px; }
 .settings__head { display: flex; align-items: center; justify-content: space-between; }
 .settings__title { font-size: 26px; font-weight: 600; }
-.settings__group { display: flex; flex-direction: column; gap: 4px; padding: 6px 16px; border-radius: 16px; background: rgba(0, 0, 0, 0.18); }
 .settings__rules { font-size: 13px; line-height: 1.6; color: var(--text-muted); }
 .settings__rules b { color: var(--text); }
 .settings__actions { display: flex; gap: 10px; justify-content: flex-end; }

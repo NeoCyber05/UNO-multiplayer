@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { IconGear, IconSmile } from '../components/Icons.jsx';
 import TableBackground from '../components/game/TableBackground.jsx';
@@ -11,17 +11,11 @@ import UnoButton from '../components/game/UnoButton.jsx';
 import ColorPicker from '../components/game/ColorPicker.jsx';
 import QuickChat from '../components/game/QuickChat.jsx';
 import MatchClock from '../components/game/MatchClock.jsx';
-import SettingsModal from '../components/game/SettingsModal.jsx';
+import MatchMenu from '../components/game/MatchMenu.jsx';
 import DraftSelection, { DraftTray } from '../components/game/DraftSelection.jsx';
 import { MODES, SEATS } from '../game/constants';
 import { useSession } from '../net/session';
 import { useRemoteGame } from '../net/useRemoteGame';
-import useSettings from '../hooks/useSettings';
-import playTurnChime from '../hooks/playTurnChime';
-import playUno from '../hooks/playUno';
-import playAction from '../hooks/playAction';
-import playSfx from '../hooks/playSfx';
-import { ASSETS } from '../config/assets';
 import '../components/game/game.css';
 
 // Hết ván -> chờ chút cho người chơi thấy lá cuối rồi sang trang tổng kết
@@ -32,38 +26,10 @@ function GameScreen() {
   const cfg = MODES[game.mode];
   const navigate = useNavigate();
   const { state, me, isMyTurn, canAct, playableIds, canSayUno, turnKey, actions, error, result } = game;
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
 
-  const { settings, set: setSetting } = useSettings();
-
   const current = state.players[state.turn];
-  const sfx = !settings.muted && settings.sfxOn;
-
-  useEffect(() => {
-    if (isMyTurn && !state.winner && settings.turnSound && sfx) playTurnChime(settings.sfxVolume);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turnKey]);
-
-  // Lá chức năng vừa lên chồng đánh -> phát âm hiệu ứng (bỏ qua lá lật đầu ván)
-  const topCard = state.discard[state.discard.length - 1];
-  const lastTopId = useRef(topCard?.id);
-  useEffect(() => {
-    if (!topCard || topCard.id === lastTopId.current) return;
-    lastTopId.current = topCard.id;
-    if (sfx) playAction(topCard.value, settings.sfxVolume);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [topCard?.id]);
-
-  // Tổng số lá trên tay tăng -> có người rút bài (bỏ qua lúc draft chia bài)
-  const handTotal = state.players.reduce((n, p) => n + p.cardCount, 0);
-  const lastHandTotal = useRef(handTotal);
-  useEffect(() => {
-    const grew = handTotal > lastHandTotal.current;
-    lastHandTotal.current = handTotal;
-    if (grew && !state.draft && sfx) playSfx(ASSETS.sounds.drawCard, settings.sfxVolume);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [handTotal]);
 
   useEffect(() => {
     if (result?.matchId !== game.matchId) return undefined;
@@ -88,7 +54,7 @@ function GameScreen() {
       <MatchClock mode={cfg.label} receivedAt={state.receivedAt} durationMs={state.durationMs}
         drafting={!!state.draft} stopped={!!state.winner} />
       <div className="hud-actions">
-        <button type="button" className="hud-btn" onClick={() => setSettingsOpen(true)} aria-label="Cài đặt">
+        <button type="button" className="hud-btn" onClick={() => setMenuOpen(true)} aria-label="Tùy chọn trận">
           <IconGear size={28} />
         </button>
       </div>
@@ -203,13 +169,10 @@ function GameScreen() {
       {!state.draft && <UnoButton
           active={canSayUno}
           calls={me.unoCalls ?? 0}
-          onClick={() => {
-            if (sfx) playUno(settings.sfxVolume);
-            actions.sayUno();
-          }}
+          onClick={actions.sayUno}
         />}
       {state.draft && <DraftSelection state={state} onPick={actions.draftPick}
-        hidden={settingsOpen} canAct={canAct} />}
+        hidden={menuOpen} canAct={canAct} />}
 
       {/* Hộp thoại */}
       <ColorPicker
@@ -217,18 +180,12 @@ function GameScreen() {
         onPick={actions.chooseColor}
         onCancel={actions.cancelWild}
       />
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
+      <MatchMenu
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
         onLeave={async () => {
           if (state.winner || await actions.leave()) navigate('/lobby');
         }}
-        turnSound={settings.turnSound}
-        onTurnSound={(v) => setSetting('turnSound', v)}
-        music={settings.musicOn}
-        sound={settings.sfxOn}
-        onSound={(v) => setSetting('sfxOn', v)}
-        onMusic={(v) => setSetting('musicOn', v)}
       />
     </div>
   );
