@@ -6,59 +6,52 @@
 #include "shared/protocol.h"
 #include <stdbool.h>
 
-/* Spec: presence is derived from the connection and activity, never from
- * anything the client claims. */
+/* Server suy ra trạng thái từ phiên và hoạt động hiện tại. */
 typedef enum { PRESENCE_OFFLINE, PRESENCE_IDLE, PRESENCE_ONLINE, PRESENCE_IN_MATCH } Presence;
 
 /**
- * @brief Derive a user's presence from server state.
- * @param[in] app Server state owned by the poll loop.
- * @param[in] user Account to inspect.
- * @return PRESENCE_OFFLINE without a connected session; PRESENCE_IN_MATCH while
- *         matchesContains holds a seat; PRESENCE_ONLINE in a room, the queue or a
- *         party; PRESENCE_IDLE otherwise.
+ * @brief Suy ra trạng thái hiện diện của một tài khoản.
+ *
+ * Thứ tự ưu tiên: offline, trong trận, rồi đang ở phòng, party hoặc hàng chờ, cuối cùng là rảnh.
+ *
+ * @param[in] app  Máy chủ đang chạy.
+ * @param[in] user Tài khoản cần xét.
+ * @return Trạng thái hiện diện.
  */
 Presence socialPresenceOf(App *app, UserId user);
 
 /**
- * @brief Return the wire key of a presence value.
- * @param[in] presence Presence value.
- * @return Static "offline", "idle", "online" or "in_match"; "offline" for an
- *         out-of-range value.
+ * @brief Đổi Presence thành khóa chuỗi của giao thức.
+ * @param[in] presence Giá trị cần đổi. Giá trị ngoài enum dùng "offline".
+ * @return Chuỗi tĩnh, ví dụ "idle" hoặc "in_match".
  */
 const char *socialPresenceKey(Presence presence);
 
 /**
- * @brief Parse a public friend tag of the exact form "UNO#<id>".
- *
- * Only the canonical text accountsFormatTag produces is accepted: no
- * whitespace, sign, leading zero, zero id or value above INT64_MAX (SQLite ids
- * are signed 64-bit).
- * @param[in] tag Text from the client.
- * @param[out] outUserId Receives the id on success; untouched on failure.
- * @return true when tag is valid, false otherwise (including NULL arguments).
+ * @brief Đọc mã kết bạn dạng "UNO#<id>".
+ * @param[in]  tag       Chuỗi do người dùng nhập, có thể là NULL.
+ * @param[out] outUserId Chỉ được ghi khi mã hợp lệ.
+ * @return true nếu mã đúng định dạng và id lớn hơn 0.
  */
 bool socialParseTag(const char *tag, UserId *outUserId);
 
 /**
- * @brief Handle FRIEND_LIST, FRIEND_REQUEST, FRIEND_REPLY, PROFILE_GET,
- *        PROFILE_UPDATE, LEADERBOARD_GET and LOBBY_GET for the session's account.
- * @param[in,out] app Server state owned by the poll loop.
- * @param[in] conn Connection that sent the request.
- * @param[in] envelope Request envelope borrowed for the call.
- * @return OK once a reply was sent (errors travel as ERROR replies:
- *         UNAUTHENTICATED, BAD_REQUEST, FORBIDDEN, NOT_FOUND, INVALID_ACTION,
- *         STORAGE_ERROR), BAD_REQUEST if the arguments are NULL.
+ * @brief Xử lý lệnh bạn bè, hồ sơ, xếp hạng và lobby.
+ * @param[in] app      Máy chủ đang chạy.
+ * @param[in] conn     Kết nối gửi lệnh.
+ * @param[in] me       Tài khoản đã xác thực bởi appOnFrame.
+ * @param[in] envelope Lệnh FRIEND_*, PROFILE_*, LEADERBOARD_GET hoặc LOBBY_GET.
+ * @return OK. Lỗi của lệnh được gửi cho client qua ERROR.
  */
-Status socialHandle(App *app, ConnId conn, const Envelope *envelope);
+Status socialHandle(App *app, ConnId conn, UserId me, const Envelope *envelope);
 
 /**
- * @brief Push a fresh FRIEND_STATE to a user and to each accepted friend online.
+ * @brief Gửi lại FRIEND_STATE cho tài khoản và mọi bạn bè đã chấp nhận.
  *
- * Call after anything that changes the user's presence or public identity.
- * Offline recipients simply miss the push; their next LOGIN sends a new list.
- * @param[in,out] app Server state owned by the poll loop.
- * @param[in] user Account whose presence or identity changed.
+ * Gọi khi tên, avatar hoặc trạng thái hiện diện thay đổi.
+ *
+ * @param[in] app  Máy chủ đang chạy.
+ * @param[in] user Tài khoản vừa thay đổi.
  */
 void socialPresence(App *app, UserId user);
 

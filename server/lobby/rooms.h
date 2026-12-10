@@ -14,8 +14,10 @@ enum {
     MAX_PARTIES = 32,
     PARTY_MAX_MEMBERS = 2,
     INVITE_TIMEOUT_MS = 30000,
-    /* Queue matches use room ids "Q" + 5 digits, so the serial wraps here. */
-    QUEUE_ROOM_SERIAL_LIMIT = 100000
+    /* Mã hàng chờ dùng Q và năm chữ số nên số thứ tự quay vòng. */
+    QUEUE_ROOM_SERIAL_LIMIT = 100000,
+    /* Mã lời mời 32 ký tự hex và byte NUL, dư chỗ như MatchId. */
+    INVITE_ID_SIZE = 37
 };
 
 typedef enum {
@@ -24,7 +26,7 @@ typedef enum {
 } RoomStatus;
 
 typedef struct {
-    char roomId[7];
+    char roomId[ROOM_CODE_SIZE];
     Mode mode;
     bool ranked;
     PlayerSpec players[4];
@@ -36,14 +38,14 @@ typedef struct {
     bool occupied;
     bool isBot;
     UserId userId;
-    char name[65];
-    char avatar[32];
+    char name[NAME_SIZE];
+    char avatar[AVATAR_SIZE];
     BotLevel botLevel;
 } RoomSeat;
 
 typedef struct {
     bool active;
-    char code[7];
+    char code[ROOM_CODE_SIZE];
     Mode mode;
     bool ranked;
     Seat hostSeat;
@@ -54,12 +56,12 @@ typedef struct {
 
 typedef struct {
     bool active;
-    char inviteId[37];
+    char inviteId[INVITE_ID_SIZE];
     UserId senderId;
     UserId recipientId;
-    char kind[16]; /* "room" or "party" */
-    char roomCode[7];
-    Mode mode; /* party invites only: mode the new party queues for */
+    bool isParty; /* true: mời vào party, false: mời vào phòng. */
+    char roomCode[ROOM_CODE_SIZE];
+    Mode mode; /* Mode hàng chờ, chỉ dùng cho lời mời vào party. */
     uint64_t createdAtMs;
 } Invite;
 
@@ -81,173 +83,147 @@ struct Rooms {
     Party parties[MAX_PARTIES];
     uint32_t nextPartyId;
     uint32_t nextInviteId;
-    uint32_t nextQueueRoom; /* serial for the next "Qnnnnn" queue match id */
+    uint32_t nextQueueRoom; /* Số thứ tự trong mã trận hàng chờ kế tiếp. */
 };
 
 /**
- * @brief Allocate the room, invite and party tables.
- * @param[out] outRooms Receives the tables; free with roomsDestroy.
- * @param[in] app Server state the tables push through; borrowed.
- * @param[in] onStart Called by roomsStart/roomsMakeMatch to open a match.
- * @return OK, BAD_REQUEST for NULL @p outRooms, or STORAGE_ERROR when out of memory.
+ * @brief Cấp phát bộ quản lý phòng.
+ *
+ * Callback khởi tạo trận có thể để NULL.
  */
 Status roomsInit(Rooms **outRooms, App *app, OnMatchStart onStart);
 
-/** @brief Free the tables; NULL is ignored. */
+/**
+ * @brief Giải phóng bộ quản lý phòng.
+ *
+ * Chấp nhận NULL.
+ */
 void roomsDestroy(Rooms *rooms);
 
 /**
- * @brief Pick a random 6-character room code from [0-9A-Z].
- *
- * Codes that look like queue match ids ("Q" + 5 digits) or belong to another
- * active room are drawn again.
- *
- * @param[in] rooms Tables to check for collisions, or NULL to skip that check.
- * @param[out] outCode Buffer of 7 bytes, NUL-terminated on return.
+ * @brief Sinh mã sáu ký tự, tránh mã phòng đang dùng và vùng mã hàng chờ.
  */
-void roomsGenerateCode(Rooms *rooms, char outCode[7]);
+void roomsGenerateCode(Rooms *rooms, char outCode[ROOM_CODE_SIZE]);
 
-/** @brief Active room with this code (case-insensitive), or NULL. */
+/**
+ * @brief Tìm phòng theo mã, bỏ qua khác biệt chữ hoa và chữ thường.
+ */
 Room *roomsFindByCode(Rooms *rooms, const char *code);
 
-/** @brief Active room where @p userId sits as a human, or NULL. */
+/**
+ * @brief Tìm phòng có ghế người thật của userId.
+ *
+ * Trả NULL nếu không ở phòng nào.
+ */
 Room *roomsFindByUser(Rooms *rooms, UserId userId);
 
 /**
- * @brief Open a waiting, unranked room with @p hostId in seat 0.
- * @param[in] name Display name, or NULL for "Host"; copied.
- * @param[in] avatar Avatar id, or NULL for "fox"; copied.
- * @param[out] outCode Receives the new code; may be NULL.
- * @return OK; BAD_REQUEST for invalid arguments; BUSY when the host already
- *         sits in a room; SERVER_FULL when all MAX_ROOMS are in use.
+ * @brief Tạo phòng chờ, đặt người tạo vào ghế chủ phòng và ghi mã ra outCode.
  */
 Status roomsCreate(Rooms *rooms, UserId hostId, const char *name, const char *avatar, Mode mode,
-                    char outCode[7]);
+                    char outCode[ROOM_CODE_SIZE]);
 
 /**
- * @brief Seat @p userId in the lowest free seat of the room named by @p code.
- * @param[out] outSeat Receives the seat; may be NULL.
- * @return OK; BAD_REQUEST for invalid arguments; BUSY when the user already sits
- *         in a room; NOT_FOUND for an unknown code; ROOM_FULL with no free seat.
+ * @brief Thêm người vào ghế trống của phòng chờ và ghi chỉ số ghế nếu được yêu cầu.
  */
 Status roomsJoin(Rooms *rooms, UserId userId, const char *name, const char *avatar,
                   const char *code, Seat *outSeat);
 
 /**
- * @brief Free the user's seat; the last human leaving closes the room and a
- *        leaving host hands the host seat to the lowest remaining human.
- * @return Always OK, also when the user sits in no room.
+ * @brief Rời ghế.
+ *
+ * Phòng đóng khi hết người thật, chuyển chủ phòng nếu cần.
  */
-Status roomsLeave(Rooms *rooms, UserId userId);
+void roomsLeave(Rooms *rooms, UserId userId);
 
 /**
- * @brief Put a bot of @p level in @p seat (host only).
- * @return OK; BAD_REQUEST for a bad seat; NOT_FOUND without a room; FORBIDDEN
- *         for a non-host; INVALID_ACTION for the host seat or a human's seat.
+ * @brief Chủ phòng chờ có thể thêm hoặc đổi bot ở ghế hợp lệ.
  */
 Status roomsSetBot(Rooms *rooms, UserId requesterId, int seat, BotLevel level);
 
 /**
- * @brief Empty an occupied seat other than the host's (host only).
- * @return OK; BAD_REQUEST for a bad seat; NOT_FOUND without a room; FORBIDDEN
- *         for a non-host; INVALID_ACTION for the host seat or an empty seat.
+ * @brief Chủ phòng chờ có thể mời ghế khác ra khỏi phòng.
  */
 Status roomsKick(Rooms *rooms, UserId requesterId, int seat);
 
 /**
- * @brief Change the room's game mode (host only).
- * @return OK, BAD_REQUEST, NOT_FOUND without a room, or FORBIDDEN for a non-host.
+ * @brief Đổi mode của phòng chờ khi người yêu cầu là chủ phòng.
  */
 Status roomsSetMode(Rooms *rooms, UserId requesterId, Mode mode);
 
 /**
- * @brief Start the match of a full waiting room through Rooms.onStart.
+ * @brief Yêu cầu bộ điều phối mở trận đủ ghế.
  *
- * The room only switches to ROOM_STATUS_IN_MATCH when the callback succeeds;
- * on failure it stays waiting and unchanged.
- *
- * @return OK; BAD_REQUEST; NOT_FOUND for an unknown room; INVALID_ACTION when
- *         the room is not waiting or a seat is empty; BUSY without a callback;
- *         otherwise the callback's error.
+ * Phòng chỉ đổi trạng thái khi thành công.
  */
 Status roomsStart(App *app, const char *roomId);
 
 /**
- * @brief Store a room or party invite in a free or expired slot.
+ * @brief Cấp chỗ cho lời mời mới, có thể dùng lại chỗ đã hết hạn.
  *
- * A slot is reused once its invite is older than INVITE_TIMEOUT_MS.
- *
- * @param[in] kind "room" or "party"; copied.
- * @param[in] roomCode Room the invite points at (room invites); copied.
- * @param[out] outInviteId Receives a random UUID; buffer of 37 bytes.
- * @return OK, BAD_REQUEST for missing users, or SERVER_FULL with no free slot.
+ * Trả NULL khi hết chỗ.
  */
-Status roomsInviteCreate(Rooms *rooms, UserId senderId, UserId recipientId, const char *kind,
-                           const char *roomCode, char outInviteId[37]);
+Invite *roomsInviteCreate(Rooms *rooms, UserId senderId, UserId recipientId, bool isParty,
+                          Mode mode, const char *roomCode);
 
 /**
- * @brief Clean up after a user dropped: leave their party, cancel invites they
- *        sent or received, and free a waiting-room seat (the room then gets a
- *        fresh state push). A seat in a running match is kept for RESUME/LOGIN.
- * @param[in] nowMs Currently unused.
+ * @brief Hủy lời mời, rời party và ghế ở phòng chờ.
+ *
+ * Trận đang chạy giữ ghế.
  */
-void roomsDisconnect(App *app, UserId userId, uint64_t nowMs);
+void roomsDisconnect(App *app, UserId userId);
 
 /**
- * @brief Start a ranked matchmaking match for four humans through Rooms.onStart.
- *
- * Builds RoomStart{roomId = "Q" + 5 increasing digits, ranked = true} with each
- * seat's name and avatar from the store. No room is created: roomsMatchEnded
- * ignores the "Q" id, and room codes never take that form.
- * @param[in,out] app Server state; app->rooms supplies onStart.
- * @param[in] mode Mode of the match.
- * @param[in] users Account per seat, already in seat order; 0 (bot) is rejected.
- * @param[out] outMatchId Receives the match id on success.
- * @return OK on success; BAD_REQUEST for NULL arguments or a zero user;
- *         BUSY without an onStart callback; the store lookup error; or the
- *         onStart (matchesStart) error such as BUSY, SERVER_FULL or STORAGE_ERROR.
+ * @brief Mở trận xếp hạng cho bốn người thật từ hàng chờ.
  */
 Status roomsMakeMatch(App *app, Mode mode, const UserId users[4], MatchId *outMatchId);
 
-/* Envelope command dispatcher */
-Status roomsHandle(App *app, ConnId connId, const Envelope *envelope);
+/**
+ * @brief Xử lý lệnh ROOM_*, INVITE_* và PARTY_LEAVE của tài khoản đã xác thực.
+ *
+ * Luôn trả OK. Lỗi của lệnh được gửi cho client qua ERROR.
+ */
+Status roomsHandle(App *app, ConnId connId, UserId user, const Envelope *envelope);
 
-/* Broadcast */
+/**
+ * @brief Gửi ROOM_STATE cho mọi người thật trong phòng.
+ *
+ * Đối số NULL trả BAD_REQUEST.
+ */
 Status roomsBroadcastState(App *app, const Room *room);
 
 /**
- * @brief Release a room once its match is finalized so members may play again.
- * @param[in,out] app Server state; app->rooms owns the room table.
- * @param[in] roomId Room code carried by the finished match; an empty or unknown
- *            code (e.g. a queue match or a room every human already left) is ignored,
- *            as is a room not in ROOM_STATUS_IN_MATCH.
+ * @brief Giải phóng ghế của phòng đang chạy nếu mã phòng vẫn còn khớp.
  */
 void roomsMatchEnded(App *app, const char *roomId);
 
 /**
- * @brief Push the user's current ROOM_STATE and PARTY_STATE to their live connection.
- *
- * Used after LOGIN: a re-login moves the session to a new socket without leaving
- * the room or party, and that socket has not seen any snapshot yet.
- * @param[in,out] app Server state owned by the poll loop.
- * @param[in] userId Account that just bound a connection.
+ * @brief Gửi lại snapshot phòng và party cho người vừa nối lại phiên.
  */
 void roomsSyncUser(App *app, UserId userId);
 
 /**
- * @brief Copy a renamed account's name and avatar into its waiting-room seat.
- *
- * A room still WAITING bumps its revision and broadcasts ROOM_STATE; a room
- * whose match already started keeps the identity the match was created with.
- * @param[in,out] app Server state; app->rooms owns the room table.
- * @param[in] userId Account that changed its profile; a user in no room is ignored.
- * @param[in] name New display name, already validated.
- * @param[in] avatar New avatar key, already validated.
+ * @brief Đổi tên và avatar trong phòng chờ rồi gửi lại ROOM_STATE.
  */
 void roomsUpdateIdentity(App *app, UserId userId, const char *name, const char *avatar);
 
-/* Party operations */
+/**
+ * @brief Tìm party chứa userId.
+ *
+ * Trả NULL nếu không thuộc party nào.
+ */
 Party *partyFindByUser(Rooms *rooms, UserId userId);
-Status partyLeave(Rooms *rooms, UserId userId);
+
+/**
+ * @brief Giải tán party của userId và báo PARTY_STATE rỗng cho mọi thành viên.
+ */
+void partyLeave(Rooms *rooms, UserId userId);
+
+/**
+ * @brief Tìm lời mời đang hoạt động.
+ *
+ * Con trỏ mượn từ bộ quản lý phòng.
+ */
+Invite *roomsFindInvite(Rooms *rooms, const char *inviteId);
 
 #endif

@@ -7,120 +7,109 @@
 enum {
     QUEUE_MATCH_SEATS = 4,
     QUEUE_ENTRY_MAX_USERS = 2,
-    /* One entry per connection is the most the server can ever hold per mode. */
-    QUEUE_MAX_ENTRIES = 64,
-    /* Back-off before re-trying a match start that failed (storage, capacity). */
-    QUEUE_RETRY_MS = 500
+    QUEUE_MAX_ENTRIES = 64, /* Tối đa một lượt cho mỗi kết nối còn hoạt động. */
+    QUEUE_RETRY_MS = 500   /* Chờ trước khi thử lại nếu chưa mở được trận. */
 };
 
 typedef struct {
     UserId users[QUEUE_ENTRY_MAX_USERS];
-    size_t count; /* 1 = solo, 2 = party */
+    size_t count; /* 1 người chơi đơn, 2 người cùng party. */
 } QueueEntry;
 
 /**
- * @brief Allocate an empty matchmaking queue for every mode.
- * @param[out] outQueue Receives the queue; destroy it with queueDestroy.
- * @return OK on success, BAD_REQUEST if out is NULL, STORAGE_ERROR if allocation fails.
+ * @brief Tạo hàng chờ rỗng cho mọi mode.
+ * @param[out] outQueue Hàng chờ mới, giải phóng bằng queueDestroy.
+ * @return OK, BAD_REQUEST nếu outQueue là NULL, STORAGE_ERROR nếu thiếu bộ nhớ.
  */
 Status queueInit(Queue **outQueue);
 
 /**
- * @brief Free a queue created by queueInit.
- * @param[in] queue Queue to free, or NULL.
+ * @brief Giải phóng hàng chờ.
+ * @param[in] queue Hàng chờ, có thể là NULL.
  */
 void queueDestroy(Queue *queue);
 
 /**
- * @brief Append a solo or party entry at the back of a mode's FIFO queue.
- * @param[in,out] queue Queue owned by the poll loop.
- * @param[in] mode Mode the entry waits for.
- * @param[in] entry Entry copied into the queue.
- * @return OK when queued; BAD_REQUEST for a bad mode, count, zero or repeated user;
- *         INVALID_ACTION for a party in CLASSIC or DRAFT (parties only play team modes);
- *         BUSY if any user already waits in any mode; SERVER_FULL if the mode is full.
+ * @brief Thêm một lượt vào cuối FIFO của mode.
+ * @param[in,out] queue Hàng chờ.
+ * @param[in]     mode  Mode muốn chơi.
+ * @param[in]     entry Lượt gồm 1 người, hoặc 2 người cùng party (chỉ cho mode đội).
+ * @return OK, BAD_REQUEST nếu lượt sai, INVALID_ACTION nếu party chọn mode đơn,
+ *         BUSY nếu có người đã đang chờ, SERVER_FULL nếu hàng đầy.
  */
 Status queueAdd(Queue *queue, Mode mode, const QueueEntry *entry);
 
 /**
- * @brief Check whether a user waits in any mode's queue.
- * @param[in] queue Queue, or NULL.
- * @param[in] user Account to look for.
- * @return true if some entry contains u.
+ * @brief Kiểm tra người chơi có đang chờ ở mode nào không.
+ * @return true nếu user nằm trong một lượt chờ.
  */
 bool queueContains(const Queue *queue, UserId user);
 
 /**
- * @brief Remove the whole entry containing a user, keeping FIFO order of the rest.
- * @param[in,out] queue Queue owned by the poll loop.
- * @param[in] user Account whose entry (solo or party) is dropped.
- * @param[out] outMode Receives the entry's mode; may be NULL.
- * @param[out] removed Receives a copy of the removed entry; may be NULL.
- * @return true if an entry was removed, false if u was not queued.
+ * @brief Xóa cả lượt chứa người chơi.
+ * @param[in,out] queue   Hàng chờ.
+ * @param[in]     user    Tài khoản cần rút.
+ * @param[out]    outMode Mode của lượt bị xóa, có thể là NULL.
+ * @param[out]    removed Bản sao lượt bị xóa, có thể là NULL.
+ * @return true nếu tìm thấy và đã xóa.
  */
 bool queueRemove(Queue *queue, UserId user, Mode *outMode, QueueEntry *removed);
 
 /**
- * @brief Choose the earliest entries by FIFO index that add up to exactly four players.
+ * @brief Chọn tập lượt đến sớm nhất có đúng bốn người.
  *
- * Among all sets of entries totalling four, the one whose ascending index list
- * is lexicographically smallest wins: the oldest entry plays whenever any valid
- * set contains it, and a valid set is never missed (e.g. [party, solo, party]
- * matches the two parties). CLASSIC/DRAFT seat players in pick order; in 2v2 team A is seats {0,2}
- * and B is {1,3}, in side A is {0,1} and B is {2,3}. The first party takes team A,
- * the second team B, and solos fill the remaining seats in FIFO order.
- * @param[in] queue Queue to inspect (not modified).
- * @param[in] mode Mode to match.
- * @param[out] outSeats Seat order for the match, valid only on true.
- * @param[out] outIndexes Indexes of the picked entries in ascending order.
- * @param[out] outEntryCount Number of indexes written to outIndexes.
- * @return true if four players were found, false otherwise.
+ * Party luôn được xếp chung một đội. Hàm chỉ đọc, gọi queueTake để xóa sau khi mở trận.
+ *
+ * @param[in]  queue         Hàng chờ.
+ * @param[in]  mode          Mode cần ghép.
+ * @param[out] outSeats      Tài khoản cho bốn ghế.
+ * @param[out] outIndexes    Chỉ số các lượt đã chọn.
+ * @param[out] outEntryCount Số lượt đã chọn.
+ * @return true nếu ghép đủ bốn người. Đầu ra chỉ hợp lệ khi trả true.
  */
 bool queuePick(const Queue *queue, Mode mode, UserId outSeats[QUEUE_MATCH_SEATS],
-                size_t outIndexes[QUEUE_MATCH_SEATS], size_t *outEntryCount);
+               size_t outIndexes[QUEUE_MATCH_SEATS], size_t *outEntryCount);
 
 /**
- * @brief Drop the entries queuePick returned once their match has started.
- * @param[in,out] queue Queue owned by the poll loop.
- * @param[in] mode Mode the indexes refer to.
- * @param[in] indexes Entry indexes from queuePick; out-of-range indexes are ignored.
- * @param[in] count Number of indexes.
+ * @brief Xóa các lượt đã chọn bởi queuePick.
+ * @param[in,out] queue   Hàng chờ.
+ * @param[in]     mode    Mode của các lượt.
+ * @param[in]     indexes Chỉ số trả về từ queuePick. Chỉ số ngoài mảng bị bỏ qua.
+ * @param[in]     count   Số phần tử của indexes.
  */
 void queueTake(Queue *queue, Mode mode, const size_t indexes[], size_t count);
 
 /**
- * @brief Handle QUEUE_JOIN {mode} and QUEUE_LEAVE {} for the session's account.
+ * @brief Xử lý QUEUE_JOIN và QUEUE_LEAVE.
  *
- * QUEUE_JOIN queues the caller's party when they have one (the mode must equal
- * the party mode), replies OK {queue: QUEUE_STATE payload}, pushes QUEUE_STATE
- * to the mode's queue and tries to start a ranked match at once.
- * @param[in,out] app Server state owned by the poll loop.
- * @param[in] conn Connection that sent the request.
- * @param[in] envelope Request envelope borrowed for the call.
- * @return OK once a reply was sent (errors travel as ERROR replies),
- *         BAD_REQUEST if the arguments are NULL.
+ * QUEUE_JOIN trả trạng thái xếp hàng trước, rồi mới thử ghép trận.
+ *
+ * @param[in] app      Máy chủ đang chạy.
+ * @param[in] conn     Kết nối gửi lệnh.
+ * @param[in] user     Tài khoản đã xác thực bởi appOnFrame.
+ * @param[in] envelope Lệnh cần xử lý.
+ * @return OK. Lỗi của lệnh được gửi cho client qua ERROR.
  */
-Status queueHandle(App *app, ConnId conn, const Envelope *envelope);
+Status queueHandle(App *app, ConnId conn, UserId user, const Envelope *envelope);
 
 /**
- * @brief Drop a user's entry after disconnect or PARTY_LEAVE and notify everyone affected.
- * @param[in,out] app Server state owned by the poll loop.
- * @param[in] user Account that left; a user who is not queued is ignored.
+ * @brief Rút cả lượt chứa người chơi và báo cho mọi người cùng lượt.
+ * @param[in] app  Máy chủ đang chạy.
+ * @param[in] user Tài khoản rời hàng hoặc mất kết nối.
  */
 void queueUserGone(App *app, UserId user);
 
 /**
- * @brief Resend the user's QUEUE_STATE after LOGIN or RESUME bound a new socket.
- * @param[in,out] app Server state owned by the poll loop.
- * @param[in] user Account that just bound a connection; a user who is not queued
- *              gets nothing.
+ * @brief Gửi lại QUEUE_STATE cho socket mới của người đang chờ.
+ * @param[in] app  Máy chủ đang chạy.
+ * @param[in] user Tài khoản vừa LOGIN hoặc RESUME.
  */
 void queueSyncUser(App *app, UserId user);
 
 /**
- * @brief Prune entries whose users went offline and retry modes whose start failed.
- * @param[in,out] app Server state owned by the poll loop.
- * @param[in] nowMs Monotonic time from appNowMs.
+ * @brief Dọn lượt đã ngắt phiên và thử ghép lại các mode đến hạn.
+ * @param[in] app   Máy chủ đang chạy.
+ * @param[in] nowMs Thời điểm theo đồng hồ đơn điệu.
  */
 void queueTick(App *app, uint64_t nowMs);
 

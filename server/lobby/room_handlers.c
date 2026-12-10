@@ -1,0 +1,321 @@
+#define _POSIX_C_SOURCE 200809L
+#include "rooms_internal.h"
+#include "server/app.h"
+#include "server/auth/accounts.h"
+#include "server/game/match.h"
+#include "server/lobby/queue.h"
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+
+void roomReplyError(const RoomRequest *request, Status status, const char *message) {
+    appReplyError(request->app, request->conn, request->envelope->id, status, message);
+}
+
+void roomReplyOk(const RoomRequest *request, json_object *payload) {
+    if (!payload) payload = json_object_new_object();
+    if (!payload) return;
+    Envelope reply = {1, request->envelope->id, "OK", payload};
+    appSendRoomFrame(request->app, request->conn, &reply);
+    json_object_put(payload);
+}
+
+Account roomLoadIdentity(App *app, UserId user) {
+    Account account = {0};
+    if (app->store) storeAccountGetById(app->store, user, &account);
+    if (!account.name[0]) {
+        snprintf(account.name, sizeof account.name, "Player%llu", (unsigned long long)user);
+        strcpy(account.avatar, "fox");
+    }
+    return account;
+}
+
+bool roomRejectUnavailable(const RoomRequest *request) {
+    App *app = request->app;
+    /* Ghế trong trận còn được giữ. Entry hàng chờ cũng giữ cả thành viên party. */
+    if (matchesContains(app->matches, request->user)) {
+        roomReplyError(request, BUSY, "User is in a match");
+        return true;
+    }
+    if (queueContains(app->queue, request->user)) {
+        roomReplyError(request, BUSY, "User is in matchmaking");
+        return true;
+    }
+    return false;
+}
+
+static bool parseMode(json_object *value, Mode *mode) {
+    if (!value) {
+        *mode = CLASSIC;
+        return true;
+    }
+    if (json_object_is_type(value, json_type_int)) {
+        int number = json_object_get_int(value);
+        if (number < CLASSIC || number > DRAFT) return false;
+        *mode = (Mode)number;
+        return true;
+    }
+    if (!json_object_is_type(value, json_type_string)) return false;
+    const char *text = json_object_get_string(value);
+    for (Mode candidate = CLASSIC; candidate <= DRAFT; candidate++) {
+        if (strcasecmp(text, roomModeName(candidate)) == 0) {
+            *mode = candidate;
+            return true;
+        }
+    }
+    if (strcasecmp(text, "two_v_two") != 0) return false;
+    *mode = TWO_V_TWO;
+    return true;
+}
+
+static const char *const BOT_LEVEL_NAMES[] = {"easy", "normal", "hard"};
+
+static bool parseBotLevel(json_object *value, BotLevel *level) {
+    if (json_object_is_type(value, json_type_int)) {
+        int number = json_object_get_int(value);
+        if (number < EASY || number > HARD) return false;
+        *level = (BotLevel)number;
+        return true;
+    }
+    if (!json_object_is_type(value, json_type_string)) return false;
+    const char *text = json_object_get_string(value);
+    for (BotLevel candidate = EASY; candidate <= HARD; candidate++) {
+        if (strcasecmp(text, BOT_LEVEL_NAMES[candidate]) == 0) {
+            *level = candidate;
+            return true;
+        }
+    }
+    if (strcasecmp(text, "medium") != 0) return false;
+    *level = NORMAL;
+    return true;
+}
+
+static json_object *roomCodeJson(const char *code) {
+    json_object *payload = json_object_new_object();
+    json_object_object_add(payload, "roomId", json_object_new_string(code));
+    json_object_object_add(payload, "code", json_object_new_string(code));
+    return payload;
+}
+
+static void broadcastByCode(App *app, const char *code) {
+    Room *room = roomsFindByCode(app->rooms, code);
+    if (room) roomsBroadcastState(app, room);
+}
+
+void roomReplyJoined(const RoomRequest *request, const char *code, Seat seat) {
+    json_object *payload = roomCodeJson(code);
+    json_object_object_add(payload, "seat", json_object_new_int(seat));
+    roomReplyOk(request, payload);
+    broadcastByCode(request->app, code);
+}
+
+void roomReplyJoinError(const RoomRequest *request, Status status, const char *busyMessage) {
+    switch (status) {
+        case BUSY: roomReplyError(request, status, busyMessage); break;
+        case NOT_FOUND: roomReplyError(request, status, "Room not found"); break;
+        case ROOM_FULL: roomReplyError(request, status, "Room is full"); break;
+        default: roomReplyError(request, INVALID_ACTION, "Could not join room"); break;
+    }
+}
+
+static void replyHostError(const RoomRequest *request, Status status,
+                           const char *forbiddenMessage, const char *failureMessage) {
+    if (status == FORBIDDEN) roomReplyError(request, status, forbiddenMessage);
+    else if (status == NOT_FOUND) roomReplyError(request, status, "Room not found");
+    else roomReplyError(request, INVALID_ACTION, failureMessage);
+}
+
+static void handleCreate(const RoomRequest *request) {
+    if (roomRejectUnavailable(request)) return;
+    Mode mode = CLASSIC;
+    json_object *modeValue = NULL;
+    if (json_object_object_get_ex(request->envelope->payload, "mode", &modeValue)) {
+        (void)parseMode(modeValue, &mode);
+    }
+
+    Account account = roomLoadIdentity(request->app, request->user);
+    char code[ROOM_CODE_SIZE] = {0};
+    Status status = roomsCreate(request->app->rooms, request->user, account.name,
+                                account.avatar, mode, code);
+    if (status != OK) {
+        switch (status) {
+            case BUSY: roomReplyError(request, status, "User already in a room"); break;
+            case SERVER_FULL: roomReplyError(request, status, "Server room capacity reached"); break;
+            default: roomReplyError(request, INVALID_ACTION, "Could not create room"); break;
+        }
+        return;
+    }
+
+    json_object *payload = roomCodeJson(code);
+    json_object_object_add(payload, "mode", json_object_new_string(roomModeName(mode)));
+    json_object_object_add(payload, "seat", json_object_new_int(0));
+    roomReplyOk(request, payload);
+    broadcastByCode(request->app, code);
+}
+
+static void handleJoin(const RoomRequest *request) {
+    json_object *codeValue = NULL;
+    if (!json_object_object_get_ex(request->envelope->payload, "code", &codeValue)) {
+        roomReplyError(request, BAD_REQUEST, "Room code is required");
+        return;
+    }
+    if (roomRejectUnavailable(request)) return;
+
+    const char *code = json_object_get_string(codeValue);
+    Account account = roomLoadIdentity(request->app, request->user);
+    Seat seat = 0;
+    Status status = roomsJoin(request->app->rooms, request->user, account.name,
+                              account.avatar, code, &seat);
+    if (status != OK) {
+        roomReplyJoinError(request, status, "User already in a room");
+        return;
+    }
+    roomReplyJoined(request, code, seat);
+}
+
+static void handleLeave(const RoomRequest *request) {
+    App *app = request->app;
+    Room *room = roomsFindByUser(app->rooms, request->user);
+    char code[ROOM_CODE_SIZE] = {0};
+    if (room) {
+        /* roomsLeave có thể xóa phòng, nên lưu mã trước khi rời. */
+        strcpy(code, room->code);
+        roomsLeave(app->rooms, request->user);
+    }
+    roomReplyOk(request, NULL);
+    if (room) broadcastByCode(app, code);
+}
+
+static void handleMode(const RoomRequest *request) {
+    json_object *modeValue = NULL;
+    if (!json_object_object_get_ex(request->envelope->payload, "mode", &modeValue)) {
+        roomReplyError(request, BAD_REQUEST, "Mode is required");
+        return;
+    }
+    Mode mode = CLASSIC;
+    if (!parseMode(modeValue, &mode)) {
+        roomReplyError(request, BAD_REQUEST, "Invalid mode");
+        return;
+    }
+    App *app = request->app;
+    Status status = roomsSetMode(app->rooms, request->user, mode);
+    if (status != OK) {
+        replyHostError(request, status, "Only host can change room mode", "Could not set mode");
+        return;
+    }
+    json_object *payload = json_object_new_object();
+    json_object_object_add(payload, "mode", json_object_new_string(roomModeName(mode)));
+    roomReplyOk(request, payload);
+    Room *room = roomsFindByUser(app->rooms, request->user);
+    if (room) roomsBroadcastState(app, room);
+}
+
+static int requestSeat(const RoomRequest *request, json_object *seatValue) {
+    int seat = json_object_get_int(seatValue);
+    if (seat >= 0 && seat < ROOM_MAX_SEATS) return seat;
+    roomReplyError(request, BAD_REQUEST, "Seat must be between 0 and 3");
+    return -1;
+}
+
+static void handleBot(const RoomRequest *request) {
+    json_object *seatValue = NULL, *levelValue = NULL;
+    json_object *body = request->envelope->payload;
+    if (!json_object_object_get_ex(body, "seat", &seatValue) ||
+        !json_object_object_get_ex(body, "level", &levelValue)) {
+        roomReplyError(request, BAD_REQUEST, "Seat and level are required");
+        return;
+    }
+    int seat = requestSeat(request, seatValue);
+    if (seat < 0) return;
+    BotLevel level = EASY;
+    if (!parseBotLevel(levelValue, &level)) {
+        roomReplyError(request, BAD_REQUEST, "Invalid bot level");
+        return;
+    }
+
+    App *app = request->app;
+    Status status = roomsSetBot(app->rooms, request->user, seat, level);
+    if (status != OK) {
+        replyHostError(request, status, "Only host can configure bots", "Could not configure bot");
+        return;
+    }
+    json_object *payload = json_object_new_object();
+    json_object_object_add(payload, "seat", json_object_new_int(seat));
+    json_object_object_add(payload, "level", json_object_new_string(BOT_LEVEL_NAMES[level]));
+    roomReplyOk(request, payload);
+    Room *room = roomsFindByUser(app->rooms, request->user);
+    if (room) roomsBroadcastState(app, room);
+}
+
+static void handleKick(const RoomRequest *request) {
+    json_object *seatValue = NULL;
+    if (!json_object_object_get_ex(request->envelope->payload, "seat", &seatValue)) {
+        roomReplyError(request, BAD_REQUEST, "Seat is required");
+        return;
+    }
+    int seat = requestSeat(request, seatValue);
+    if (seat < 0) return;
+
+    App *app = request->app;
+    Room *room = roomsFindByUser(app->rooms, request->user);
+    UserId kicked = 0;
+    /* Ghi lại người ở ghế để báo sau khi roomsKick dọn ghế. */
+    if (room && room->seats[seat].occupied && !room->seats[seat].isBot) {
+        kicked = room->seats[seat].userId;
+    }
+    Status status = roomsKick(app->rooms, request->user, seat);
+    if (status != OK) {
+        replyHostError(request, status, "Only host can kick members", "Could not kick member");
+        return;
+    }
+    json_object *payload = json_object_new_object();
+    json_object_object_add(payload, "seat", json_object_new_int(seat));
+    roomReplyOk(request, payload);
+    room = roomsFindByUser(app->rooms, request->user);
+    if (room) roomsBroadcastWithRemoved(app, room, kicked);
+}
+
+static void handleStart(const RoomRequest *request) {
+    App *app = request->app;
+    Room *room = NULL;
+    Status status = roomsFindHosted(app->rooms, request->user, &room);
+    if (status != OK) {
+        replyHostError(request, status, "Only host can start room", "Room not found");
+        return;
+    }
+    status = roomsStart(app, room->code);
+    if (status == BUSY) {
+        roomReplyError(request, BUSY, "Match engine not available");
+    } else if (status != OK) {
+        roomReplyError(request, INVALID_ACTION, "Cannot start room: all 4 seats must be filled");
+    } else {
+        roomReplyOk(request, NULL);
+    }
+}
+
+Status roomsHandle(App *app, ConnId conn, UserId user, const Envelope *envelope) {
+    RoomRequest request = {.app = app, .conn = conn, .envelope = envelope, .user = user};
+    static const struct {
+        const char *type;
+        void (*handle)(const RoomRequest *);
+    } commands[] = {
+        {"ROOM_CREATE", handleCreate},
+        {"ROOM_JOIN", handleJoin},
+        {"ROOM_LEAVE", handleLeave},
+        {"ROOM_MODE", handleMode},
+        {"ROOM_BOT", handleBot},
+        {"ROOM_KICK", handleKick},
+        {"ROOM_START", handleStart},
+        {"INVITE_SEND", handleInviteSend},
+        {"INVITE_REPLY", handleInviteReply},
+        {"PARTY_LEAVE", handlePartyLeave},
+    };
+    for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) {
+        if (strcmp(envelope->type, commands[i].type) == 0) {
+            commands[i].handle(&request);
+            return OK;
+        }
+    }
+    roomReplyError(&request, BAD_REQUEST, "Unknown command");
+    return OK;
+}
