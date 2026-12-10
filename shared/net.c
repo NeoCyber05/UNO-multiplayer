@@ -1,6 +1,7 @@
 #include "net.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -10,7 +11,7 @@
 #endif
 
 enum {
-    /* One recv() call drains up to this many bytes before frameFeed runs. */
+    /* Số byte tối đa đọc mỗi lần trước khi chuyển sang ghép frame. */
     RECEIVE_BUFFER_SIZE = 16384
 };
 
@@ -24,14 +25,12 @@ Status connInit(Conn *connection, int fd, uint32_t slot, uint32_t generation) {
     connection->closing = false;
     frameReaderReset(&connection->reader);
 
-    /* The poll loop serves every client on one thread, so a blocking read or
-     * write on one socket would stall all others. */
+    /* Vòng poll dùng chung một luồng, nên I/O chặn sẽ làm chậm mọi client. */
     if (fd >= 0) {
         int flags = fcntl(fd, F_GETFL, 0);
-        if (flags >= 0) {
-            /* FIXME: fcntl(F_SETFL) failure is ignored, leaving a blocking socket in the
-             * poll loop. Return BAD_REQUEST and let the caller close. */
-            fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+            perror("fcntl O_NONBLOCK");
+            return BAD_REQUEST;
         }
     }
     return OK;
@@ -39,16 +38,16 @@ Status connInit(Conn *connection, int fd, uint32_t slot, uint32_t generation) {
 
 Status connRead(Conn *connection, FrameCallback onFrame, void *context) {
     if (!connection || connection->fd < 0 || !onFrame) return BAD_REQUEST;
-    /* A connection already marked for closing must not dispatch more requests. */
+    /* Kết nối đang đóng không nhận thêm yêu cầu. */
     if (connection->closing) return RATE_LIMITED;
 
     uint8_t receiveBuffer[RECEIVE_BUFFER_SIZE];
     while (1) {
         ssize_t bytesReceived = recv(connection->fd, receiveBuffer, sizeof(receiveBuffer), 0);
         if (bytesReceived < 0) {
-            /* A signal interrupted the call before any data arrived; just retry. */
+            /* Tín hiệu ngắt recv() trước khi có dữ liệu. Thử lại. */
             if (errno == EINTR) continue;
-            /* Non-blocking socket drained: wait for the next POLLIN. */
+            /* Đã đọc hết dữ liệu có sẵn. Chờ POLLIN tiếp theo. */
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 return OK;
             }
@@ -56,7 +55,7 @@ Status connRead(Conn *connection, FrameCallback onFrame, void *context) {
             return BAD_REQUEST;
         }
         if (bytesReceived == 0) {
-            /* recv() returns 0 only when the peer has closed its side. */
+            /* recv() trả 0 khi phía bên kia đóng chiều gửi. */
             connection->closing = true;
             return BAD_REQUEST;
         }
@@ -73,7 +72,7 @@ Status connQueue(Conn *connection, const Envelope *envelope) {
     if (!connection || connection->fd < 0 || !envelope) return BAD_REQUEST;
     if (connection->closing) return RATE_LIMITED;
 
-    /* Move the unsent tail to the front so the free space is contiguous. */
+    /* Dời phần chưa gửi về đầu để chỗ trống nằm liền nhau. */
     if (connection->outPos > 0) {
         if (connection->outLen > connection->outPos) {
             memmove(connection->outBuf, connection->outBuf + connection->outPos,
@@ -90,7 +89,7 @@ Status connQueue(Conn *connection, const Envelope *envelope) {
     Status status = frameEncode(envelope, frameBuffer, sizeof(frameBuffer), &frameLength);
     if (status != OK) return status;
 
-    /* A peer that stops reading must not grow server memory without bound. */
+    /* Giới hạn đệm để client không đọc thì bộ nhớ server vẫn hữu hạn. */
     if (connection->outLen + frameLength > CONN_OUT_BUF_SIZE) {
         connection->closing = true;
         return RATE_LIMITED;
@@ -106,12 +105,12 @@ Status connFlush(Conn *connection) {
 
     while (connection->outLen > connection->outPos) {
         size_t bytesToSend = connection->outLen - connection->outPos;
-        /* MSG_NOSIGNAL turns a write to a closed peer into EPIPE instead of SIGPIPE. */
+        /* MSG_NOSIGNAL cho send() báo EPIPE mà không phát SIGPIPE. */
         ssize_t bytesSent = send(connection->fd, connection->outBuf + connection->outPos,
                                  bytesToSend, MSG_NOSIGNAL);
         if (bytesSent < 0) {
             if (errno == EINTR) continue;
-            /* Kernel send buffer is full; the rest goes out on the next POLLOUT. */
+            /* Đệm gửi của hệ điều hành đã đầy. Gửi tiếp khi có POLLOUT. */
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 return OK;
             }
@@ -122,7 +121,7 @@ Status connFlush(Conn *connection) {
             connection->closing = true;
             return BAD_REQUEST;
         }
-        /* A partial send is normal for TCP; keep the position and loop. */
+        /* TCP có thể chỉ gửi một phần, nên ghi lại vị trí để tiếp tục. */
         connection->outPos += (size_t)bytesSent;
     }
 

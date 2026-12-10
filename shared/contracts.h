@@ -5,25 +5,37 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Result of every operation. The enum names double as wire error codes
- * (see statusCode), so the order must not change. */
+/* statusCode dùng thứ tự enum để chọn mã lỗi gửi qua mạng. Giữ nguyên thứ tự này. */
 typedef enum {
     OK, BAD_REQUEST, UNAUTHENTICATED, FORBIDDEN, BUSY, NOT_FOUND, ROOM_FULL,
     INVALID_ACTION, NOT_YOUR_TURN, STALE_TURN, STALE_REQUEST, RATE_LIMITED,
     STORAGE_ERROR, SERVER_FULL
 } Status;
 
+/* Kích thước bộ đệm chuỗi dùng chung, đã tính byte NUL kết thúc. */
+enum {
+    NAME_SIZE = 65,      /* Tên hiển thị tối đa 64 byte. */
+    AVATAR_SIZE = 32,    /* Mã avatar, ví dụ "fox". */
+    MATCH_ID_SIZE = 37,  /* Mã trận 32 ký tự hex, dư chỗ cho dạng UUID 36 ký tự. */
+    ROOM_CODE_SIZE = 7,  /* Mã phòng 6 ký tự, ví dụ "AB12CD" hoặc mã hàng chờ "Q00042". */
+    EVENT_TYPE_SIZE = 32,
+    /* Đối tượng JSON đủ chỗ cho danh sách ID của cả 112 lá bài. */
+    EVENT_PAYLOAD_SIZE = 2048,
+    /* Một nước đi sinh tối đa vài chục sự kiện (rút phạt, đổi lượt, thắng). */
+    EVENT_BATCH_MAX = 32
+};
+
 typedef uint64_t UserId;
 typedef uint8_t Seat;
-typedef char MatchId[37];
-/* Logical connection handle: slot index plus reuse counter, never the socket fd. */
+typedef char MatchId[MATCH_ID_SIZE];
+/* Định danh kết nối bằng chỉ số slot và số lần tái sử dụng slot. */
 typedef struct { uint32_t slot, generation; } ConnId;
 typedef enum { CLASSIC, TWO_V_TWO, SIDE, DRAFT } Mode;
 typedef enum { EASY, NORMAL, HARD } BotLevel;
 
 typedef struct {
     UserId userId;
-    char name[65], avatar[32];
+    char name[NAME_SIZE], avatar[AVATAR_SIZE];
     BotLevel botLevel;
     bool isBot;
 } PlayerSpec;
@@ -31,12 +43,12 @@ typedef struct {
 typedef struct {
     uint64_t seq, revision;
     int actor; /* -1 for server events */
-    char type[32], payload[2048]; /* JSON object; fits a list of all 112 card IDs */
+    char type[EVENT_TYPE_SIZE], payload[EVENT_PAYLOAD_SIZE];
 } MatchEvent;
 
 typedef struct {
     size_t count;
-    MatchEvent events[32];
+    MatchEvent events[EVENT_BATCH_MAX];
 } EventBatch;
 
 typedef struct {
