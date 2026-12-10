@@ -119,6 +119,19 @@ static void handleProfileGet(App *app, ConnId conn, const Envelope *envelope, Us
 
 /* Chỉ sửa hồ sơ của tài khoản trong phiên. Trường userId nếu client gửi sẽ bị bỏ qua. */
 static void handleProfileUpdate(App *app, ConnId conn, const Envelope *envelope, UserId me) {
+    /* Tài khoản cần sửa luôn lấy từ phiên, nên userId trong payload chỉ được trùng người gọi. */
+    json_object *userObj = NULL;
+    UserId target = 0;
+    if (json_object_object_get_ex(envelope->payload, "userId", &userObj)) {
+        if (!parseUserIdValue(userObj, &target)) {
+            appReplyStatus(app, conn, envelope->id, BAD_REQUEST);
+            return;
+        }
+        if (target != me) {
+            appReplyStatus(app, conn, envelope->id, FORBIDDEN);
+            return;
+        }
+    }
     const char *name = accountsReadName(envelope->payload);
     const char *avatar = jsonStringField(envelope->payload, "avatar");
     if (!name || !accountsValidateAvatar(avatar)) {
