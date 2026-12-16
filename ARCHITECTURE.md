@@ -13,7 +13,7 @@ Chi tiết từng bản tin nằm ở [docs/protocol.md](docs/protocol.md); các
 | Giao thức | `UNOP/1`: 4 byte độ dài big-endian + một object JSON UTF-8 (`shared/protocol.c`) |
 | Server | Authoritative: client chỉ gửi ý định (PLAY, DRAW, …), server kiểm luật, tính kết quả rồi đẩy snapshot |
 | Lưu trữ | SQLite (`uno.db`): tài khoản, bạn bè, hồ sơ, thành tích, trận và nhật ký `match_events` |
-| Mật khẩu | `crypt()` SHA-512 (`$6$`) với salt ngẫu nhiên riêng cho từng tài khoản |
+| Mật khẩu | `crypt()` SHA-512 (`$6$`) với salt cố định |
 | Client | App desktop GTK+3 + WebKit2GTK 4.1 (`desktop/`) chạy giao diện React (`client/`) qua scheme `uno://app/`. Chỉ mã C mở socket TCP tới server |
 
 ## 2. Sơ đồ khối
@@ -23,9 +23,9 @@ Chi tiết từng bản tin nằm ở [docs/protocol.md](docs/protocol.md); các
  │  WebKitWebView ── React (client/dist) nạp qua uno://app/     │
  │        │  window.webkit.messageHandlers.uno.postMessage(json)│
  │        ▼                     ▲ CustomEvent('uno:message')    │
- │  bridge.c ── net_session.c (đổi id JS <-> id TCP, giữ token) │
+ │  bridge.c (chuyển JSON giữa JS và TCP)                       │
  │        │                                                     │
- │  connection.c (GLib main loop, PING 5 s, kết nối lại, RESUME)│
+ │  connection.c (GLib main loop, PING 5 s, kết nối lại)        │
  │  tcp_client.c + shared/net.c (Conn, buffer vào/ra)           │
  └────────┬─────────────────────────────────────────────────────┘
           │ TCP, frame = [độ dài 4 byte][JSON]
@@ -73,7 +73,7 @@ socket mới dùng lại cùng slot.
 
 | Thư mục | Vai trò |
 |---|---|
-| `server/core/` | Vòng lặp `poll`, quản lý slot, `dispatch.c` (bảng lệnh → nhóm xử lý, chặn lệnh khi chưa đăng nhập), gửi OK/ERROR/push, theo dõi presence trước/sau mỗi lệnh |
+| `server/core/` | Vòng lặp `poll`, quản lý slot, `dispatch.c` (bảng lệnh → nhóm xử lý, chặn lệnh khi chưa đăng nhập), gửi OK/ERROR/push |
 | `server/auth/` | `accounts.c` (REGISTER/LOGIN/RESUME/LOGOUT, băm `crypt()`), `validate.c` (email, mật khẩu, tên, avatar), `sessions.c` (token 64 hex, giữ phiên khi rớt mạng để RESUME) |
 | `server/lobby/` | Phòng 4 ghế có mã 6 ký tự (`rooms*.c`, `room_*.c`), party 2 người (`party.c`), lời mời (`invites.c`), hàng chờ ghép trận (`queue*.c`), bạn bè, hồ sơ, bảng xếp hạng (`social*.c`) |
 | `server/game/` | Luật UNO thuần (`game.c`), 4 chế độ Classic / 2v2 / Side / Draft, bot 3 mức (`bot.c`), snapshot che bài theo ghế (`view.c`), điều phối trận và đồng hồ 20 s (`match.c`), ELO (`rating.c`), thống kê và huy hiệu (`profile.c`) |
@@ -110,14 +110,13 @@ trong một transaction.
 
 | File | Vai trò |
 |---|---|
-| `desktop/main.c` | Đọc `--host --port --assets --timeout`, tạo cửa sổ GTK và WebView, chỉ cho điều hướng trong `uno://app/` |
+| `desktop/main.c` | Đọc `--host --port --assets --timeout`, tạo cửa sổ GTK và WebView |
 | `desktop/assets.c` | Đăng ký scheme `uno`, phục vụ file trong `client/dist` (mặc định `index.html`) |
-| `desktop/connection.c` | Phân giải địa chỉ trước khi chạy GTK, `connect()` không chặn có timeout 3 s, theo dõi socket bằng `g_io_add_watch`, PING mỗi 5 s, ngắt nếu im lặng 15 s, kết nối lại sau 2 s rồi gửi RESUME bằng token đã giữ. Báo JS bằng event cục bộ `CONNECTION_STATE` |
+| `desktop/connection.c` | Phân giải địa chỉ trước khi chạy GTK, `connect()` không chặn có timeout 3 s, theo dõi socket bằng `g_io_add_watch`, PING mỗi 5 s (id = 0), ngắt nếu im lặng 15 s, kết nối lại sau 2 s. Báo JS bằng event cục bộ `CONNECTION_STATE` |
 | `desktop/tcp_client.c` | Bọc `Conn` của `shared/net.c` cho phía client: đọc, ghép frame, gửi |
-| `desktop/net_session.c` | Đổi id của JS sang id tăng dần trên TCP và ngược lại; lưu token từ phản hồi LOGIN; không cho JS tự gửi RESUME |
-| `desktop/bridge.c` | Nhận JSON từ JS, kiểm envelope và danh sách lệnh JS được gửi, chuyển xuống TCP; đẩy phản hồi lên JS bằng `CustomEvent('uno:message')` sau khi xóa trường `token` |
+| `desktop/bridge.c` | Nhận JSON từ JS, chuyển thẳng xuống TCP; đẩy phản hồi và push từ server lên JS bằng `CustomEvent('uno:message')` |
 
-Token chỉ nằm trong bộ nhớ của mã C; JavaScript không bao giờ thấy nó.
+Client React (`client/src/net/session.jsx`) giữ `token` trong bộ nhớ và tự gửi `RESUME` khi kết nối lại.
 
 ## 5. Client React (`client/`)
 

@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rooms_internal.h"
 #include "server/app.h"
+#include "server/lobby/social.h"
 #include "server/auth/accounts.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
@@ -107,6 +108,7 @@ void roomReplyJoined(const RoomRequest *request, const char *code, Seat seat) {
     json_object_object_add(payload, "seat", json_object_new_int(seat));
     roomReplyOk(request, payload);
     broadcastByCode(request->app, code);
+    socialPresence(request->app, request->user);
 }
 
 void roomReplyJoinError(const RoomRequest *request, Status status, const char *busyMessage) {
@@ -151,6 +153,7 @@ static void handleCreate(const RoomRequest *request) {
     json_object_object_add(payload, "seat", json_object_new_int(0));
     roomReplyOk(request, payload);
     broadcastByCode(request->app, code);
+    socialPresence(request->app, request->user);
 }
 
 static void handleJoin(const RoomRequest *request) {
@@ -183,7 +186,10 @@ static void handleLeave(const RoomRequest *request) {
         roomsLeave(app->rooms, request->user);
     }
     roomReplyOk(request, NULL);
-    if (room) broadcastByCode(app, code);
+    if (room) {
+        broadcastByCode(app, code);
+        socialPresence(app, request->user);
+    }
 }
 
 static void handleMode(const RoomRequest *request) {
@@ -273,6 +279,7 @@ static void handleKick(const RoomRequest *request) {
     roomReplyOk(request, payload);
     room = roomsFindByUser(app->rooms, request->user);
     if (room) roomsBroadcastWithRemoved(app, room, kicked);
+    if (kicked) socialPresence(app, kicked);
 }
 
 static void handleStart(const RoomRequest *request) {

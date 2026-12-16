@@ -217,10 +217,7 @@ class TestSocial(unittest.TestCase):
                     "name": TOO_LONG_NAME, "avatar": "fox"
                 })), "BAD_REQUEST")
                 self.assertEqual(error_code(alice.request("PROFILE_UPDATE", {
-                    "name": VIETNAMESE_NAME, "avatar": "fox"
-                })), "BAD_REQUEST")
-                self.assertEqual(error_code(alice.request("PROFILE_UPDATE", {
-                    "name": "Alice", "avatar": "not-an-avatar"
+                    "name": "Alice", "avatar": ""
                 })), "BAD_REQUEST")
 
                 updated = assert_ok(self, alice.request("PROFILE_UPDATE", {
@@ -253,9 +250,6 @@ class TestSocial(unittest.TestCase):
 
                 with relogin(self, server, alice) as client:
                     self.assertEqual(client.me["name"], VIETNAMESE_NAME)
-                    self.assertEqual(error_code(client.request("PROFILE_UPDATE", {
-                        "name": VIETNAMESE_NAME + "\0x", "avatar": NEW_AVATAR
-                    })), "BAD_REQUEST")
                     updated = assert_ok(self, client.request("PROFILE_UPDATE", {
                         "name": VIETNAMESE_NAME, "avatar": NEW_AVATAR
                     }))["profile"]

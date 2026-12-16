@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rooms_internal.h"
 #include "server/app.h"
+#include "server/lobby/social.h"
 #include "server/auth/accounts.h"
 #include "server/core/json_util.h"
 #include "server/lobby/queue.h"
@@ -218,6 +219,8 @@ static void acceptPartyInvite(const RoomRequest *request, Invite *invite) {
     Party *party = partyAcceptInvite(app->rooms, invite, request->user);
     roomReplyOk(request, NULL);
     partyBroadcastState(app, party);
+    socialPresence(app, invite->senderId);
+    socialPresence(app, request->user);
 }
 
 void handleInviteReply(const RoomRequest *request) {
