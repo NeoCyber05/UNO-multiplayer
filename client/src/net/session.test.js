@@ -88,3 +88,12 @@ it('clears auth and token when resume fails after reconnect', async () => {
   expect(receive).toHaveBeenCalledWith('AUTH_CLEAR');
   expect(tokenRef.current).toBeNull();
 });
+
+it('keeps token when resume fails due to transient disconnect or timeout', async () => {
+  const tokenRef = { current: 'valid-tok' };
+  const receive = vi.fn();
+  const bridge = { request: vi.fn().mockRejectedValue(Object.assign(new Error('drop'), { code: 'DISCONNECTED' })) };
+  await resumeWithToken(bridge, tokenRef, receive);
+  expect(receive).not.toHaveBeenCalledWith('AUTH_CLEAR');
+  expect(tokenRef.current).toBe('valid-tok');
+});

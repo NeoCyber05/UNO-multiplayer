@@ -83,8 +83,10 @@ export async function resumeWithToken(bridge, tokenRef, receive) {
   try {
     const res = await bridge.request('RESUME', { token });
     if (res?.me) receive('AUTH_OK', res.me);
-  } catch {
-    tokenRef.current = null;
-    receive('AUTH_CLEAR');
+  } catch (error) {
+    if (error?.code === 'UNAUTHENTICATED' || error?.code === 'BAD_REQUEST') {
+      tokenRef.current = null;
+      receive('AUTH_CLEAR');
+    }
   }
 }
