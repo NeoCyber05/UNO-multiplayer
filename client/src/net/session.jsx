@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
 import { createBridge } from './bridge';
-import { initialSession, sessionReducer, stateEvents } from './sessionState';
+import { initialSession, resumeWithToken, sessionReducer, stateEvents } from './sessionState';
 
 const SessionContext = createContext(null);
 
 export function SessionProvider({ children }) {
   const bridge = useMemo(() => createBridge(window), []);
+  const tokenRef = useRef(null);
   const [state, dispatch] = useReducer(sessionReducer, initialSession);
   const receive = useCallback((type, payload) => {
     dispatch({ type, payload, receivedAt: performance.now() });
@@ -14,8 +15,9 @@ export function SessionProvider({ children }) {
   useEffect(() => {
     const unsubscribe = stateEvents.map((type) => bridge.subscribe(type, (payload) => {
       receive(type, payload);
-      if (type === 'CONNECTION_STATE' && payload?.me) receive('AUTH_OK', payload.me);
-      if (type === 'CONNECTION_STATE' && payload?.sessionExpired) receive('AUTH_CLEAR');
+      if (type === 'CONNECTION_STATE' && payload?.status === 'connected') {
+        resumeWithToken(bridge, tokenRef, receive);
+      }
     }));
     bridge.start();
     let disposed = false;
@@ -58,8 +60,14 @@ export function SessionProvider({ children }) {
       }
       throw error;
     }
-    if (type === 'LOGIN' && response.me) receive('AUTH_OK', response.me);
-    if (type === 'LOGOUT') receive('AUTH_CLEAR');
+    if (type === 'LOGIN') {
+      if (response.token) tokenRef.current = response.token;
+      if (response.me) receive('AUTH_OK', response.me);
+    }
+    if (type === 'LOGOUT') {
+      tokenRef.current = null;
+      receive('AUTH_CLEAR');
+    }
     if (type === 'ROOM_LEAVE') receive('ROOM_STATE', null);
     if (type === 'PARTY_LEAVE') receive('PARTY_STATE', null);
     if (type === 'QUEUE_LEAVE') receive('QUEUE_STATE', null);

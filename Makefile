@@ -47,7 +47,6 @@ $(BUILD)/tests/test_bridge: tests/unit/test_bridge.c $(desktop_modules) $(shared
 	$(CC) $(CPPFLAGS) $(GTK_CFLAGS) $(CFLAGS) $(filter %.c,$^) $(LDFLAGS) $(LDLIBS) $(GTK_LIBS) -o $@
 
 $(BUILD)/tests/test_net: desktop/tcp_client.c
-$(BUILD)/tests/test_net_session: desktop/net_session.c
 
 $(BUILD)/tests/test_%: test_%.c $(shared) $(modules) $(headers) Makefile
 	mkdir -p $(@D)
