@@ -4,27 +4,14 @@
 
 enum {
     /* Tiền tố 4 byte big-endian ghi độ dài phần JSON. */
-    LENGTH_PREFIX_SIZE = 4,
-    /* Giới hạn độ sâu đối tượng và mảng mà client được gửi. */
-    MAX_JSON_DEPTH = 16
+    LENGTH_PREFIX_SIZE = 4
 };
 
-/**
- * @brief Phân tích phần JSON của frame ở chế độ chặt.
- *
- * Từ chối JSON sai UTF-8, lồng quá MAX_JSON_DEPTH tầng hoặc còn byte thừa sau giá trị.
- *
- * @param[in] body   Phần JSON, không kết thúc bằng NUL.
- * @param[in] length Số byte của body.
- * @return Đối tượng gốc nơi gọi phải json_object_put, hoặc NULL nếu JSON sai.
- */
 static struct json_object *parseJson(const uint8_t *body, size_t length) {
-    struct json_tokener *tokener = json_tokener_new_ex(MAX_JSON_DEPTH);
+    struct json_tokener *tokener = json_tokener_new();
     if (!tokener) return NULL;
-    json_tokener_set_flags(tokener, JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
     struct json_object *root = json_tokener_parse_ex(tokener, (const char *)body, (int)length);
-    bool parsed = json_tokener_get_error(tokener) == json_tokener_success &&
-                  json_tokener_get_parse_end(tokener) == length;
+    bool parsed = json_tokener_get_error(tokener) == json_tokener_success;
     json_tokener_free(tokener);
     if (parsed) return root;
     json_object_put(root);
@@ -52,9 +39,7 @@ static bool readEnvelope(struct json_object *root, Envelope *out) {
     if (idValue < 0 || idValue > INT32_MAX) return false;
 
     if (!json_object_is_type(type, json_type_string)) return false;
-    size_t typeLength = (size_t)json_object_get_string_len(type);
-    /* "\u0000" trong JSON tạo byte NUL giữa chuỗi. strlen ngắn hơn nghĩa là type bị cắt. */
-    if (typeLength == 0 || strlen(json_object_get_string(type)) != typeLength) return false;
+    if (json_object_get_string_len(type) == 0) return false;
 
     if (!json_object_is_type(payload, json_type_object)) return false;
     *out = (Envelope){1, (int32_t)idValue, json_object_get_string(type), payload};
