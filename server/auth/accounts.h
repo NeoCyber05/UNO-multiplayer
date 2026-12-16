@@ -64,14 +64,13 @@ void accountsFormatTag(UserId userId, char outTag[ACCOUNT_TAG_SIZE]);
 /* Bảng phiên lớn hơn APP_MAX_CONNS để giữ được phiên đã ngắt chờ RESUME. */
 #define MAX_SESSIONS 256
 
-/* Phiên còn tồn tại khi socket đã ngắt, để RESUME trong vòng 24 giờ từ LOGIN. */
+/* Phiên còn tồn tại khi socket đã ngắt để người chơi có thể RESUME. */
 typedef struct {
     bool inUse;
     UserId userId;
     char token[SESSION_TOKEN_SIZE];
     ConnId connId;
     bool connected;
-    uint64_t createdAtMs;
 } SessionEntry;
 
 struct Sessions {

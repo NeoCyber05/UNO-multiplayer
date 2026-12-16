@@ -10,25 +10,14 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { SALT_LENGTH = 16 };
-
 void accountsGenerateToken(char outToken[SESSION_TOKEN_SIZE]) {
     appRandomHex(outToken, (SESSION_TOKEN_SIZE - 1) / 2);
 }
 
-/* Tiền tố $6$ yêu cầu crypt() băm SHA-512 với salt riêng cho mỗi tài khoản. */
+/* Băm SHA-512 bằng crypt() với salt cố định. */
 static bool hashPassword(const char *password, char outHash[PASSWORD_HASH_SIZE]) {
-    static const char SALT_CHARS[] =
-        "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-    unsigned char random[SALT_LENGTH];
-    appRandomBytes(random, sizeof random);
-    char salt[3 + SALT_LENGTH + 2] = "$6$";
-    for (int i = 0; i < SALT_LENGTH; i++) salt[3 + i] = SALT_CHARS[random[i] % 64];
-    salt[3 + SALT_LENGTH] = '$';
-    salt[4 + SALT_LENGTH] = '\0';
-
-    const char *hash = crypt(password, salt);
-    if (!hash || hash[0] == '*') return false; /* crypt() có thể trả "*0" khi lỗi. */
+    const char *hash = crypt(password, "$6$uno_salt$");
+    if (!hash || hash[0] == '*') return false;
     snprintf(outHash, PASSWORD_HASH_SIZE, "%s", hash);
     return true;
 }

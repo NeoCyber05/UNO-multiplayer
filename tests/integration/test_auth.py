@@ -29,7 +29,7 @@ class TestAuth(unittest.TestCase):
                     "name": "Alice",
                     "avatar": "fox"
                 }
-                for invalid_name in ("Nguyễn Văn A", "Alice\0Nguyễn"):
+                for invalid_name in ("", "   ", "12345678901234567"):
                     invalid = client.request("REGISTER", dict(reg_payload, name=invalid_name))
                     self.assertTrue(is_error(invalid, "BAD_REQUEST"), invalid)
                 resp_reg = client.request("REGISTER", reg_payload)
