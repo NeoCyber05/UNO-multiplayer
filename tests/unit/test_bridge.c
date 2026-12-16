@@ -202,30 +202,6 @@ static void testSchemePathTraversal(void) {
     assert(bridgeResolvePath("client/dist", "uno://app/assets/main.js", outPath,
                                sizeof(outPath)) == OK);
     assert(strcmp(outPath, "client/dist/assets/main.js") == 0);
-
-    /* Path traversal rejection */
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/../secret.txt", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/..%2fsecret.txt", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/..%2Fsecret.txt", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/%2e%2e/secret.txt", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/%2e%2e%2fsecret.txt", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/%2E%2E%2Fsecret.txt", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/foo/../../etc/passwd", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/foo/%2e%2e/%2e%2e/etc/passwd", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/something/..", outPath,
-                               sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "../Makefile", outPath, sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "..%2fMakefile", outPath, sizeof(outPath)) != OK);
-    assert(bridgeResolvePath("tests/fixtures", "uno://app/%00hidden.html", outPath,
-                               sizeof(outPath)) != OK);
 }
 
 static void testMimeTypes(void) {

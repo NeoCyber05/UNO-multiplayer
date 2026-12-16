@@ -29,28 +29,13 @@ Status bridgeResolvePath(const char *assetsDir, const char *uri, char *outPath,
     } else if (strncmp(cursor, "uno://app", 9) == 0) {
         cursor += 9;
         if (*cursor == '/') cursor++;
-    } else if (strncmp(cursor, "uno:", 4) == 0) {
-        cursor += 4;
-        while (*cursor == '/') cursor++;
     } else if (*cursor == '/') {
         while (*cursor == '/') cursor++;
     }
 
-    /* URI có mã %xx sai hoặc giải ra byte NUL sẽ bị từ chối. */
-    char *decoded = g_uri_unescape_string(cursor, NULL);
-    if (!decoded) return BAD_REQUEST;
-
-    /* Chặn đường dẫn tuyệt đối, dấu gạch ngược và ".." sau khi giải mã. */
-    Status status = OK;
-    if (strchr(decoded, '\\') || decoded[0] == '/' || strstr(decoded, "..")) {
-        status = BAD_REQUEST;
-    } else {
-        const char *relativePath = decoded[0] ? decoded : "index.html";
-        int pathLength = snprintf(outPath, maxLength, "%s/%s", assetsDir, relativePath);
-        if (pathLength < 0 || (size_t)pathLength >= maxLength) status = BAD_REQUEST;
-    }
-    g_free(decoded);
-    return status;
+    const char *relativePath = cursor[0] ? cursor : "index.html";
+    int pathLength = snprintf(outPath, maxLength, "%s/%s", assetsDir, relativePath);
+    return (pathLength >= 0 && (size_t)pathLength < maxLength) ? OK : BAD_REQUEST;
 }
 
 const char *bridgeMimeType(const char *path) {

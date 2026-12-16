@@ -35,27 +35,6 @@ static DesktopOptions parseArgs(int argc, char *argv[]) {
     return options;
 }
 
-static gboolean onDecidePolicy(WebKitWebView *webView, WebKitPolicyDecision *decision,
-                               WebKitPolicyDecisionType type, gpointer data) {
-    (void)webView;
-    (void)data;
-    if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION &&
-        type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
-        return FALSE;
-    }
-
-    WebKitNavigationPolicyDecision *navigation = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
-    WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(navigation);
-    WebKitURIRequest *request = webkit_navigation_action_get_request(action);
-    const char *uri = request ? webkit_uri_request_get_uri(request) : NULL;
-    /* Chỉ cho WebView mở trang của ứng dụng cục bộ. */
-    if (!uri || (strncmp(uri, "uno://app/", 10) != 0 && strcmp(uri, "uno://app") != 0)) {
-        webkit_policy_decision_ignore(decision);
-        return TRUE;
-    }
-    return FALSE;
-}
-
 static void onLoadChanged(WebKitWebView *webView, WebKitLoadEvent event, gpointer data) {
     (void)webView;
     (void)data;
@@ -95,7 +74,6 @@ static GtkWidget *createWindow(WebKitWebView **outView) {
 
     GtkWidget *viewWidget = webkit_web_view_new();
     WebKitWebView *webView = WEBKIT_WEB_VIEW(viewWidget);
-    g_signal_connect(webView, "decide-policy", G_CALLBACK(onDecidePolicy), NULL);
     g_signal_connect(webView, "load-changed", G_CALLBACK(onLoadChanged), NULL);
     gtk_container_add(GTK_CONTAINER(window), viewWidget);
     *outView = webView;
