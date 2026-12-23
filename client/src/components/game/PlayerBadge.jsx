@@ -23,7 +23,6 @@ export default function PlayerBadge({
   arrowSide = 'top',
   drafting = false,
   turnDeadline,
-  paused,
 }) {
   const count = player.cardCount ?? player.hand.length;
   const remaining = turnDeadline == null
@@ -35,7 +34,6 @@ export default function PlayerBadge({
         {isTurn && !drafting && <span key={turnKey} className="pbadge__timer" style={{
           '--turn-dur': `${TURN_SECONDS}s`,
           animationDelay: `${remaining - TURN_SECONDS}s`,
-          animationPlayState: paused ? 'paused' : 'running',
         }} />}
         {isTurn && (
           <span className={`turn-arrow turn-arrow--${arrowSide}`} aria-hidden="true">

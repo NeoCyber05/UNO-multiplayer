@@ -16,24 +16,16 @@ void sessionsCleanup(App *app) {
 
 static SessionEntry *entryForBind(Sessions *sessions, UserId userId) {
     SessionEntry *freeEntry = NULL;
-    SessionEntry *oldestDisconnected = NULL;
-    uint64_t oldest = UINT64_MAX;
-    /* Ưu tiên phiên của tài khoản, rồi ô trống hoặc phiên đã ngắt được tạo sớm nhất. */
     for (size_t index = 0; index < MAX_SESSIONS; index++) {
         SessionEntry *entry = &sessions->entries[index];
         if (entry->inUse && entry->userId == userId) return entry;
         if (!entry->inUse && !freeEntry) freeEntry = entry;
-        if (!entry->connected && entry->createdAtMs < oldest) {
-            oldest = entry->createdAtMs;
-            oldestDisconnected = entry;
-        }
     }
-    return freeEntry ? freeEntry : oldestDisconnected;
+    return freeEntry;
 }
 
 Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token) {
     if (!app || !app->sessions || !token) return BAD_REQUEST;
-    uint64_t now = appNowMs();
     SessionEntry *entry = entryForBind(app->sessions, userId);
     if (!entry) return BUSY;
 
@@ -42,7 +34,6 @@ Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token) {
     strncpy(entry->token, token, sizeof(entry->token) - 1);
     entry->connId = connId;
     entry->connected = true;
-    entry->createdAtMs = now;
     return OK;
 }
 
@@ -80,25 +71,13 @@ Status sessionsFindConn(App *app, UserId userId, ConnId *outConn) {
     return NOT_FOUND;
 }
 
-enum {
-    TOKEN_HEX_LENGTH = SESSION_TOKEN_SIZE - 1,
-    /* Token tính 24 giờ từ lần LOGIN, kể cả khi socket đã ngắt. */
-    SESSION_TTL_MS = 24 * 3600 * 1000
-};
+enum { TOKEN_HEX_LENGTH = SESSION_TOKEN_SIZE - 1 };
 
-/* Xóa phiên hết hạn khi tra token để nó không thể dùng cho RESUME sau đó. */
 static SessionEntry *findLiveToken(Sessions *sessions, const char *token) {
     if (!token || strlen(token) != TOKEN_HEX_LENGTH) return NULL;
     for (size_t index = 0; index < MAX_SESSIONS; index++) {
         SessionEntry *entry = &sessions->entries[index];
-        if (!entry->inUse || strcmp(entry->token, token) != 0) continue;
-        uint64_t now = appNowMs();
-        /* Hiệu hai số không dấu vẫn dùng được khi bộ đếm quay vòng. */
-        if (now - entry->createdAtMs > SESSION_TTL_MS) {
-            memset(entry, 0, sizeof(*entry));
-            return NULL;
-        }
-        return entry;
+        if (entry->inUse && strcmp(entry->token, token) == 0) return entry;
     }
     return NULL;
 }

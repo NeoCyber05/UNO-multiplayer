@@ -3,6 +3,7 @@
 #include "server/auth/accounts.h"
 #include "server/core/json_util.h"
 #include "server/lobby/queue.h"
+#include "server/lobby/social.h"
 #include <string.h>
 
 Party *partyFindByUser(Rooms *rooms, UserId userId) {
@@ -60,14 +61,24 @@ void partyLeave(Rooms *rooms, UserId userId) {
                        .revision = party->revision + 1};
     json_object *payload = partyStateJson(&dissolved);
     Envelope push = {1, 0, "PARTY_STATE", payload};
-    for (size_t i = 0; i < party->memberCount; i++) {
+    UserId formerMembers[PARTY_MAX_MEMBERS];
+    size_t formerCount = party->memberCount;
+    memcpy(formerMembers, party->members, formerCount * sizeof formerMembers[0]);
+    for (size_t i = 0; i < formerCount; i++) {
         ConnId conn;
-        if (sessionsFindConn(rooms->app, party->members[i], &conn) == OK) {
+        if (sessionsFindConn(rooms->app, formerMembers[i], &conn) == OK) {
             appSendRoomFrame(rooms->app, conn, &push);
         }
     }
     json_object_put(payload);
     memset(party, 0, sizeof *party);
+    if (rooms->app && rooms->app->running) {
+        for (size_t i = 0; i < formerCount; i++) {
+            if (formerMembers[i] != rooms->app->leavingUser) {
+                socialPresence(rooms->app, formerMembers[i]);
+            }
+        }
+    }
 }
 
 /* Tạo party lúc chấp nhận để lời mời chờ chưa chiếm chỗ trong mảng party. */

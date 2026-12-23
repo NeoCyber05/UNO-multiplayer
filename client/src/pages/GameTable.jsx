@@ -72,7 +72,6 @@ function GameScreen() {
               drafting={!!state.draft}
               turnKey={turnKey}
               turnDeadline={state.localDeadline}
-              paused={state.paused}
               tone={toneOf(p, pos)}
               relation={relationOf(p)}
               bubble={state.bubbles[p.id]}
@@ -107,11 +106,7 @@ function GameScreen() {
         turnSeat={state.winner ? null : SEATS[state.turn]}
       />}
 
-      {(state.paused || error) && (
-        <div className="toast" role="status">
-          {error || 'Trận tạm dừng vì lỗi lưu trữ'}
-        </div>
-      )}
+      {error && <div className="toast" role="status">{error}</div>}
 
       <div className="hand-bar">
         {!state.draft && !state.winner && (
@@ -150,7 +145,6 @@ function GameScreen() {
             drafting={!!state.draft}
             turnKey={turnKey}
             turnDeadline={state.localDeadline}
-            paused={state.paused}
             tone="gold"
             bubble={state.bubbles[me.id]}
             bubbleSide="right"

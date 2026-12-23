@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { initialSession, sessionReducer } from './sessionState';
+import { expect, it, vi } from 'vitest';
+import { initialSession, resumeWithToken, sessionReducer } from './sessionState';
 import { RANKS, rankOf } from '../data/ranks';
 
 it('accepts only newer state for each room and game', () => {
@@ -67,4 +67,33 @@ it('drops membership when the server dissolves the party or removes our seat', (
   expect(sessionReducer(before, { type: 'PARTY_STATE', payload: { ...dissolved, revision: 1 } })).toBe(before);
   expect(sessionReducer(before, { type: 'ROOM_STATE', payload: kicked }).room).toBeNull();
   expect(sessionReducer(before, { type: 'PARTY_STATE', payload: dissolved }).party).toBeNull();
+});
+
+it('resumes session automatically after reconnect when logged in', async () => {
+  const tokenRef = { current: 'tok-123' };
+  const receive = vi.fn();
+  const bridge = { request: vi.fn().mockResolvedValue({ me: { userId: '1', name: 'Alice' } }) };
+  await resumeWithToken(bridge, tokenRef, receive);
+  expect(bridge.request).toHaveBeenCalledWith('RESUME', { token: 'tok-123' });
+  expect(receive).toHaveBeenCalledWith('AUTH_OK', { userId: '1', name: 'Alice' });
+  expect(tokenRef.current).toBe('tok-123');
+});
+
+it('clears auth and token when resume fails after reconnect', async () => {
+  const tokenRef = { current: 'expired-tok' };
+  const receive = vi.fn();
+  const bridge = { request: vi.fn().mockRejectedValue(Object.assign(new Error('bad'), { code: 'UNAUTHENTICATED' })) };
+  await resumeWithToken(bridge, tokenRef, receive);
+  expect(bridge.request).toHaveBeenCalledWith('RESUME', { token: 'expired-tok' });
+  expect(receive).toHaveBeenCalledWith('AUTH_CLEAR');
+  expect(tokenRef.current).toBeNull();
+});
+
+it('keeps token when resume fails due to transient disconnect or timeout', async () => {
+  const tokenRef = { current: 'valid-tok' };
+  const receive = vi.fn();
+  const bridge = { request: vi.fn().mockRejectedValue(Object.assign(new Error('drop'), { code: 'DISCONNECTED' })) };
+  await resumeWithToken(bridge, tokenRef, receive);
+  expect(receive).not.toHaveBeenCalledWith('AUTH_CLEAR');
+  expect(tokenRef.current).toBe('valid-tok');
 });

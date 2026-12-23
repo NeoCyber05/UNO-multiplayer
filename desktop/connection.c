@@ -15,7 +15,6 @@ enum {
 };
 
 static Client *gClient = NULL;
-static NetSession *gSession = NULL;
 static WebKitWebView *gWebView = NULL;
 static GIOChannel *gIoChannel = NULL;
 static guint gIoWatchId = NO_SOURCE;
@@ -99,58 +98,33 @@ static void scheduleReconnect(void) {
     gReconnectTimerId = g_timeout_add(RECONNECT_DELAY_MS, onReconnectTimer, NULL);
 }
 
-/* Giữ token khi rớt mạng để RESUME về ghế cũ sau khi kết nối lại. */
 static void handleDisconnect(const char *reason) {
     if (!gClient) return;
     fprintf(stderr, "desktop: connection lost (%s)\n", reason);
     stopSocketWatch();
     clientClose(gClient);
     gClient = NULL;
-    nsOnDisconnected(gSession);
     emitStatus("reconnecting");
     scheduleReconnect();
 }
 
-/* PING và RESUME do mã C gửi và nhận phản hồi. */
-static Status sendNative(int32_t wireId, const char *type, json_object *payload) {
-    json_object *body = payload ? json_object_get(payload) : json_object_new_object();
-    if (body == NULL) return BUSY;
-    Envelope request = {1, wireId, type, body};
+static Status sendPing(void) {
+    json_object *body = json_object_new_object();
+    if (!body) return BUSY;
+    Envelope request = {1, 0, "PING", body};
     Status status = clientSend(gClient, &request);
     json_object_put(body);
-    return status;
-}
-
-static Status sendResume(void) {
-    int32_t wireId = nsInternal(gSession, "RESUME");
-    if (wireId == 0) return BUSY;
-    json_object *payload = json_object_new_object();
-    if (payload == NULL) return BUSY;
-    json_object_object_add(payload, "token", json_object_new_string(nsToken(gSession)));
-    Status status = sendNative(wireId, "RESUME", payload);
-    json_object_put(payload);
     return status;
 }
 
 static Status onClientFrame(const Envelope *envelope, void *context) {
     (void)context;
     gLastReceiveMs = monotonicNowMs();
-
-    int32_t jsId = 0;
-    json_object *connState = NULL;
-    NsVerdict verdict = nsIncoming(gSession, envelope, &jsId, &connState);
-    if (connState != NULL) {
-        bool expired = json_object_object_get(connState, "sessionExpired") != NULL;
-        fprintf(stderr, "desktop: %s\n", expired ? "session expired" : "session resumed");
-        gLastStatus = "connected";
-        emitConnectionState(connState);
-        json_object_put(connState);
+    /* Phản hồi của PING nội bộ dùng id = 0, không đẩy lên JS. */
+    if (envelope->id == 0 && envelope->type && strcmp(envelope->type, "OK") == 0) {
+        return OK;
     }
-    if (verdict == NS_FORWARD) {
-        Envelope forwarded = *envelope;
-        forwarded.id = jsId;
-        bridgeEmit(gWebView, &forwarded);
-    }
+    bridgeEmit(gWebView, envelope);
     return OK;
 }
 
@@ -206,16 +180,7 @@ static void attachClient(Client *client) {
     clientSetPendingCallback(gClient, onClientPendingWrite, NULL);
     updateSocketWatch();
     gLastReceiveMs = monotonicNowMs();
-    nsOnConnected(gSession);
     fprintf(stderr, "desktop: connected to %s:%u\n", gHost, gPort);
-
-    if (nsState(gSession) == NS_RESUMING) {
-        /* JS vẫn ở trạng thái "reconnecting" cho đến khi có phản hồi RESUME. */
-        if (sendResume() != OK) {
-            handleDisconnect("RESUME send failed");
-        }
-        return;
-    }
     emitStatus("connected");
 }
 
@@ -309,12 +274,7 @@ static gboolean onHeartbeat(gpointer data) {
         handleDisconnect("heartbeat timeout");
         return G_SOURCE_CONTINUE;
     }
-    int32_t wireId = nsInternal(gSession, "PING");
-    if (wireId == 0) {
-        /* Hết chỗ chờ phản hồi. Timeout ở trên vẫn phát hiện được mất kết nối. */
-        return G_SOURCE_CONTINUE;
-    }
-    if (sendNative(wireId, "PING", NULL) != OK) {
+    if (sendPing() != OK) {
         handleDisconnect("PING send failed");
     }
     return G_SOURCE_CONTINUE;
@@ -332,15 +292,8 @@ Status connectionPrepare(const char *host, uint16_t port) {
 }
 
 Status connectionStart(WebKitWebView *webView) {
-    gSession = nsCreate();
-    if (!gSession) return BUSY;
-
-    Status status = bridgeInit(webView, gSession, &gClient);
-    if (status != OK) {
-        nsDestroy(gSession);
-        gSession = NULL;
-        return status;
-    }
+    Status status = bridgeInit(webView, &gClient);
+    if (status != OK) return status;
 
     gWebView = webView;
     bridgeSetDisconnectCallback(onBridgeDisconnect, NULL);
@@ -375,6 +328,4 @@ void connectionShutdown(void) {
         clientClose(gClient);
         gClient = NULL;
     }
-    nsDestroy(gSession);
-    gSession = NULL;
 }

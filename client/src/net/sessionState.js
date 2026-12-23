@@ -76,3 +76,17 @@ export function sessionReducer(state, { type, payload, receivedAt }) {
       return state;
   }
 }
+
+export async function resumeWithToken(bridge, tokenRef, receive) {
+  const token = tokenRef.current;
+  if (!token) return;
+  try {
+    const res = await bridge.request('RESUME', { token });
+    if (res?.me) receive('AUTH_OK', res.me);
+  } catch (error) {
+    if (error?.code === 'UNAUTHENTICATED' || error?.code === 'BAD_REQUEST') {
+      tokenRef.current = null;
+      receive('AUTH_CLEAR');
+    }
+  }
+}

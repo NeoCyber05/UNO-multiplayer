@@ -23,8 +23,6 @@ HEARTBEAT_CLOSE_WITHIN_S = 10.0
 KEEPALIVE_PING_S = 2.0
 # Pauses between pieces of one frame, long enough for the server to see each piece alone.
 FRAGMENT_GAP_S = 0.05
-# Server retries a paused match every STORAGE_RETRY_MS (1 s).
-UNPAUSE_TIMEOUT_S = 5.0
 KILLED_SEAT = 1
 
 
@@ -161,7 +159,7 @@ class TestResilience(unittest.TestCase):
             finally:
                 close_all(clients)
 
-    def test_storage_failure_pauses_then_finalizes_once(self):
+    def test_storage_failure_rejects_move_until_db_writable(self):
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:
             db_path = tmp.name
         try:
@@ -170,26 +168,19 @@ class TestResilience(unittest.TestCase):
                 lock = sqlite3.connect(db_path, isolation_level=None)
                 try:
                     actor, state = current_turn(clients)
+                    move = {"matchId": state["matchId"], "turnNo": state["turnNo"]}
                     # Holding the write lock makes the server's next write fail with SQLITE_BUSY.
                     lock.execute("BEGIN IMMEDIATE")
-                    failed = actor.request("DRAW", {
-                        "matchId": state["matchId"], "turnNo": state["turnNo"]
-                    })
+                    failed = actor.request("DRAW", move)
                     self.assertEqual(error_code(failed), "STORAGE_ERROR", failed)
-                    for client in clients:
-                        paused = recv_game_state(client, lambda s: s["paused"] is True)
-                        # The failed command must not have been applied.
-                        self.assertEqual(paused["turnNo"], state["turnNo"])
-                    again = actor.request("DRAW", {
-                        "matchId": state["matchId"], "turnNo": state["turnNo"]
-                    })
-                    self.assertEqual(error_code(again), "STORAGE_ERROR", again)
-
                     lock.execute("ROLLBACK")
-                    for client in clients:
-                        client.game_state = recv_game_state(
-                            client, lambda s: s["paused"] is False, timeout=UNPAUSE_TIMEOUT_S)
-                    self.assertEqual(actor.game_state["turnNo"], state["turnNo"])
+
+                    # The failed DRAW was not applied, so the same move succeeds once SQLite
+                    # accepts writes again, with no pause in between.
+                    assert_ok(self, actor.request("DRAW", move))
+                    actor.game_state = recv_game_state(
+                        actor, lambda s: s["revision"] > state["revision"])
+                    self.assertNotIn("paused", actor.game_state)
 
                     result = play_until_result(clients, timeout=MATCH_TIMEOUT_S)
                     self.assertEqual(result["matchId"], states[0]["matchId"])

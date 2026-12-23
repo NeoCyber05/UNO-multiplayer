@@ -1,5 +1,6 @@
 #include "queue_internal.h"
 #include "server/app.h"
+#include "server/lobby/social.h"
 #include "server/auth/accounts.h"
 #include "server/core/json_util.h"
 #include "server/game/match.h"
@@ -122,6 +123,11 @@ void queueUserGone(App *app, UserId user) {
     /* Một thành viên rời thì cả party mất lượt chờ và cùng nhận cập nhật. */
     notifyInactive(app, mode, removed.users, removed.count, NULL);
     broadcastMode(app, mode);
+    if (app->running) {
+        for (size_t i = 0; i < removed.count; i++) {
+            if (removed.users[i] != app->leavingUser) socialPresence(app, removed.users[i]);
+        }
+    }
 }
 
 void queueSyncUser(App *app, UserId user) {
@@ -217,6 +223,9 @@ static void handleJoin(App *app, ConnId conn, const Envelope *envelope, UserId u
     pushToMode(app, mode, state);
     json_object_put(state);
     tryStart(app, mode, appNowMs());
+    for (size_t i = 0; i < entry.count; i++) {
+        if (!matchesContains(app->matches, entry.users[i])) socialPresence(app, entry.users[i]);
+    }
 }
 
 Status queueHandle(App *app, ConnId conn, UserId user, const Envelope *envelope) {

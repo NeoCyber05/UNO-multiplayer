@@ -27,25 +27,11 @@ uint64_t appNowMs(void) {
     return (uint64_t)now.tv_sec * MS_PER_SECOND + (uint64_t)(now.tv_nsec / NS_PER_MS);
 }
 
-/* Đọc /dev/urandom bằng open/read/close. Thiếu nguồn ngẫu nhiên thì token
- * đoán được, nên dừng hẳn máy chủ thay vì chạy tiếp. */
 void appRandomBytes(void *buffer, size_t length) {
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0) {
-        perror("open /dev/urandom");
-        exit(EXIT_FAILURE);
+    unsigned char *out = (unsigned char *)buffer;
+    for (size_t i = 0; i < length; i++) {
+        out[i] = (unsigned char)(rand() & 0xff);
     }
-    size_t done = 0;
-    while (done < length) {
-        ssize_t got = read(fd, (unsigned char *)buffer + done, length - done);
-        if (got < 0 && errno == EINTR) continue;
-        if (got <= 0) {
-            perror("read /dev/urandom");
-            exit(EXIT_FAILURE);
-        }
-        done += (size_t)got;
-    }
-    close(fd);
 }
 
 void appRandomHex(char *out, size_t byteCount) {
@@ -190,6 +176,7 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath) 
 
     snprintf(app->bindIp, sizeof app->bindIp, "%s", bindIp ? bindIp : "0.0.0.0");
     snprintf(app->dbPath, sizeof app->dbPath, "%s", dbPath ? dbPath : "uno.db");
+    srand((unsigned)time(NULL));
 
     sessionsInit(app);
     roomsInit(&app->rooms, app, onMatchStart);
