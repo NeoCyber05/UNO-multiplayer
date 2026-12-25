@@ -3,10 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#define HELLO "{\"v\":1,\"id\":1,\"type\":\"HELLO\",\"payload\":{}}"
+#define HELLO "{\"id\":1,\"type\":\"HELLO\",\"payload\":{}}"
 
 static Status countHello(const Envelope *envelope, void *context) {
-    assert(envelope->v == 1 && envelope->id == 1 && strcmp(envelope->type, "HELLO") == 0);
+    assert(envelope->id == 1 && strcmp(envelope->type, "HELLO") == 0);
     assert(json_object_is_type(envelope->payload, json_type_object));
     ++*(int *)context;
     return OK;
@@ -21,7 +21,7 @@ static Status feedBody(const char *body, size_t length, FrameCallback onFrame, v
 }
 
 static void testFragmentedAndCoalesced(void) {
-    Envelope hello = {1, 1, "HELLO", json_object_new_object()};
+    Envelope hello = {1, "HELLO", json_object_new_object()};
     uint8_t pair[256];
     size_t length;
     assert(frameEncode(&hello, pair, sizeof pair / 2, &length) == OK);
@@ -67,21 +67,19 @@ static void testFrameLimits(void) {
 static void testInvalidJson(void) {
     const char *invalid[] = {
         "null", "[]", "{}",
-        "{\"v\":2,\"id\":1,\"type\":\"A\",\"payload\":{}}",
-        "{\"v\":1,\"id\":2147483648,\"type\":\"A\",\"payload\":{}}",
-        "{\"v\":1,\"id\":-1,\"type\":\"A\",\"payload\":{}}",
-        "{\"v\":1,\"id\":\"1\",\"type\":\"A\",\"payload\":{}}",
-        "{\"v\":1,\"id\":1,\"type\":\"A\",\"payload\":[]}"
+        "{\"id\":2147483648,\"type\":\"A\",\"payload\":{}}",
+        "{\"id\":-1,\"type\":\"A\",\"payload\":{}}",
+        "{\"id\":\"1\",\"type\":\"A\",\"payload\":{}}",
+        "{\"id\":1,\"type\":\"A\",\"payload\":[]}"
     };
     for (size_t i = 0; i < sizeof invalid / sizeof *invalid; i++)
         assert(parse(invalid[i], strlen(invalid[i])) == BAD_REQUEST);
-    const char number[] = "{\"v\":1,\"id\":1,\"type\":\"A\",\"payload\":{\"x\":-0.01e+02}}";
+    const char number[] = "{\"id\":1,\"type\":\"A\",\"payload\":{\"x\":-0.01e+02}}";
     assert(parse(number, strlen(number)) == OK);
 }
 
 static Status matchFixture(const Envelope *envelope, void *context) {
     struct json_object *fixture = context;
-    assert(envelope->v == json_object_get_int(json_object_object_get(fixture, "v")));
     assert(envelope->id == json_object_get_int(json_object_object_get(fixture, "id")));
     const char *expectedType = json_object_get_string(json_object_object_get(fixture, "type"));
     assert(strcmp(envelope->type, expectedType) == 0);
@@ -94,8 +92,7 @@ static void testFixtures(void) {
     assert(rows && json_object_array_length(rows) >= 4);
     for (size_t i = 0; i < json_object_array_length(rows); i++) {
         struct json_object *fixture = json_object_array_get_idx(rows, i);
-        Envelope envelope = {json_object_get_int(json_object_object_get(fixture, "v")),
-                      json_object_get_int(json_object_object_get(fixture, "id")),
+        Envelope envelope = {json_object_get_int(json_object_object_get(fixture, "id")),
                       json_object_get_string(json_object_object_get(fixture, "type")),
                       json_object_object_get(fixture, "payload")};
         uint8_t out[FRAME_CAPACITY];

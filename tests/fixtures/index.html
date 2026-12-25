@@ -14,7 +14,6 @@
         statusEl.textContent = 'Received OK, sending SPIKE_DONE...';
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.uno) {
           window.webkit.messageHandlers.uno.postMessage(JSON.stringify({
-            v: 1,
             id: 999,
             type: 'SPIKE_DONE',
             payload: {}
@@ -27,7 +26,6 @@
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.uno) {
         statusEl.textContent = 'Sending HELLO...';
         window.webkit.messageHandlers.uno.postMessage(JSON.stringify({
-          v: 1,
           id: 1,
           type: 'HELLO',
           payload: {}

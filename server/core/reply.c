@@ -42,7 +42,7 @@ Status appPush(App *app, UserId user, const char *type, json_object *payload) {
     AppConnSlot *slot = appLiveSlot(app, conn);
     if (!slot) return NOT_FOUND;
     /* Giao thức dành id 0 cho thông báo chủ động để client phân biệt với phản hồi. */
-    Envelope push = {1, 0, type, payload};
+    Envelope push = {0, type, payload};
     return sendEnvelope(slot, &push);
 }
 
@@ -56,7 +56,7 @@ static Status replyWithStatus(App *app, ConnId conn, int32_t id, Status status,
         json_object_object_add(payload, "code", json_object_new_string(statusCode(status)));
         json_object_object_add(payload, "message", json_object_new_string(message));
     }
-    Envelope reply = {1, id, status == OK ? "OK" : "ERROR", payload};
+    Envelope reply = {id, status == OK ? "OK" : "ERROR", payload};
     Status sent = sendEnvelope(slot, &reply);
     json_object_put(payload);
     return sent;
@@ -75,7 +75,7 @@ Status appSendOk(App *app, ConnId conn, int32_t id, json_object *payload) {
     if (!payload) return replyWithStatus(app, conn, id, OK, NULL);
     AppConnSlot *slot = appLiveSlot(app, conn);
     if (!slot) return NOT_FOUND;
-    Envelope reply = {1, id, "OK", payload};
+    Envelope reply = {id, "OK", payload};
     return sendEnvelope(slot, &reply);
 }
 

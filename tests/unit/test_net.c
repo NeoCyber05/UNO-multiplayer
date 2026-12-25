@@ -55,7 +55,7 @@ static void testPartialWriteAndFlush(void) {
     bigString[sizeof(bigString) - 1] = '\0';
     json_object_object_add(payload, "bulk", json_object_new_string(bigString));
 
-    Envelope envelope = {1, 42, "HELLO", payload};
+    Envelope envelope = {42, "HELLO", payload};
     assert(connQueue(&connection, &envelope) == OK);
     json_object_put(payload);
 
@@ -130,7 +130,7 @@ static void testFragmentedRead(void) {
 
     /* Encode two envelopes into a buffer */
     struct json_object *firstPayload = json_object_new_object();
-    Envelope firstEnvelope = {1, 1, "PING", firstPayload};
+    Envelope firstEnvelope = {1, "PING", firstPayload};
     uint8_t firstFrame[256];
     size_t firstLength = 0;
     assert(frameEncode(&firstEnvelope, firstFrame, sizeof(firstFrame), &firstLength) == OK);
@@ -138,7 +138,7 @@ static void testFragmentedRead(void) {
 
     struct json_object *secondPayload = json_object_new_object();
     json_object_object_add(secondPayload, "val", json_object_new_int(99));
-    Envelope secondEnvelope = {1, 2, "HELLO", secondPayload};
+    Envelope secondEnvelope = {2, "HELLO", secondPayload};
     uint8_t secondFrame[256];
     size_t secondLength = 0;
     assert(frameEncode(&secondEnvelope, secondFrame, sizeof(secondFrame), &secondLength) == OK);
@@ -191,7 +191,7 @@ static void testSlowConsumerThreshold(void) {
     memset(largeText, 'Z', sizeof(largeText) - 1);
     largeText[sizeof(largeText) - 1] = '\0';
     json_object_object_add(payload, "data", json_object_new_string(largeText));
-    Envelope envelope = {1, 1, "PING", payload};
+    Envelope envelope = {1, "PING", payload};
 
     Status lastStatus = OK;
     int queuedCount = 0;
@@ -306,7 +306,6 @@ static void testClientConnectStartFinish(void) {
 /* Copy of the one envelope a rejected client receives; the decoder frees its own. */
 typedef struct {
     int count;
-    int version;
     int32_t id;
     char type[16];
     char code[32];
@@ -322,7 +321,6 @@ static void copyPayloadString(json_object *payload, const char *key, char *out, 
 static Status onRejectFrame(const Envelope *envelope, void *context) {
     RejectFrame *frame = (RejectFrame *)context;
     frame->count++;
-    frame->version = envelope->v;
     frame->id = envelope->id;
     snprintf(frame->type, sizeof(frame->type), "%s", envelope->type);
     copyPayloadString(envelope->payload, "code", frame->code, sizeof(frame->code));
@@ -354,7 +352,7 @@ static void testRejectConnectionSendsServerFull(void) {
     assert(frameFeed(&reader, receiveBuffer, totalReceived, onRejectFrame, &frame) == OK);
     assert(reader.used == 0);
     assert(frame.count == 1);
-    assert(frame.version == 1 && frame.id == 0);
+    assert(frame.id == 0);
     assert(strcmp(frame.type, "ERROR") == 0);
     assert(strcmp(frame.code, "SERVER_FULL") == 0);
     assert(strcmp(frame.message, "Server connection limit reached") == 0);

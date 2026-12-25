@@ -47,7 +47,7 @@ static int number(json_object *value, const char *key) {
 static Status sendPayload(Matches *matches, UserId userId, const char *type, const MatchId *matchId,
                           json_object *payload, uint64_t nowMs) {
     json_object_object_add(payload, "matchId", json_object_new_string(*matchId));
-    Envelope request = {1, 1, type, payload};
+    Envelope request = {1, type, payload};
     Status status = matchesHandle(matches, userId, &request, nowMs);
     json_object_put(payload);
     return status;

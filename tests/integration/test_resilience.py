@@ -51,7 +51,7 @@ def kill_socket(client):
 
 
 def frame(req_id, msg_type, payload):
-    body = json.dumps({"v": 1, "id": req_id, "type": msg_type, "payload": payload},
+    body = json.dumps({"id": req_id, "type": msg_type, "payload": payload},
                       separators=(",", ":")).encode("utf-8")
     return struct.pack(">I", len(body)) + body
 

@@ -33,7 +33,6 @@ class TestAuth(unittest.TestCase):
                     invalid = client.request("REGISTER", dict(reg_payload, name=invalid_name))
                     self.assertTrue(is_error(invalid, "BAD_REQUEST"), invalid)
                 resp_reg = client.request("REGISTER", reg_payload)
-                self.assertEqual(resp_reg["v"], 1)
                 self.assertEqual(resp_reg["type"], "OK")
 
                 # 2. Login with correct password
@@ -42,7 +41,6 @@ class TestAuth(unittest.TestCase):
                     "password": "secretpassword123"
                 }
                 resp_login = client.request("LOGIN", login_payload)
-                self.assertEqual(resp_login["v"], 1)
                 self.assertEqual(resp_login["type"], "OK")
                 self.assertIn("token", resp_login["payload"])
                 token = resp_login["payload"]["token"]

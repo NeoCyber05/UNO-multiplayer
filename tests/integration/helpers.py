@@ -101,7 +101,6 @@ class WireClient:
         if payload is None:
             payload = {}
         body = json.dumps({
-            "v": 1,
             "id": req_id,
             "type": msg_type,
             "payload": payload

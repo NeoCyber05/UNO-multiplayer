@@ -62,7 +62,7 @@ Status appRejectConnection(int connectionSocket) {
     json_object_object_add(payload, "code", json_object_new_string("SERVER_FULL"));
     const char *fullMessage = "Server connection limit reached";
     json_object_object_add(payload, "message", json_object_new_string(fullMessage));
-    Envelope fullEnvelope = {1, 0, "ERROR", payload};
+    Envelope fullEnvelope = {0, "ERROR", payload};
     uint8_t fullFrame[SERVER_FULL_FRAME_SIZE];
     size_t frameLength = 0;
     Status status = frameEncode(&fullEnvelope, fullFrame, sizeof(fullFrame), &frameLength);

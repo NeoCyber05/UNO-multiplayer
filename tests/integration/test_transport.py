@@ -12,13 +12,11 @@ class TestTransport(unittest.TestCase):
             try:
                 for i, c in enumerate(clients):
                     resp_hello = c.request("HELLO", {})
-                    self.assertEqual(resp_hello["v"], 1)
                     self.assertEqual(resp_hello["type"], "OK")
                     self.assertIn("serverTimeMs", resp_hello["payload"])
                     self.assertIsInstance(resp_hello["payload"]["serverTimeMs"], (int, float))
 
                     resp_ping = c.request("PING", {})
-                    self.assertEqual(resp_ping["v"], 1)
                     self.assertEqual(resp_ping["type"], "OK")
             finally:
                 for c in clients:
@@ -27,10 +25,10 @@ class TestTransport(unittest.TestCase):
     def test_coalesced_frames(self):
         with ServerProcess() as server:
             with WireClient("127.0.0.1", server.port) as client:
-                body1 = json.dumps({"v": 1, "id": 101, "type": "HELLO", "payload": {}}).encode("utf-8")
+                body1 = json.dumps({"id": 101, "type": "HELLO", "payload": {}}).encode("utf-8")
                 frame1 = struct.pack(">I", len(body1)) + body1
 
-                body2 = json.dumps({"v": 1, "id": 102, "type": "PING", "payload": {}}).encode("utf-8")
+                body2 = json.dumps({"id": 102, "type": "PING", "payload": {}}).encode("utf-8")
                 frame2 = struct.pack(">I", len(body2)) + body2
 
                 # Send both frames coalesced in a single packet/write
@@ -58,7 +56,7 @@ class TestTransport(unittest.TestCase):
                 slow_sock.settimeout(3.0)
 
                 # Send frames exceeding 256 KiB buffer without reading
-                body = json.dumps({"v": 1, "id": 1, "type": "PING", "payload": {}}).encode("utf-8")
+                body = json.dumps({"id": 1, "type": "PING", "payload": {}}).encode("utf-8")
                 frame = struct.pack(">I", len(body)) + body
                 batch = frame * 100000
                 closed = False

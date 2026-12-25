@@ -12,28 +12,25 @@ static void testBridgeDispatchValidation(void) {
     assert(bridgeDispatch(NULL, NULL, 0, &jsId) == BAD_REQUEST);
     assert(bridgeDispatch(NULL, "", 0, &jsId) == BAD_REQUEST);
 
-    const char *badJson = "{\"v\": 1, \"id\":";
+    const char *badJson = "{\"id\":";
     assert(bridgeDispatch(NULL, badJson, strlen(badJson), &jsId) == BAD_REQUEST);
 
-    const char *wrongV = "{\"v\": 2, \"id\": 1, \"type\": \"HELLO\", \"payload\": {}}";
-    assert(bridgeDispatch(NULL, wrongV, strlen(wrongV), &jsId) == BAD_REQUEST);
-
-    const char *zeroId = "{\"v\": 1, \"id\": 0, \"type\": \"HELLO\", \"payload\": {}}";
+    const char *zeroId = "{\"id\": 0, \"type\": \"HELLO\", \"payload\": {}}";
     assert(bridgeDispatch(NULL, zeroId, strlen(zeroId), &jsId) == BAD_REQUEST);
 
-    const char *emptyType = "{\"v\": 1, \"id\": 1, \"type\": \"\", \"payload\": {}}";
+    const char *emptyType = "{\"id\": 1, \"type\": \"\", \"payload\": {}}";
     assert(bridgeDispatch(NULL, emptyType, strlen(emptyType), &jsId) == BAD_REQUEST);
 
-    const char *noPayload = "{\"v\": 1, \"id\": 1, \"type\": \"HELLO\"}";
+    const char *noPayload = "{\"id\": 1, \"type\": \"HELLO\"}";
     assert(bridgeDispatch(NULL, noPayload, strlen(noPayload), &jsId) == BAD_REQUEST);
 
     /* Disconnected (client == NULL) returns BUSY with parsed jsId. */
-    const char *hello = "{\"v\": 1, \"id\": 9, \"type\": \"HELLO\", \"payload\": {}}";
+    const char *hello = "{\"id\": 9, \"type\": \"HELLO\", \"payload\": {}}";
     assert(bridgeDispatch(NULL, hello, strlen(hello), &jsId) == BUSY);
     assert(jsId == 9);
 
     /* SPIKE_DONE works without a TCP client. */
-    const char *spike = "{\"v\": 1, \"id\": 99, \"type\": \"SPIKE_DONE\", \"payload\": {}}";
+    const char *spike = "{\"id\": 99, \"type\": \"SPIKE_DONE\", \"payload\": {}}";
     assert(bridgeDispatch(NULL, spike, strlen(spike), &jsId) == OK);
     assert(jsId == 99);
 }
@@ -55,7 +52,7 @@ static void testDispatchForwardsIdAndReportsDisconnect(void) {
     /* Valid request is sent directly with the original JS id. */
     int32_t jsId = -1;
     const char *resume =
-        "{\"v\": 1, \"id\": 7, \"type\": \"RESUME\", \"payload\": {\"token\": \"abc\"}}";
+        "{\"id\": 7, \"type\": \"RESUME\", \"payload\": {\"token\": \"abc\"}}";
     assert(bridgeDispatch(client, resume, strlen(resume), &jsId) == OK);
     assert(jsId == 7);
 
@@ -64,7 +61,7 @@ static void testDispatchForwardsIdAndReportsDisconnect(void) {
     bridgeSetDisconnectCallback(countDisconnect, NULL);
     g_disconnect_reports = 0;
 
-    const char *hello = "{\"v\": 1, \"id\": 8, \"type\": \"HELLO\", \"payload\": {}}";
+    const char *hello = "{\"id\": 8, \"type\": \"HELLO\", \"payload\": {}}";
     assert(bridgeDispatch(client, hello, strlen(hello), &jsId) != OK);
     assert(jsId == 8);
     assert(g_disconnect_reports == 1);
@@ -105,7 +102,7 @@ static void testBridgeEmitPreservesToken(void) {
     json_object_object_add(payload, "token", json_object_new_string("secret_token_123"));
     json_object_object_add(payload, "user", json_object_new_string("alice"));
 
-    Envelope envelope = {1, 42, "OK", payload};
+    Envelope envelope = {42, "OK", payload};
     char *script = bridgeFormatEmitScript(&envelope);
     assert(script != NULL);
     assert(strstr(script, "secret_token_123") != NULL);

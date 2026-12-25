@@ -16,7 +16,7 @@ void roomReplyError(const RoomRequest *request, Status status, const char *messa
 void roomReplyOk(const RoomRequest *request, json_object *payload) {
     if (!payload) payload = json_object_new_object();
     if (!payload) return;
-    Envelope reply = {1, request->envelope->id, "OK", payload};
+    Envelope reply = {request->envelope->id, "OK", payload};
     appSendRoomFrame(request->app, request->conn, &reply);
     json_object_put(payload);
 }

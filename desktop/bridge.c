@@ -34,19 +34,17 @@ static Status parseBridgeRequest(const char *text, size_t length, json_object **
         return BAD_REQUEST;
     }
 
-    json_object *version = json_object_object_get(*root, "v");
     json_object *id = json_object_object_get(*root, "id");
     json_object *type = json_object_object_get(*root, "type");
     json_object *payload = json_object_object_get(*root, "payload");
-    if (!json_object_is_type(version, json_type_int) || json_object_get_int(version) != 1 ||
-        !json_object_is_type(id, json_type_int) || json_object_get_int(id) <= 0 ||
+    if (!json_object_is_type(id, json_type_int) || json_object_get_int(id) <= 0 ||
         !json_object_is_type(type, json_type_string) ||
         json_object_get_string_len(type) == 0 ||
         !json_object_is_type(payload, json_type_object)) {
         return BAD_REQUEST;
     }
 
-    *request = (Envelope){1, json_object_get_int(id), json_object_get_string(type), payload};
+    *request = (Envelope){json_object_get_int(id), json_object_get_string(type), payload};
     return OK;
 }
 
@@ -89,7 +87,6 @@ char *bridgeFormatEmitScript(const Envelope *envelope) {
     struct json_object *root = json_object_new_object();
     if (!root) return NULL;
 
-    json_object_object_add(root, "v", json_object_new_int(envelope->v));
     json_object_object_add(root, "id", json_object_new_int(envelope->id));
     json_object_object_add(root, "type",
                            json_object_new_string(envelope->type ? envelope->type : ""));
@@ -132,7 +129,7 @@ static void emitRequestError(WebKitWebView *webView, int32_t jsId, const char *c
     if (!payload) return;
     json_object_object_add(payload, "code", json_object_new_string(code));
     json_object_object_add(payload, "message", json_object_new_string(message));
-    Envelope error = {1, jsId, "ERROR", payload};
+    Envelope error = {jsId, "ERROR", payload};
     bridgeEmit(webView, &error);
     json_object_put(payload);
 }

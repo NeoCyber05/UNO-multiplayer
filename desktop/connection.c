@@ -42,7 +42,7 @@ static gint64 monotonicNowMs(void) {
 }
 
 static void emitConnectionState(json_object *payload) {
-    Envelope event = {1, 0, "CONNECTION_STATE", payload};
+    Envelope event = {0, "CONNECTION_STATE", payload};
     bridgeEmit(gWebView, &event);
 }
 
@@ -111,7 +111,7 @@ static void handleDisconnect(const char *reason) {
 static Status sendPing(void) {
     json_object *body = json_object_new_object();
     if (!body) return BUSY;
-    Envelope request = {1, 0, "PING", body};
+    Envelope request = {0, "PING", body};
     Status status = clientSend(gClient, &request);
     json_object_put(body);
     return status;

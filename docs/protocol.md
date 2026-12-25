@@ -1,16 +1,15 @@
-# UNOP trên TCP
+# Giao thức tầng ứng dụng trên TCP
 
-Mỗi bản tin bắt đầu bằng độ dài JSON (4 byte unsigned big-endian), theo sau là đúng số byte UTF-8 đó. Độ dài hợp lệ từ 1 đến 65.536, không tính header. Một lần đọc TCP có thể chỉ chứa một phần header/body hoặc chứa nhiều frame liên tiếp. Ví dụ, body HELLO dưới đây dài 42 byte nếu viết liền như trong fixture (hãy dùng độ dài chuỗi đã serialize khi gửi).
+Mỗi bản tin bắt đầu bằng độ dài JSON (4 byte unsigned big-endian), theo sau là đúng số byte UTF-8 đó. Độ dài hợp lệ từ 1 đến 65.536, không tính header. Một lần đọc TCP có thể chỉ chứa một phần header/body hoặc chứa nhiều frame liên tiếp. Ví dụ, body HELLO dưới đây dài 36 byte nếu viết liền như trong fixture (hãy dùng độ dài chuỗi đã serialize khi gửi).
 
 ```json
-{"v":1,"id":1,"type":"HELLO","payload":{}}
+{"id":1,"type":"HELLO","payload":{}}
 ```
 
 Body là một object JSON, độ sâu tối đa 16 tính cả object ngoài cùng. Byte cuối phải kết thúc object. Byte NUL, UTF-8 hỏng, dữ liệu thừa hoặc trường bắt buộc sai kiểu làm hỏng frame. Với key trùng, json-c lấy giá trị cuối.
 
 | Trường | Kiểu và ý nghĩa |
 |---|---|
-| `v` | Integer bằng 1 |
 | `id` | Integer 1..2147483647 cho request và response tương ứng. Push dùng 0 |
 | `type` | Chuỗi opcode khác rỗng |
 | `payload` | Object, dùng `{}` khi không có tham số |

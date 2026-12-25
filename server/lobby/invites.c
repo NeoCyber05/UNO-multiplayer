@@ -162,7 +162,7 @@ static void pushInvite(const RoomRequest *request, const InviteTarget *target,
     if (target->isParty) {
         json_object_object_add(payload, "mode", json_object_new_string(roomModeName(invite->mode)));
     }
-    Envelope push = {1, 0, "INVITE", payload};
+    Envelope push = {0, "INVITE", payload};
     appSendRoomFrame(request->app, target->conn, &push);
     json_object_put(payload);
 }

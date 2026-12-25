@@ -18,7 +18,7 @@ function setupBridge() {
   const post = vi.fn();
   target.webkit = { messageHandlers: { uno: { postMessage: post } } };
   const emit = (message) => target.dispatchEvent(Object.assign(new Event('uno:message'), {
-    detail: { v: 1, ...message },
+    detail: message,
   }));
   return { bridge: createBridge(target), emit, post };
 }

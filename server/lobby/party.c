@@ -60,7 +60,7 @@ void partyLeave(Rooms *rooms, UserId userId) {
     Party dissolved = {.partyId = party->partyId, .mode = party->mode,
                        .revision = party->revision + 1};
     json_object *payload = partyStateJson(&dissolved);
-    Envelope push = {1, 0, "PARTY_STATE", payload};
+    Envelope push = {0, "PARTY_STATE", payload};
     UserId formerMembers[PARTY_MAX_MEMBERS];
     size_t formerCount = party->memberCount;
     memcpy(formerMembers, party->members, formerCount * sizeof formerMembers[0]);

@@ -31,7 +31,7 @@ export function createBridge(target) {
 
   function receive(event) {
     const message = event.detail;
-    if (message?.v !== 1) return;
+    if (!message) return;
     const { type, id, payload } = message;
     if (id === 0) {
       if (type === 'SERVER_SHUTDOWN' ||
@@ -80,7 +80,7 @@ export function createBridge(target) {
         const timer = setTimeout(() => settle(id, bridgeError('TIMEOUT', 'Máy chủ chưa phản hồi.')), RESPONSE_TIMEOUT_MS);
         pending.set(id, { resolve, reject, timer });
         try {
-          native.postMessage(JSON.stringify({ v: 1, id, type, payload }));
+          native.postMessage(JSON.stringify({ id, type, payload }));
         } catch (error) {
           settle(id, error);
         }

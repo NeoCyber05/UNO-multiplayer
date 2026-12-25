@@ -10,7 +10,7 @@ Chi tiết từng bản tin nằm ở [docs/protocol.md](docs/protocol.md); các
 |---|---|
 | Ngôn ngữ, nền tảng | C11 trên Linux (Ubuntu 22.04/24.04), IPv4, `gcc -std=c11 -Wall -Wextra -Wpedantic -Werror` |
 | Mô hình đồng thời | Một luồng, vòng lặp `poll()` trên socket non-blocking (`server/core/app_loop.c`). Mọi trạng thái game chỉ do luồng này sửa nên không cần mutex |
-| Giao thức | `UNOP`: 4 byte độ dài big-endian + một object JSON UTF-8 (`shared/protocol.c`) |
+| Giao thức | Tự thiết kế trên TCP: 4 byte độ dài big-endian + một object JSON UTF-8 (`shared/protocol.c`) |
 | Server | Authoritative: client chỉ gửi ý định (PLAY, DRAW, …), server kiểm luật, tính kết quả rồi đẩy snapshot |
 | Lưu trữ | SQLite (`uno.db`): tài khoản, bạn bè, hồ sơ, thành tích, trận và nhật ký `match_events` |
 | Mật khẩu | `crypt()` SHA-512 (`$6$`) với salt cố định |
@@ -65,7 +65,7 @@ socket mới dùng lại cùng slot.
 - `FrameReader` giữ phần đã nhận nên xử lý được cả TCP cắt nhỏ (header bị chia đôi) lẫn nhiều frame
   dính trong một lần `read`.
 - JSON được đọc ở chế độ chặt: phải là UTF-8 hợp lệ, sâu tối đa 16 tầng, không có byte thừa.
-  Envelope bắt buộc `{v:1, id, type, payload}`; frame sai trả `BAD_REQUEST`.
+  Envelope bắt buộc `{id, type, payload}`; frame sai trả `BAD_REQUEST`.
 - `Conn` có buffer gửi 256 KiB. Mọi phản hồi và push đi qua `connQueue` (chép frame vào buffer)
   rồi `connFlush` gửi thử ngay; phần socket chưa nhận hết được gửi tiếp khi `poll` báo `POLLOUT`.
 

@@ -19,21 +19,17 @@ static struct json_object *parseJson(const uint8_t *body, size_t length) {
 }
 
 /**
- * @brief Kiểm tra và đọc các trường của envelope UNOP.
+ * @brief Kiểm tra và đọc các trường của envelope.
  * @param[in]  root Đối tượng JSON gốc của frame.
  * @param[out] out  Envelope mượn chuỗi type và payload từ root.
- * @return true nếu có đủ v = 1, id trong [0, INT32_MAX], type khác rỗng và payload là đối tượng.
+ * @return true nếu có đủ id trong [0, INT32_MAX], type khác rỗng và payload là đối tượng.
  */
 static bool readEnvelope(struct json_object *root, Envelope *out) {
     if (!json_object_is_type(root, json_type_object)) return false;
-    struct json_object *version = json_object_object_get(root, "v");
     struct json_object *id = json_object_object_get(root, "id");
     struct json_object *type = json_object_object_get(root, "type");
     struct json_object *payload = json_object_object_get(root, "payload");
 
-    if (!json_object_is_type(version, json_type_int) || json_object_get_int64(version) != 1) {
-        return false;
-    }
     if (!json_object_is_type(id, json_type_int)) return false;
     int64_t idValue = json_object_get_int64(id);
     if (idValue < 0 || idValue > INT32_MAX) return false;
@@ -42,7 +38,7 @@ static bool readEnvelope(struct json_object *root, Envelope *out) {
     if (json_object_get_string_len(type) == 0) return false;
 
     if (!json_object_is_type(payload, json_type_object)) return false;
-    *out = (Envelope){1, (int32_t)idValue, json_object_get_string(type), payload};
+    *out = (Envelope){(int32_t)idValue, json_object_get_string(type), payload};
     return true;
 }
 
@@ -112,15 +108,14 @@ Status frameFeed(FrameReader *reader, const uint8_t *data, size_t length, FrameC
 Status frameEncode(const Envelope *envelope, uint8_t *out, size_t capacity, size_t *written) {
     if (!written) return BAD_REQUEST;
     *written = 0;
-    if (!envelope || !out || capacity < LENGTH_PREFIX_SIZE || envelope->v != 1 ||
-        envelope->id < 0 || !envelope->type || !*envelope->type ||
+    if (!envelope || !out || capacity < LENGTH_PREFIX_SIZE || envelope->id < 0 ||
+        !envelope->type || !*envelope->type ||
         !json_object_is_type(envelope->payload, json_type_object)) {
         return BAD_REQUEST;
     }
 
     struct json_object *root = json_object_new_object();
     if (!root) return BUSY;
-    json_object_object_add(root, "v", json_object_new_int(1));
     json_object_object_add(root, "id", json_object_new_int(envelope->id));
     json_object_object_add(root, "type", json_object_new_string(envelope->type));
     /* Giữ thêm một tham chiếu để root không giải phóng payload của nơi gọi. */
