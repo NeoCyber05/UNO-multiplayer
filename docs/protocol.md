@@ -1,4 +1,4 @@
-# UNOP/1 trên TCP
+# UNOP trên TCP
 
 Mỗi bản tin bắt đầu bằng độ dài JSON (4 byte unsigned big-endian), theo sau là đúng số byte UTF-8 đó. Độ dài hợp lệ từ 1 đến 65.536, không tính header. Một lần đọc TCP có thể chỉ chứa một phần header/body hoặc chứa nhiều frame liên tiếp. Ví dụ, body HELLO dưới đây dài 42 byte nếu viết liền như trong fixture (hãy dùng độ dài chuỗi đã serialize khi gửi).
 

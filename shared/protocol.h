@@ -13,7 +13,7 @@ typedef struct {
     size_t used;
 } FrameReader;
 
-/* Thông điệp UNOP/1 có dạng {"v":1,"id":n,"type":"...","payload":{...}}. */
+/* Thông điệp UNOP có dạng {"v":1,"id":n,"type":"...","payload":{...}}. */
 typedef struct {
     int v;
     int32_t id;

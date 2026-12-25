@@ -19,7 +19,7 @@ static struct json_object *parseJson(const uint8_t *body, size_t length) {
 }
 
 /**
- * @brief Kiểm tra và đọc các trường của envelope UNOP/1.
+ * @brief Kiểm tra và đọc các trường của envelope UNOP.
  * @param[in]  root Đối tượng JSON gốc của frame.
  * @param[out] out  Envelope mượn chuỗi type và payload từ root.
  * @return true nếu có đủ v = 1, id trong [0, INT32_MAX], type khác rỗng và payload là đối tượng.
