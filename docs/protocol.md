@@ -80,4 +80,4 @@ Callback trả `OK` để tiếp tục đọc. Status khác dừng lần feed ng
 
 `frameEncode` mượn type và payload trong lần gọi. Caller sở hữu output buffer. Thành công ghi cả header và JSON vào buffer, trả số byte qua `written`. Khi lỗi, `written` bằng 0.
 
-[Fixture request, response và push](../tests/fixtures/requests.json) · [Schema nghiệp vụ, giới hạn và snapshot](superpowers/specs/2026-11-11-ubuntu-tcp-design.md)
+[Fixture request, response và push](../tests/fixtures/requests.json)
