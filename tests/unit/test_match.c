@@ -173,9 +173,9 @@ static void checkDraftAndResult(Matches *matches, RoomStart room, Capture *messa
 }
 
 enum {
-    RANKED_START_ELO = 1500,
-    RANKED_WIN_ELO = 1516,
-    RANKED_LOSS_ELO = 1484,
+    RANKED_START_ELO = 1000,
+    RANKED_WIN_ELO = 1030,
+    RANKED_LOSS_ELO = 990,
     RANKED_MAX_STEPS = 4000,
     LEAVER_SEAT = 3
 };
@@ -270,6 +270,7 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
     for (Seat seat = 0; seat < PROFILE_SEAT_COUNT; seat++) {
         UserId userId = room.players[seat].userId;
         int expected = seat == winnerSeat ? RANKED_WIN_ELO : RANKED_LOSS_ELO;
+        if (seat == winnerSeat && seat == LEAVER_SEAT) expected = RANKED_START_ELO;
         assert(queryInt(db, "SELECT elo FROM accounts WHERE id = ?", (int64_t)userId) == expected);
         assert(queryInt(db,
                         "SELECT elo_before FROM match_players WHERE seat = ? AND "

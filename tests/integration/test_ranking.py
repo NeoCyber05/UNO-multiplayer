@@ -9,10 +9,11 @@ from tests.integration.helpers import (
 
 SEAT_COUNT = 4
 PUSH_TIMEOUT_S = 3.0
+WIDEN_TIMEOUT_S = 8.0
 MATCH_TIMEOUT_S = 60
-START_ELO = 1500
-WINNER_ELO = 1516
-LOSER_ELO = 1484
+START_ELO = 1000
+WINNER_ELO = 1030
+LOSER_ELO = 990
 # MatchStatus enum in shared/contracts.h: MATCH_ACTIVE, MATCH_FINALIZED, MATCH_ABORTED.
 MATCH_ABORTED = 2
 
@@ -110,6 +111,38 @@ class TestRanking(unittest.TestCase):
             finally:
                 close_all(clients)
 
+    def test_queue_matches_by_elo(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db_path = os.path.join(folder, "uno.db")
+            with ServerProcess(db=db_path) as server:
+                clients = login_many(server, SEAT_COUNT + 1)
+                strong, others = clients[0], clients[1:]
+                try:
+                    db = sqlite3.connect(db_path)
+                    with db:
+                        db.execute("UPDATE accounts SET elo = 2200 WHERE id = ?",
+                                   (int(strong.me["userId"]),))
+                    db.close()
+                    queued = strong.request("QUEUE_JOIN", {"mode": "classic"})["payload"]["queue"]
+                    self.assertEqual((queued["elo"], queued["range"]), (2200, 100))
+                    # Four players are waiting after this loop, but only three are close.
+                    for client in others[:3]:
+                        self.assertEqual(
+                            client.request("QUEUE_JOIN", {"mode": "classic"})["type"], "OK")
+                    wider = recv_queue_state(strong, lambda state: state.get("range") == 150,
+                                             timeout=WIDEN_TIMEOUT_S)
+                    self.assertEqual(len(wider["players"]), SEAT_COUNT)
+                    last = others[3].request("QUEUE_JOIN", {"mode": "classic"})
+                    self.assertEqual(last["type"], "OK", last)
+                    for client in others:
+                        state = client.recv_event("GAME_STATE", timeout=PUSH_TIMEOUT_S)["payload"]
+                        ids = {player["userId"] for player in state["players"]}
+                        self.assertEqual(ids, {other.me["userId"] for other in others})
+                    alone = recv_queue_state(strong, lambda state: len(state["players"]) == 1)
+                    self.assertIs(alone["active"], True)
+                finally:
+                    close_all(clients)
+
     def test_queue_then_room_busy(self):
         with ServerProcess() as server:
             queued, roomed = login_many(server, 2)
@@ -170,7 +203,11 @@ class TestRanking(unittest.TestCase):
             try:
                 make_party(leader, partner, "side")
                 self.assertEqual(leader.request("QUEUE_JOIN", {"mode": "side"})["type"], "OK")
-                self.assertEqual(solo.request("QUEUE_JOIN", {"mode": "side"})["type"], "OK")
+                queued = solo.request("QUEUE_JOIN", {"mode": "side"})
+                self.assertEqual(queued["type"], "OK", queued)
+                # Solos and parties are matched apart, so the waiting party is not listed.
+                ids = [player["userId"] for player in queued["payload"]["queue"]["players"]]
+                self.assertEqual(ids, [solo.me["userId"]])
                 left = partner.request("PARTY_LEAVE", {})
                 self.assertEqual(left["type"], "OK", left)
                 for client in (leader, partner):

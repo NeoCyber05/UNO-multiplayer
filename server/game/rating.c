@@ -1,21 +1,14 @@
 #include "rating.h"
 
-#include <math.h>
-
 enum {
     RATING_SEAT_COUNT = 4,
     RATING_ELO_FLOOR = 0
 };
 
-/* Chênh 400 điểm cho tỷ lệ kỳ vọng thắng so với thua là 10 trên 1. */
-static const double RATING_SCALE = 400.0;
-static const double RATING_BASE = 10.0;
-
-int ratingDelta(double own, double opposition, bool won) {
-    double expected = 1.0 / (1.0 + pow(RATING_BASE, (opposition - own) / RATING_SCALE));
-    double score = won ? 1.0 : 0.0;
-    /* lround làm tròn phần đúng nửa đơn vị theo hướng xa 0 như đặc tả. */
-    return (int)lround(RATING_K_FACTOR * (score - expected));
+int ratingPoints(int winnerElo, int loserElo) {
+    int points = RATING_BASE_POINTS + (loserElo - winnerElo) / RATING_GAP_PER_POINT;
+    if (points < RATING_MIN_POINTS) return RATING_MIN_POINTS;
+    return points > RATING_MAX_POINTS ? RATING_MAX_POINTS : points;
 }
 
 Rank ratingRank(int elo) {
@@ -49,48 +42,35 @@ static bool isTeamMode(Mode mode) {
     return mode == TWO_V_TWO || mode == SIDE;
 }
 
-/* Lấy trung bình ELO trước trận theo đội và bỏ ghế exclude, nếu có. */
-static bool averageRating(const MatchResult *result, int team, bool sameTeam,
-                           int exclude, double *average) {
-    double total = 0.0;
+static int teamAverage(const MatchResult *result, bool winners) {
+    int total = 0;
     int count = 0;
     for (int seat = 0; seat < RATING_SEAT_COUNT; seat++) {
-        if (seat == exclude) {
-            continue;
-        }
-        if (team >= 0 && (result->players[seat].team == team) != sameTeam) {
-            continue;
-        }
+        if ((result->players[seat].team == result->winnerTeam) != winners) continue;
         total += result->players[seat].eloBefore;
         count++;
     }
-    if (count == 0) {
-        return false;
-    }
-    *average = total / count;
-    return true;
+    return count ? total / count : 0;
 }
 
-static int seatDelta(const MatchResult *result, int seat) {
-    double own = result->players[seat].eloBefore;
-    double opposition = 0.0;
-    bool won = false;
-    if (isTeamMode(result->mode)) {
-        int team = result->players[seat].team;
-        /* Hai đồng đội dùng cùng hai giá trị trung bình nên mức thay đổi bằng nhau. */
-        if (!averageRating(result, team, true, -1, &own) ||
-            !averageRating(result, team, false, -1, &opposition)) {
-            return 0;
-        }
-        won = team == result->winnerTeam;
-    } else {
-        /* team âm tắt lọc theo đội để tính cả ba ghế còn lại là đối thủ. */
-        if (!averageRating(result, -1, false, seat, &opposition)) {
-            return 0;
-        }
-        won = seat == result->winnerSeat;
+/* Dùng điểm trung bình của đội để hai đồng đội luôn thay đổi như nhau. */
+static int teamDelta(const MatchResult *result, int seat) {
+    int points = ratingPoints(teamAverage(result, true), teamAverage(result, false));
+    int total = points * RATING_TEAM_OPPONENTS;
+    return result->players[seat].team == result->winnerTeam ? total : -total;
+}
+
+static int soloDelta(const MatchResult *result, int seat) {
+    if (result->winnerSeat < 0) return 0;
+    int winnerElo = result->players[result->winnerSeat].eloBefore;
+    if (seat != result->winnerSeat) {
+        return -ratingPoints(winnerElo, result->players[seat].eloBefore);
     }
-    return ratingDelta(own, opposition, won);
+    int total = 0;
+    for (int other = 0; other < RATING_SEAT_COUNT; other++) {
+        if (other != seat) total += ratingPoints(winnerElo, result->players[other].eloBefore);
+    }
+    return total;
 }
 
 void ratingApply(MatchResult *result, const bool isBot[4]) {
@@ -106,7 +86,9 @@ void ratingApply(MatchResult *result, const bool isBot[4]) {
             player->eloAfter = player->eloBefore;
             continue;
         }
-        int eloAfter = player->eloBefore + seatDelta(result, seat);
+        int delta = isTeamMode(result->mode) ? teamDelta(result, seat) : soloDelta(result, seat);
+        if (player->left && delta > 0) delta = 0;
+        int eloAfter = player->eloBefore + delta;
         player->eloAfter = eloAfter < RATING_ELO_FLOOR ? RATING_ELO_FLOOR : eloAfter;
     }
 }

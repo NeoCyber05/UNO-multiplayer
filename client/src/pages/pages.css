@@ -306,8 +306,6 @@
   animation: spin 2.2s linear infinite;
 }
 .radar__me { position: relative; box-shadow: 0 0 0 8px var(--bg), 0 0 0 11px var(--yellow); }
-.radar.is-ready .radar__wave { border-color: var(--green); }
-.radar.is-ready .radar__me { box-shadow: 0 0 0 8px var(--bg), 0 0 0 11px var(--green), 0 0 40px var(--green); }
 .mm__title { font-size: 26px; font-weight: 600; }
 .mm__clock { display: flex; align-items: center; gap: 8px; color: var(--yellow); font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .mm__slots { display: flex; gap: 22px; }

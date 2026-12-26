@@ -8,7 +8,7 @@ GTK_LIBS := $(shell pkg-config --libs gtk+-3.0 webkit2gtk-4.1)
 endif
 CPPFLAGS += -I. $(shell pkg-config --cflags json-c sqlite3)
 CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror -pthread
-LDLIBS += $(shell pkg-config --libs json-c sqlite3) -lcrypt -lm
+LDLIBS += $(shell pkg-config --libs json-c sqlite3) -lcrypt
 
 shared := $(wildcard shared/*.c)
 server_dirs := server server/core server/auth server/game server/lobby server/storage

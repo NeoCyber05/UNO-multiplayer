@@ -11,7 +11,7 @@
 
 static const char *const MODE_NAMES[QUEUE_MODE_COUNT] = {"classic", "2v2", "side", "draft"};
 
-static json_object *playerJson(App *app, UserId user) {
+static json_object *playerJson(App *app, UserId user, int elo) {
     Account account;
     memset(&account, 0, sizeof account);
     json_object *player = json_object_new_object();
@@ -22,10 +22,19 @@ static json_object *playerJson(App *app, UserId user) {
     }
     json_object_object_add(player, "name", json_object_new_string(account.name));
     json_object_object_add(player, "avatar", json_object_new_string(account.avatar));
+    json_object_object_add(player, "elo", json_object_new_int(elo));
     return player;
 }
 
-static json_object *activeStateJson(App *app, Mode mode) {
+/* Mỗi lượt có khoảng tìm riêng nên phải ghi lại trước khi gửi cho lượt đó. */
+static void setSearch(json_object *payload, const QueueEntry *entry) {
+    json_object_object_add(payload, "elo", json_object_new_int(entry->elo));
+    json_object_object_add(payload, "range", entry->range == QUEUE_RANGE_ANY
+                                                 ? NULL : json_object_new_int(entry->range));
+}
+
+/* Người đơn và party không ghép với nhau nên mỗi bên chỉ thấy các lượt cùng cỡ. */
+static json_object *activeStateJson(App *app, Mode mode, size_t entrySize) {
     const ModeQueue *modeQueue = &app->queue->modes[mode];
     json_object *payload = json_object_new_object();
     json_object *players = json_object_new_array();
@@ -33,8 +42,9 @@ static json_object *activeStateJson(App *app, Mode mode) {
     json_object_object_add(payload, "active", json_object_new_boolean(true));
     for (size_t index = 0; index < modeQueue->count; index++) {
         const QueueEntry *entry = &modeQueue->entries[index];
+        if (entry->count != entrySize) continue;
         for (size_t member = 0; member < entry->count; member++) {
-            json_object_array_add(players, playerJson(app, entry->users[member]));
+            json_object_array_add(players, playerJson(app, entry->users[member], entry->elo));
         }
     }
     json_object_object_add(payload, "players", players);
@@ -57,21 +67,22 @@ static void notifyInactive(App *app, Mode mode, const UserId users[], size_t cou
     json_object_put(payload);
 }
 
-static void pushToMode(App *app, Mode mode, json_object *payload) {
+/* only là NULL khi gửi cho mọi lượt, ngược lại chỉ gửi cho các lượt được đánh dấu. */
+static void broadcastMode(App *app, Mode mode, const bool only[]) {
     const ModeQueue *modeQueue = &app->queue->modes[mode];
-    for (size_t index = 0; index < modeQueue->count; index++) {
-        const QueueEntry *entry = &modeQueue->entries[index];
-        for (size_t member = 0; member < entry->count; member++) {
-            (void)appPush(app, entry->users[member], "QUEUE_STATE", payload);
+    if (modeQueue->count == 0) return;
+    for (size_t size = 1; size <= QUEUE_ENTRY_MAX_USERS; size++) {
+        json_object *payload = activeStateJson(app, mode, size);
+        for (size_t index = 0; index < modeQueue->count; index++) {
+            const QueueEntry *entry = &modeQueue->entries[index];
+            if (entry->count != size || (only && !only[index])) continue;
+            setSearch(payload, entry);
+            for (size_t member = 0; member < size; member++) {
+                (void)appPush(app, entry->users[member], "QUEUE_STATE", payload);
+            }
         }
+        json_object_put(payload);
     }
-}
-
-static void broadcastMode(App *app, Mode mode) {
-    if (app->queue->modes[mode].count == 0) return;
-    json_object *payload = activeStateJson(app, mode);
-    pushToMode(app, mode, payload);
-    json_object_put(payload);
 }
 
 static bool isOnline(App *app, UserId user) {
@@ -112,7 +123,7 @@ static void tryStart(App *app, Mode mode, uint64_t nowMs) {
         notifyInactive(app, mode, seats, QUEUE_MATCH_SEATS, matchId);
         started = true;
     }
-    if (started) broadcastMode(app, mode);
+    if (started) broadcastMode(app, mode, NULL);
 }
 
 void queueUserGone(App *app, UserId user) {
@@ -122,7 +133,7 @@ void queueUserGone(App *app, UserId user) {
     if (!queueRemove(app->queue, user, &mode, &removed)) return;
     /* Một thành viên rời thì cả party mất lượt chờ và cùng nhận cập nhật. */
     notifyInactive(app, mode, removed.users, removed.count, NULL);
-    broadcastMode(app, mode);
+    broadcastMode(app, mode, NULL);
     if (app->running) {
         for (size_t i = 0; i < removed.count; i++) {
             if (removed.users[i] != app->leavingUser) socialPresence(app, removed.users[i]);
@@ -137,7 +148,8 @@ void queueSyncUser(App *app, UserId user) {
         for (size_t index = 0; index < modeQueue->count; index++) {
             if (!queueEntryHas(&modeQueue->entries[index], user)) continue;
             /* Chỉ socket mới cần nhận lại trạng thái ở revision hiện tại. */
-            json_object *state = activeStateJson(app, (Mode)mode);
+            json_object *state = activeStateJson(app, (Mode)mode, modeQueue->entries[index].count);
+            setSearch(state, &modeQueue->entries[index]);
             (void)appPush(app, user, "QUEUE_STATE", state);
             json_object_put(state);
             return;
@@ -157,7 +169,11 @@ void queueTick(App *app, uint64_t nowMs) {
             if (offline) queueUserGone(app, offline);
             else index++;
         }
-        if (modeQueue->retryPending && nowMs >= modeQueue->retryAtMs) {
+        bool widened[QUEUE_MAX_ENTRIES];
+        if (queueWiden(app->queue, (Mode)mode, nowMs, widened)) {
+            broadcastMode(app, (Mode)mode, widened);
+            tryStart(app, (Mode)mode, nowMs);
+        } else if (modeQueue->retryPending && nowMs >= modeQueue->retryAtMs) {
             tryStart(app, (Mode)mode, nowMs);
         }
     }
@@ -183,7 +199,7 @@ static bool isFree(App *app, UserId user) {
            !queueContains(app->queue, user);
 }
 
-/* Lấy thành viên party từ server để người gửi không thể thêm người ngoài nhóm. */
+/* Lấy thành viên party và ELO từ server để người gửi không thể tự khai. */
 static Status buildEntry(App *app, UserId user, Mode mode, QueueEntry *entry) {
     memset(entry, 0, sizeof *entry);
     Party *party = partyFindByUser(app->rooms, user);
@@ -197,7 +213,13 @@ static Status buildEntry(App *app, UserId user, Mode mode, QueueEntry *entry) {
     }
     for (size_t member = 0; member < entry->count; member++) {
         if (!isFree(app, entry->users[member])) return BUSY;
+        Account account;
+        Status status = storeAccountGetById(app->store, entry->users[member], &account);
+        if (status != OK) return status;
+        entry->elo += account.elo;
     }
+    entry->elo /= (int)entry->count;
+    entry->joinedMs = appNowMs();
     return OK;
 }
 
@@ -215,13 +237,13 @@ static void handleJoin(App *app, ConnId conn, const Envelope *envelope, UserId u
         return;
     }
     /* Client phải thấy active:true trước thông báo ghép trận có revision cao hơn. */
-    json_object *state = activeStateJson(app, mode);
+    json_object *state = activeStateJson(app, mode, entry.count);
     json_object *reply = json_object_new_object();
-    json_object_object_add(reply, "queue", json_object_get(state));
+    setSearch(state, &app->queue->modes[mode].entries[app->queue->modes[mode].count - 1]);
+    json_object_object_add(reply, "queue", state);
     appReplyOk(app, conn, envelope->id, reply);
     json_object_put(reply);
-    pushToMode(app, mode, state);
-    json_object_put(state);
+    broadcastMode(app, mode, NULL);
     tryStart(app, mode, appNowMs());
     for (size_t i = 0; i < entry.count; i++) {
         if (!matchesContains(app->matches, entry.users[i])) socialPresence(app, entry.users[i]);

@@ -8,7 +8,7 @@ from tests.integration.test_social import assert_ok, friend_row, make_friends
 SEAT_COUNT = 4
 PUSH_TIMEOUT_S = 3.0
 MATCH_TIMEOUT_S = 60
-START_ELO = 1500
+START_ELO = 1000
 TEAM_MODE = "2v2"
 
 
@@ -29,12 +29,10 @@ def won(result, player):
 
 
 class TestFullFlow(unittest.TestCase):
-    def queue_team_match(self, leader, partner, solos):
-        """Party (leader, partner) and two solo players queue 2v2; returns the match id."""
-        assert_ok(self, leader.request("QUEUE_JOIN", {"mode": TEAM_MODE}))
-        for solo in solos:
-            assert_ok(self, solo.request("QUEUE_JOIN", {"mode": TEAM_MODE}))
-        clients = [leader, partner] + solos
+    def queue_team_match(self, clients):
+        """Two parties, (0, 1) and (2, 3), queue 2v2; returns the match id."""
+        for leader in (clients[0], clients[2]):
+            assert_ok(self, leader.request("QUEUE_JOIN", {"mode": TEAM_MODE}))
         states = [client.recv_event("GAME_STATE", timeout=PUSH_TIMEOUT_S)["payload"]
                   for client in clients]
         for client, state in zip(clients, states):
@@ -74,11 +72,13 @@ class TestFullFlow(unittest.TestCase):
         try:
             with ServerProcess(db=db_path) as server:
                 clients = login_many(server, SEAT_COUNT)
-                leader, partner, *solos = clients
+                leader, partner, rival, rival_partner = clients
                 try:
                     make_friends(self, leader, partner)
+                    make_friends(self, rival, rival_partner)
                     make_party(leader, partner, TEAM_MODE)
-                    match_id = self.queue_team_match(leader, partner, solos)
+                    make_party(rival, rival_partner, TEAM_MODE)
+                    match_id = self.queue_team_match(clients)
 
                     result = play_until_result(clients, timeout=MATCH_TIMEOUT_S)
                     self.assertEqual(result["matchId"], match_id)
@@ -88,9 +88,10 @@ class TestFullFlow(unittest.TestCase):
                         pushed = client.recv_event("MATCH_RESULT")["payload"]
                         self.assertEqual(pushed["matchId"], match_id)
                     by_user = {player["userId"]: player for player in result["players"]}
-                    # The party must be placed on one team.
-                    self.assertEqual(by_user[leader.me["userId"]]["team"],
-                                     by_user[partner.me["userId"]]["team"])
+                    # Each party must be placed on one team.
+                    for first, second in ((leader, partner), (rival, rival_partner)):
+                        self.assertEqual(by_user[first.me["userId"]]["team"],
+                                         by_user[second.me["userId"]]["team"])
                     self.assertTrue(any(won(result, player) for player in result["players"]))
 
                     for client in clients:

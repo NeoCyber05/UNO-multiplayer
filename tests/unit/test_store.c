@@ -524,7 +524,7 @@ static void testProfileStatsInitialState(void) {
     assert(stats.unoCalls == 0);
     assert(stats.streak == 0);
     assert(stats.bestStreak == 0);
-    assert(stats.peakElo == 1500);
+    assert(stats.peakElo == STORE_START_ELO);
 
     /* Non-existent user returns NOT_FOUND */
     assert(storeProfileStats(store, 999999, &stats) == NOT_FOUND);
@@ -944,7 +944,7 @@ static void testLeaderboardOrder(void) {
 
 enum {
     UNKNOWN_ACCOUNT_ID = 999,
-    PROFILE_ELO_BEFORE = 1500,
+    PROFILE_ELO_BEFORE = STORE_START_ELO,
     PROFILE_ELO_GAIN = 16,
     PROFILE_DURATION_MS = 61000,
     MS_PER_SECOND = 1000
@@ -1134,6 +1134,28 @@ static MatchResult finishedResult(const char *matchId, Mode mode, const UserId h
         res.players[i].eloAfter = PROFILE_ELO_BEFORE;
     }
     return res;
+}
+
+/* A database file made when accounts started at 1500 keeps that column default. */
+static void testStartEloOnOldFile(void) {
+    const char *dbPath = "/tmp/test_uno_store_start.db";
+    cleanupFile(dbPath);
+    sqlite3 *db = NULL;
+    assert(sqlite3_open(dbPath, &db) == SQLITE_OK);
+    assert(sqlite3_exec(db,
+        "CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL,"
+        " password_hash TEXT NOT NULL, name TEXT NOT NULL, avatar TEXT NOT NULL,"
+        " elo INTEGER NOT NULL DEFAULT 1500, created_at INTEGER NOT NULL DEFAULT 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    sqlite3_close(db);
+
+    Store *store = NULL;
+    assert(storeOpen(&store, dbPath) == OK);
+    Account account;
+    assert(storeAccountGetById(store, createAccount(store, "new@test.com", "New"), &account) == OK);
+    assert(account.elo == STORE_START_ELO);
+    storeClose(store);
+    cleanupFile(dbPath);
 }
 
 static void testProfileGetAfterMatches(void) {
@@ -1328,6 +1350,7 @@ int main(void) {
     testFriendRequestRules();
     testFriendReplyAcceptAndReject();
     testFriendListAcceptedBeforePending();
+    testStartEloOnOldFile();
     testProfileGetAfterMatches();
     testProfileHistoryNewestTwenty();
     testProfileUpdateStoresTextVerbatim();

@@ -50,7 +50,7 @@ class TestAuth(unittest.TestCase):
                 me = resp_login["payload"]["me"]
                 self.assertEqual(me["name"], "Alice")
                 self.assertEqual(me["avatar"], "fox")
-                self.assertEqual(me["elo"], 1500)
+                self.assertEqual(me["elo"], 1000)
                 self.assertTrue("tag" in me or "userId" in me)
                 if "tag" in me:
                     self.assertTrue(me["tag"].startswith("UNO#"))

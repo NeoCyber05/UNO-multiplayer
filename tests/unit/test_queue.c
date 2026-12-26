@@ -6,12 +6,12 @@
 enum { SEATS = 4 };
 
 static QueueEntry solo(UserId user) {
-    QueueEntry entry = {{user, 0}, 1};
+    QueueEntry entry = {.users = {user, 0}, .count = 1, .elo = 1500};
     return entry;
 }
 
 static QueueEntry party(UserId first, UserId second) {
-    QueueEntry entry = {{first, second}, 2};
+    QueueEntry entry = {.users = {first, second}, .count = 2, .elo = 1500};
     return entry;
 }
 
@@ -22,6 +22,12 @@ static void addSolo(Queue *queue, Mode mode, UserId user) {
 
 static void addParty(Queue *queue, Mode mode, UserId first, UserId second) {
     QueueEntry entry = party(first, second);
+    assert(queueAdd(queue, mode, &entry) == OK);
+}
+
+static void addRated(Queue *queue, Mode mode, UserId user, int elo) {
+    QueueEntry entry = solo(user);
+    entry.elo = elo;
     assert(queueAdd(queue, mode, &entry) == OK);
 }
 
@@ -64,7 +70,7 @@ static void testModesDoNotMix(void) {
     queueDestroy(queue);
 }
 
-static void testTwoVTwoPartyTeam(void) {
+static void testTwoVTwoTwoParties(void) {
     Queue *queue = NULL;
     assert(queueInit(&queue) == OK);
     UserId seats[SEATS];
@@ -72,30 +78,12 @@ static void testTwoVTwoPartyTeam(void) {
     size_t entryCount = 0;
 
     addParty(queue, TWO_V_TWO, 21, 22);
-    addSolo(queue, TWO_V_TWO, 23);
-    assert(!queuePick(queue, TWO_V_TWO, seats, indexes, &entryCount));
-    addSolo(queue, TWO_V_TWO, 24);
+    addParty(queue, TWO_V_TWO, 23, 24);
     assert(queuePick(queue, TWO_V_TWO, seats, indexes, &entryCount));
-    assert(entryCount == 3);
-    /* 2v2 teams are seats {0,2} and {1,3}; the party must share a team. */
+    assert(entryCount == 2);
+    /* 2v2 teams are seats {0,2} and {1,3}; each party must share a team. */
     assert(seats[0] == 21 && seats[2] == 22);
     assert(seats[1] == 23 && seats[3] == 24);
-    queueDestroy(queue);
-}
-
-static void testSoloBeforePartyStillTeamsParty(void) {
-    Queue *queue = NULL;
-    assert(queueInit(&queue) == OK);
-    UserId seats[SEATS];
-    size_t indexes[SEATS];
-    size_t entryCount = 0;
-
-    addSolo(queue, TWO_V_TWO, 31);
-    addParty(queue, TWO_V_TWO, 32, 33);
-    addSolo(queue, TWO_V_TWO, 34);
-    assert(queuePick(queue, TWO_V_TWO, seats, indexes, &entryCount));
-    assert(seats[0] == 32 && seats[2] == 33);
-    assert(seats[1] == 31 && seats[3] == 34);
     queueDestroy(queue);
 }
 
@@ -116,31 +104,7 @@ static void testSideTwoParties(void) {
     queueDestroy(queue);
 }
 
-static void testSkipsOversizedEntry(void) {
-    Queue *queue = NULL;
-    assert(queueInit(&queue) == OK);
-    UserId seats[SEATS];
-    size_t indexes[SEATS];
-    size_t entryCount = 0;
-
-    addSolo(queue, SIDE, 51);
-    addParty(queue, SIDE, 52, 53);
-    addParty(queue, SIDE, 54, 55);
-    addSolo(queue, SIDE, 56);
-    assert(queuePick(queue, SIDE, seats, indexes, &entryCount));
-    /* The second party would make five players, so the later solo is taken. */
-    assert(entryCount == 3);
-    assert(indexes[0] == 0 && indexes[1] == 1 && indexes[2] == 3);
-    assert(seats[0] == 52 && seats[1] == 53);
-    assert(seats[2] == 51 && seats[3] == 56);
-
-    queueTake(queue, SIDE, indexes, entryCount);
-    assert(queueContains(queue, 54) && queueContains(queue, 55));
-    assert(!queueContains(queue, 51) && !queueContains(queue, 56));
-    queueDestroy(queue);
-}
-
-/* Expects the earliest valid set by FIFO index: picked indexes and seat order. */
+/* Checks the picked indexes, oldest first then by ELO gap, and the seat order. */
 static void assertPick(const Queue *queue, Mode mode, const size_t expectedIdx[],
                        size_t expectedCount, const UserId expectedSeats[SEATS]) {
     UserId seats[SEATS];
@@ -181,25 +145,43 @@ static void testLoneSoloDoesNotStallParties(void) {
     queueDestroy(queue);
 }
 
-static void testOldestSoloKeptWhenPossible(void) {
+/* A party and two solos make four players, but they never share a match. */
+static void testSolosAndPartiesNeverMeet(void) {
     Queue *queue = NULL;
     assert(queueInit(&queue) == OK);
+    UserId seats[SEATS];
+    size_t indexes[SEATS];
+    size_t entryCount = 0;
+    bool changed[QUEUE_MAX_ENTRIES];
     addSolo(queue, TWO_V_TWO, 101);
     addParty(queue, TWO_V_TWO, 102, 103);
     addSolo(queue, TWO_V_TWO, 104);
-    const size_t spsIdx[] = {0, 1, 2};
-    const UserId spsSeats[SEATS] = {102, 101, 103, 104};
-    assertPick(queue, TWO_V_TWO, spsIdx, 3, spsSeats);
-    queueDestroy(queue);
+    assert(!queuePick(queue, TWO_V_TWO, seats, indexes, &entryCount));
+    assert(queueWiden(queue, TWO_V_TWO, QUEUE_ANYONE_MS, changed));
+    assert(!queuePick(queue, TWO_V_TWO, seats, indexes, &entryCount));
 
+    addSolo(queue, TWO_V_TWO, 105);
+    addSolo(queue, TWO_V_TWO, 106);
+    const size_t soloIdx[] = {0, 2, 3, 4};
+    const UserId soloSeats[SEATS] = {101, 104, 105, 106};
+    assertPick(queue, TWO_V_TWO, soloIdx, 4, soloSeats);
+    queueTake(queue, TWO_V_TWO, soloIdx, 4);
+    assert(queueContains(queue, 102) && queueContains(queue, 103));
+    queueDestroy(queue);
+}
+
+static void testPartyPicksClosestParty(void) {
+    Queue *queue = NULL;
     assert(queueInit(&queue) == OK);
-    addSolo(queue, SIDE, 111);
-    addSolo(queue, SIDE, 112);
-    addParty(queue, SIDE, 113, 114);
-    addSolo(queue, SIDE, 115);
-    const size_t sspsIdx[] = {0, 1, 2};
-    const UserId sspsSeats[SEATS] = {113, 114, 111, 112};
-    assertPick(queue, SIDE, sspsIdx, 3, sspsSeats);
+    const int elos[] = {1500, 1580, 1520};
+    for (int index = 0; index < 3; index++) {
+        QueueEntry entry = party((UserId)(index * 2 + 1), (UserId)(index * 2 + 2));
+        entry.elo = elos[index];
+        assert(queueAdd(queue, SIDE, &entry) == OK);
+    }
+    const size_t expectedIdx[] = {0, 2};
+    const UserId expectedSeats[SEATS] = {1, 2, 5, 6};
+    assertPick(queue, SIDE, expectedIdx, 2, expectedSeats);
     queueDestroy(queue);
 }
 
@@ -245,16 +227,108 @@ static void testRemoveDropsWholeParty(void) {
     queueDestroy(queue);
 }
 
+static void testRangeWidens(void) {
+    assert(queueRange(0) == QUEUE_RANGE_START);
+    assert(queueRange(QUEUE_RANGE_STEP_MS - 1) == QUEUE_RANGE_START);
+    assert(queueRange(QUEUE_RANGE_STEP_MS) == QUEUE_RANGE_START + QUEUE_RANGE_STEP);
+    assert(queueRange(QUEUE_ANYONE_MS - 1) < QUEUE_RANGE_ANY);
+    assert(queueRange(QUEUE_ANYONE_MS) == QUEUE_RANGE_ANY);
+}
+
+/* The far player is left waiting until its own range, or the oldest one's, covers the gap. */
+static void testFarEloWaitsThenMatches(void) {
+    Queue *queue = NULL;
+    assert(queueInit(&queue) == OK);
+    UserId seats[SEATS];
+    size_t indexes[SEATS];
+    size_t entryCount = 0;
+    bool changed[QUEUE_MAX_ENTRIES];
+
+    addRated(queue, CLASSIC, 1, 1500);
+    addRated(queue, CLASSIC, 2, 1520);
+    addRated(queue, CLASSIC, 3, 1480);
+    addRated(queue, CLASSIC, 4, 2200);
+    assert(!queuePick(queue, CLASSIC, seats, indexes, &entryCount));
+    assert(!queueWiden(queue, CLASSIC, QUEUE_RANGE_STEP_MS - 1, changed));
+    assert(queueWiden(queue, CLASSIC, QUEUE_RANGE_STEP_MS, changed));
+    assert(changed[0] && changed[3]);
+    assert(!queuePick(queue, CLASSIC, seats, indexes, &entryCount));
+    assert(queueWiden(queue, CLASSIC, QUEUE_ANYONE_MS, changed));
+    assert(queuePick(queue, CLASSIC, seats, indexes, &entryCount));
+    assert(entryCount == 4);
+    queueDestroy(queue);
+}
+
+static void testPicksClosestEloAroundOldest(void) {
+    Queue *queue = NULL;
+    assert(queueInit(&queue) == OK);
+    addRated(queue, CLASSIC, 1, 1500);
+    addRated(queue, CLASSIC, 2, 1590);
+    addRated(queue, CLASSIC, 3, 1410);
+    addRated(queue, CLASSIC, 4, 1505);
+    addRated(queue, CLASSIC, 5, 1510);
+    addRated(queue, CLASSIC, 6, 1495);
+    const size_t expectedIdx[] = {0, 3, 5, 4};
+    const UserId expectedSeats[SEATS] = {1, 4, 6, 5};
+    assertPick(queue, CLASSIC, expectedIdx, 4, expectedSeats);
+    queueDestroy(queue);
+}
+
+/* An unmatched player at the head must not block four close players behind it. */
+static void testFarHeadDoesNotBlockQueue(void) {
+    Queue *queue = NULL;
+    assert(queueInit(&queue) == OK);
+    addRated(queue, CLASSIC, 1, 2200);
+    for (UserId user = 2; user <= 5; user++) addRated(queue, CLASSIC, user, 1500);
+    const size_t expectedIdx[] = {1, 2, 3, 4};
+    const UserId expectedSeats[SEATS] = {2, 3, 4, 5};
+    assertPick(queue, CLASSIC, expectedIdx, 4, expectedSeats);
+    queueDestroy(queue);
+}
+
+static void testSoloTeamsAreBalanced(void) {
+    Queue *queue = NULL;
+    assert(queueInit(&queue) == OK);
+    addRated(queue, TWO_V_TWO, 1, 1590);
+    addRated(queue, TWO_V_TWO, 2, 1510);
+    addRated(queue, TWO_V_TWO, 3, 1580);
+    addRated(queue, TWO_V_TWO, 4, 1500);
+    /* 1590 + 1500 against 1510 + 1580; 2v2 teams are seats {0,2} and {1,3}. */
+    const size_t expectedIdx[] = {0, 2, 1, 3};
+    const UserId expectedSeats[SEATS] = {1, 3, 4, 2};
+    assertPick(queue, TWO_V_TWO, expectedIdx, 4, expectedSeats);
+    queueDestroy(queue);
+}
+
+static void testFullQueueStillPicks(void) {
+    Queue *queue = NULL;
+    assert(queueInit(&queue) == OK);
+    UserId seats[SEATS];
+    size_t indexes[SEATS];
+    size_t entryCount = 0;
+    for (int index = 0; index < QUEUE_MAX_ENTRIES; index++) {
+        addRated(queue, CLASSIC, (UserId)index + 1, 1000 + index);
+    }
+    assert(queuePick(queue, CLASSIC, seats, indexes, &entryCount));
+    assert(entryCount == 4 && indexes[0] == 0 && indexes[3] == 3);
+    queueDestroy(queue);
+}
+
 int main(void) {
+    testRangeWidens();
+    testFarEloWaitsThenMatches();
+    testPicksClosestEloAroundOldest();
+    testFarHeadDoesNotBlockQueue();
+    testSoloTeamsAreBalanced();
+    testFullQueueStillPicks();
     testClassicFifo();
     testModesDoNotMix();
-    testTwoVTwoPartyTeam();
-    testSoloBeforePartyStillTeamsParty();
+    testTwoVTwoTwoParties();
     testSideTwoParties();
-    testSkipsOversizedEntry();
     testPartySoloPartyMatchesBothParties();
     testLoneSoloDoesNotStallParties();
-    testOldestSoloKeptWhenPossible();
+    testSolosAndPartiesNeverMeet();
+    testPartyPicksClosestParty();
     testValidation();
     testRemoveDropsWholeParty();
     return 0;

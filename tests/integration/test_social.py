@@ -11,8 +11,8 @@ from tests.integration.helpers import (
 SEAT_COUNT = 4
 PUSH_TIMEOUT_S = 3.0
 MATCH_TIMEOUT_S = 60
-WINNER_ELO = 1516
-LOSER_ELO = 1484
+WINNER_ELO = 1030
+LOSER_ELO = 990
 BOT_SEATS = (1, 2, 3)
 SECRET_KEYS = ("email", "hash", "token")
 VIETNAMESE_NAME = "Nguyễn Văn Thành"
@@ -189,7 +189,7 @@ class TestSocial(unittest.TestCase):
                 profile = payload["profile"]
                 self.assertEqual(profile["userId"], bob.me["userId"])
                 self.assertEqual(profile["tag"], bob.me["tag"])
-                self.assertEqual(profile["rank"], "gold")
+                self.assertEqual(profile["rank"], "bronze")
                 self.assertEqual([mode["key"] for mode in profile["modes"]],
                                  ["classic", "2v2", "side", "draft"])
                 self.assertEqual(profile["history"], [])
@@ -335,7 +335,7 @@ class TestSocial(unittest.TestCase):
                 entries = assert_ok(self, clients[0].request("LEADERBOARD_GET", {}))["entries"]
                 self.assertEqual(len(entries), SEAT_COUNT)
                 self.assertEqual(entries[0]["elo"], WINNER_ELO)
-                self.assertEqual(entries[0]["rank"], "gold")
+                self.assertEqual(entries[0]["rank"], "bronze")
                 losers = entries[1:]
                 self.assertEqual([entry["elo"] for entry in losers], [LOSER_ELO] * 3)
                 loser_ids = [int(entry["userId"]) for entry in losers]

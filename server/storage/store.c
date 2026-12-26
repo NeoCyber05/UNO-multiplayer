@@ -23,7 +23,7 @@ static const char *SCHEMA_SQL =
     "  name TEXT NOT NULL DEFAULT '', avatar TEXT NOT NULL DEFAULT '',"
     "  bot_level INTEGER NOT NULL DEFAULT 0, is_bot INTEGER NOT NULL DEFAULT 0,"
     "  team INTEGER NOT NULL DEFAULT -1, points INTEGER NOT NULL DEFAULT 0,"
-    "  elo_before INTEGER NOT NULL DEFAULT 1500, elo_after INTEGER NOT NULL DEFAULT 1500,"
+    "  elo_before INTEGER NOT NULL DEFAULT 1000, elo_after INTEGER NOT NULL DEFAULT 1000,"
     "  player_left INTEGER NOT NULL DEFAULT 0, played INTEGER NOT NULL DEFAULT 0,"
     "  attacks INTEGER NOT NULL DEFAULT 0, uno_calls INTEGER NOT NULL DEFAULT 0,"
     "  penalties INTEGER NOT NULL DEFAULT 0, plus4 INTEGER NOT NULL DEFAULT 0,"
@@ -35,7 +35,7 @@ static const char *SCHEMA_SQL =
     "CREATE TABLE IF NOT EXISTS accounts ("
     "  id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL,"
     "  password_hash TEXT NOT NULL, name TEXT NOT NULL, avatar TEXT NOT NULL,"
-    "  elo INTEGER NOT NULL DEFAULT 1500,"
+    "  elo INTEGER NOT NULL DEFAULT 1000,"
     "  created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')));"
     "CREATE TABLE IF NOT EXISTS friends ("
     "  user_id INTEGER NOT NULL, friend_id INTEGER NOT NULL,"
@@ -47,7 +47,7 @@ static const char *SCHEMA_SQL =
     "  matches INTEGER NOT NULL DEFAULT 0, wins INTEGER NOT NULL DEFAULT 0,"
     "  team_wins INTEGER NOT NULL DEFAULT 0, plus4 INTEGER NOT NULL DEFAULT 0,"
     "  uno_calls INTEGER NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0,"
-    "  best_streak INTEGER NOT NULL DEFAULT 0, peak_elo INTEGER NOT NULL DEFAULT 1500);"
+    "  best_streak INTEGER NOT NULL DEFAULT 0, peak_elo INTEGER NOT NULL DEFAULT 1000);"
     "CREATE TABLE IF NOT EXISTS achievements ("
     "  user_id INTEGER NOT NULL, badge INTEGER NOT NULL, unlocked_at INTEGER NOT NULL,"
     "  match_id TEXT NOT NULL, PRIMARY KEY (user_id, badge));";
@@ -128,18 +128,21 @@ Status storeAccountCreate(Store *store, const AccountCreate *newAccount, UserId 
     /* Ghi hai bảng cùng giao dịch để email vẫn đăng ký lại được nếu ghi thống kê lỗi. */
     if (storeBegin(store) != OK) return STORAGE_ERROR;
     sqlite3_stmt *stmt = storePrepare(store,
-        "INSERT INTO accounts (email, password_hash, name, avatar) VALUES (?, ?, ?, ?);");
+        "INSERT INTO accounts (email, password_hash, name, avatar, elo) VALUES (?, ?, ?, ?, ?);");
     sqlite3_bind_text(stmt, 1, newAccount->email, -1, SQLITE_STATIC);
     sqlite3_bind_text(stmt, 2, newAccount->hash, -1, SQLITE_STATIC);
     sqlite3_bind_text(stmt, 3, newAccount->name, -1, SQLITE_STATIC);
     sqlite3_bind_text(stmt, 4, newAccount->avatar, -1, SQLITE_STATIC);
+    /* Ghi rõ điểm khởi đầu vì file cũ vẫn giữ DEFAULT của lúc tạo bảng. */
+    sqlite3_bind_int(stmt, 5, STORE_START_ELO);
     int resultCode = storeStepAndFinalize(stmt);
     if (resultCode == SQLITE_CONSTRAINT) return storeRollback(store, BAD_REQUEST);
     if (resultCode != SQLITE_DONE) return storeRollback(store, STORAGE_ERROR);
 
     UserId newId = (UserId)sqlite3_last_insert_rowid(store->db);
-    stmt = storePrepare(store, "INSERT INTO profile_stats (user_id) VALUES (?);");
+    stmt = storePrepare(store, "INSERT INTO profile_stats (user_id, peak_elo) VALUES (?, ?);");
     sqlite3_bind_int64(stmt, 1, (sqlite3_int64)newId);
+    sqlite3_bind_int(stmt, 2, STORE_START_ELO);
     if (storeStepAndFinalize(stmt) != SQLITE_DONE) return storeRollback(store, STORAGE_ERROR);
 
     Status status = storeCommit(store);

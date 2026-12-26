@@ -4,16 +4,26 @@
 #include "shared/contracts.h"
 #include "shared/protocol.h"
 
+#include <limits.h>
+
 enum {
     QUEUE_MATCH_SEATS = 4,
     QUEUE_ENTRY_MAX_USERS = 2,
     QUEUE_MAX_ENTRIES = 64, /* Tối đa một lượt cho mỗi kết nối còn hoạt động. */
-    QUEUE_RETRY_MS = 500   /* Chờ trước khi thử lại nếu chưa mở được trận. */
+    QUEUE_RETRY_MS = 500,  /* Chờ trước khi thử lại nếu chưa mở được trận. */
+    QUEUE_RANGE_START = 100,    /* Chênh lệch ELO chấp nhận khi vừa vào hàng. */
+    QUEUE_RANGE_STEP = 50,      /* Mức nới thêm sau mỗi QUEUE_RANGE_STEP_MS. */
+    QUEUE_RANGE_STEP_MS = 5000,
+    QUEUE_ANYONE_MS = 30000,    /* Chờ đến đây thì ghép với mọi mức ELO. */
+    QUEUE_RANGE_ANY = INT_MAX
 };
 
 typedef struct {
     UserId users[QUEUE_ENTRY_MAX_USERS];
     size_t count; /* 1 người chơi đơn, 2 người cùng party. */
+    int elo;      /* ELO của người chơi, hoặc trung bình của party. */
+    int range;    /* Chênh lệch ELO đang chấp nhận, do hàng chờ tự đặt. */
+    uint64_t joinedMs;
 } QueueEntry;
 
 /**
@@ -56,9 +66,29 @@ bool queueContains(const Queue *queue, UserId user);
 bool queueRemove(Queue *queue, UserId user, Mode *outMode, QueueEntry *removed);
 
 /**
- * @brief Chọn tập lượt đến sớm nhất có đúng bốn người.
+ * @brief Tính chênh lệch ELO chấp nhận được sau một thời gian chờ.
+ * @param[in] waitedMs Thời gian đã chờ.
+ * @return Chênh lệch tối đa, hoặc QUEUE_RANGE_ANY khi đã chờ đủ lâu.
+ */
+int queueRange(uint64_t waitedMs);
+
+/**
+ * @brief Nới khoảng ELO của các lượt đã chờ thêm đủ lâu.
+ * @param[in,out] queue      Hàng chờ.
+ * @param[in]     mode       Mode cần cập nhật.
+ * @param[in]     nowMs      Thời điểm theo đồng hồ đơn điệu.
+ * @param[out]    outChanged Đánh dấu các lượt vừa được nới.
+ * @return true nếu có ít nhất một lượt được nới.
+ */
+bool queueWiden(Queue *queue, Mode mode, uint64_t nowMs, bool outChanged[QUEUE_MAX_ENTRIES]);
+
+/**
+ * @brief Chọn đúng bốn người có ELO gần nhau, ưu tiên lượt chờ lâu nhất.
  *
- * Party luôn được xếp chung một đội. Hàm chỉ đọc, gọi queueTake để xóa sau khi mở trận.
+ * Lượt chờ lâu nhất làm gốc, sau đó lấy các lượt cùng cỡ gần ELO của gốc nhất trong khoảng cho
+ * phép: gốc là người đơn thì thêm ba người đơn, gốc là party thì thêm một party. Nếu chưa đủ
+ * người thì xét gốc kế tiếp. Bốn người chơi đơn được chia sao cho hai đội cân bằng nhất.
+ * Hàm chỉ đọc, gọi queueTake để xóa sau khi mở trận.
  *
  * @param[in]  queue         Hàng chờ.
  * @param[in]  mode          Mode cần ghép.
@@ -107,7 +137,7 @@ void queueUserGone(App *app, UserId user);
 void queueSyncUser(App *app, UserId user);
 
 /**
- * @brief Dọn lượt đã ngắt phiên và thử ghép lại các mode đến hạn.
+ * @brief Dọn lượt đã ngắt phiên, nới khoảng ELO và thử ghép lại các mode đến hạn.
  * @param[in] app   Máy chủ đang chạy.
  * @param[in] nowMs Thời điểm theo đồng hồ đơn điệu.
  */

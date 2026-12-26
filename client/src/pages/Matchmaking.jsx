@@ -18,8 +18,11 @@ export default function Matchmaking() {
   const [error, setError] = useState('');
   const waiting = queue?.mode === cfg.key && queue.active === true;
   const back = cfg.teams ? `/room/${cfg.key}` : '/lobby';
-  const players = waiting ? queue.players ?? [] : [];
-  const ready = players.filter(Boolean).length === 4;
+  const { elo, range, players = [] } = waiting ? queue : {};
+  const gap = (player) => (player.userId === me?.userId ? -1 : Math.abs(player.elo - elo));
+  const nearby = players
+    .filter((player) => range == null || gap(player) <= range)
+    .sort((a, b) => gap(a) - gap(b));
 
   const command = async (leave) => {
     if (pending) return;
@@ -49,18 +52,22 @@ export default function Matchmaking() {
         <div className="display page-head__title">Ghép trận</div>
       </header>
       <div className="mm">
-        <div className={`radar ${ready ? 'is-ready' : ''}`}>
+        <div className="radar">
           <span className="radar__ring" style={{ inset: 0 }} />
           <span className="radar__ring" style={{ inset: 40 }} />
-          {waiting && !ready && <span className="radar__sweep" />}
+          {waiting && <span className="radar__sweep" />}
           <Avatar person={me} size={96} className="radar__me" />
         </div>
         <div className="display mm__title">
-          {ready ? 'Đã tìm đủ người chơi' : waiting ? `Đang tìm trận ${cfg.label}…` : cfg.label}
+          {waiting ? `Đang tìm trận ${cfg.label}…` : cfg.label}
         </div>
+        {waiting && <p className="muted" aria-live="polite">
+          {range == null ? 'Tìm mọi mức ELO' : `Tìm ELO ${Math.max(0, elo - range)} – ${elo + range}`}
+          {` · ${players.length} người đang chờ`}
+        </p>}
         {waiting && <div className="mm__slots">
           {Array.from({ length: 4 }, (_, index) => {
-            const player = players[index];
+            const player = nearby[index];
             return <div key={index} className={`mm__slot ${player ? 'is-found' : ''}`}>
               <Avatar person={player ? asPerson(player) : null} size={64} />
               <span>{player?.name ?? 'Đang tìm…'}</span>

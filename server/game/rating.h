@@ -6,7 +6,11 @@
 #include <stdbool.h>
 
 enum {
-    RATING_K_FACTOR = 32,
+    RATING_BASE_POINTS = 10,
+    RATING_MIN_POINTS = 5,
+    RATING_MAX_POINTS = 15,
+    RATING_GAP_PER_POINT = 50,
+    RATING_TEAM_OPPONENTS = 2,
     RATING_SILVER_MIN = 1200,
     RATING_GOLD_MIN = 1400,
     RATING_DIAMOND_MIN = 1800
@@ -15,13 +19,16 @@ enum {
 typedef enum { RANK_BRONZE, RANK_SILVER, RANK_GOLD, RANK_DIAMOND } Rank;
 
 /**
- * @brief Tính mức thay đổi ELO: K * (điểm thực tế - điểm kỳ vọng).
- * @param[in] own        ELO của người chơi hoặc trung bình đội.
- * @param[in] opposition ELO trung bình của phía đối thủ.
- * @param[in] won        true nếu thắng.
- * @return Số ELO cộng thêm (âm khi thua). Nửa đơn vị làm tròn theo hướng xa 0.
+ * @brief Tính số điểm một người thua phải trả cho một người thắng.
+ *
+ * Bằng điểm thì trả RATING_BASE_POINTS. Cứ chênh RATING_GAP_PER_POINT thì thêm 1 điểm nếu
+ * người thua mạnh hơn, bớt 1 điểm nếu người thắng mạnh hơn.
+ *
+ * @param[in] winnerElo ELO trước trận của người thắng, hoặc trung bình đội thắng.
+ * @param[in] loserElo  ELO trước trận của người thua, hoặc trung bình đội thua.
+ * @return Số điểm trong khoảng RATING_MIN_POINTS đến RATING_MAX_POINTS.
  */
-int ratingDelta(double own, double opposition, bool won);
+int ratingPoints(int winnerElo, int loserElo);
 
 /**
  * @brief Xác định hạng theo các ngưỡng RATING_*_MIN.
@@ -40,7 +47,9 @@ const char *ratingRankKey(Rank rank);
 /**
  * @brief Điền eloAfter cho trận xếp hạng đã chốt.
  *
- * Đồng đội nhận cùng mức thay đổi. ELO không xuống dưới 0.
+ * Mỗi người thua trả điểm cho từng người thắng theo ratingPoints, nên tổng điểm được giữ nguyên.
+ * Trận đội dùng trung bình của đội, đồng đội nhận cùng mức thay đổi. Người đã rời trận không
+ * được cộng điểm dù bot thắng thay. ELO không xuống dưới 0.
  *
  * @param[in,out] result Kết quả trận, đã có eloBefore.
  * @param[in]     isBot  Ghế nào là bot, hoặc NULL nếu cả bốn ghế là người chơi.

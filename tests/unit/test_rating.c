@@ -17,11 +17,11 @@ static MatchResult makeResult(Mode mode, const int elos[4], const int teams[4]) 
 }
 
 static void testDeltaAndRanks(void) {
-    assert(ratingDelta(1500, 1500, true) == 16);
-    assert(ratingDelta(1500, 1500, false) == -16);
-    /* Higher-rated winner gains less than an even match. */
-    assert(ratingDelta(1700, 1500, true) == 8);
-    assert(ratingDelta(1500, 1700, true) == 24);
+    assert(ratingPoints(1500, 1500) == 10);
+    assert(ratingPoints(1500, 1549) == 10 && ratingPoints(1500, 1550) == 11);
+    /* Beating a weaker player pays less, beating a stronger one pays more. */
+    assert(ratingPoints(1600, 1500) == 8 && ratingPoints(1500, 1600) == 12);
+    assert(ratingPoints(2500, 1000) == 5 && ratingPoints(1000, 2500) == 15);
     assert(ratingRank(1199) == RANK_BRONZE && ratingRank(1200) == RANK_SILVER);
     assert(ratingRank(1399) == RANK_SILVER && ratingRank(1400) == RANK_GOLD);
     assert(ratingRank(1799) == RANK_GOLD && ratingRank(1800) == RANK_DIAMOND);
@@ -39,15 +39,15 @@ static void testSolo(void) {
     MatchResult result = makeResult(CLASSIC, elos, teams);
     result.winnerSeat = 2;
     ratingApply(&result, noBots);
-    assert(result.players[0].eloAfter == 1484);
-    assert(result.players[1].eloAfter == 1484);
-    assert(result.players[2].eloAfter == 1516);
-    assert(result.players[3].eloAfter == 1484);
+    assert(result.players[0].eloAfter == 1490);
+    assert(result.players[1].eloAfter == 1490);
+    assert(result.players[2].eloAfter == 1530);
+    assert(result.players[3].eloAfter == 1490);
 
     MatchResult draft = makeResult(DRAFT, elos, teams);
     draft.winnerSeat = 0;
     ratingApply(&draft, NULL);
-    assert(draft.players[0].eloAfter == 1516 && draft.players[3].eloAfter == 1484);
+    assert(draft.players[0].eloAfter == 1530 && draft.players[3].eloAfter == 1490);
 }
 
 static void testTeam(void) {
@@ -57,19 +57,19 @@ static void testTeam(void) {
     MatchResult result = makeResult(TWO_V_TWO, elos, teams);
     result.winnerTeam = 0;
     ratingApply(&result, noBots);
-    assert(result.players[0].eloAfter == 1616);
-    assert(result.players[2].eloAfter == 1416);
-    assert(result.players[1].eloAfter == 1484);
-    assert(result.players[3].eloAfter == 1484);
+    assert(result.players[0].eloAfter == 1620);
+    assert(result.players[2].eloAfter == 1420);
+    assert(result.players[1].eloAfter == 1480);
+    assert(result.players[3].eloAfter == 1480);
 
     MatchResult side = makeResult(SIDE, elos, teams);
     side.winnerTeam = 1;
     ratingApply(&side, noBots);
-    assert(side.players[0].eloAfter == 1584 && side.players[1].eloAfter == 1516);
+    assert(side.players[0].eloAfter == 1580 && side.players[1].eloAfter == 1520);
 }
 
 static void testClampBotsAndUnchanged(void) {
-    /* Equal opposition makes the loss exactly -16, which would go below zero. */
+    /* Equal opposition makes the loss exactly -10, which would go below zero. */
     const int lowElos[4] = {5, 5, 5, 5};
     const int teams[4] = {0, 1, 2, 3};
     const bool noBots[4] = {false, false, false, false};
@@ -77,7 +77,7 @@ static void testClampBotsAndUnchanged(void) {
     result.winnerSeat = 1;
     ratingApply(&result, noBots);
     assert(result.players[0].eloAfter == 0);
-    assert(result.players[1].eloAfter == 21);
+    assert(result.players[1].eloAfter == 35);
 
     const int elos[4] = {1500, 1500, 1500, 1500};
     const bool botSeat3[4] = {false, false, false, true};
@@ -102,7 +102,50 @@ static void testClampBotsAndUnchanged(void) {
     }
 }
 
+/* The winner takes exactly what the losers give, whatever the ratings. */
+static void testSoloKeepsTotal(void) {
+    const int elos[4] = {1200, 1300, 1400, 1500};
+    const int teams[4] = {-1, -1, -1, -1};
+    int gains[4];
+    for (int winner = 0; winner < 4; winner++) {
+        MatchResult result = makeResult(CLASSIC, elos, teams);
+        result.winnerSeat = winner;
+        ratingApply(&result, NULL);
+        int total = 0;
+        for (int seat = 0; seat < 4; seat++) {
+            total += result.players[seat].eloAfter - elos[seat];
+        }
+        assert(total == 0);
+        gains[winner] = result.players[winner].eloAfter - elos[winner];
+    }
+    assert(gains[0] > gains[1] && gains[1] > gains[2] && gains[2] > gains[3]);
+    /* Losing to the weakest player costs the strongest one the most. */
+    MatchResult upset = makeResult(CLASSIC, elos, teams);
+    upset.winnerSeat = 0;
+    ratingApply(&upset, NULL);
+    assert(1500 - upset.players[3].eloAfter > 1300 - upset.players[1].eloAfter);
+}
+
+/* A bot may win for someone who left, but leaving never earns ELO. */
+static void testLeaverNeverGains(void) {
+    const int elos[4] = {1500, 1500, 1500, 1500};
+    const int teams[4] = {0, 1, 0, 1};
+    MatchResult won = makeResult(TWO_V_TWO, elos, teams);
+    won.winnerTeam = 0;
+    won.players[0].left = true;
+    ratingApply(&won, NULL);
+    assert(won.players[0].eloAfter == 1500 && won.players[2].eloAfter == 1520);
+
+    MatchResult lost = makeResult(TWO_V_TWO, elos, teams);
+    lost.winnerTeam = 1;
+    lost.players[0].left = true;
+    ratingApply(&lost, NULL);
+    assert(lost.players[0].eloAfter == 1480);
+}
+
 int main(void) {
+    testSoloKeepsTotal();
+    testLeaverNeverGains();
     testDeltaAndRanks();
     testSolo();
     testTeam();

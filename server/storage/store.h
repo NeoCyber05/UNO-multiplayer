@@ -85,6 +85,7 @@ typedef struct { UserId userId; char name[NAME_SIZE], avatar[AVATAR_SIZE]; int e
 Status storeLeaderboard(Store *store, LeaderboardEntry out[STORE_LEADERBOARD_MAX], size_t *count);
 
 enum {
+    STORE_START_ELO = 1000, /* Dưới mốc Bạc nên người mới bắt đầu ở hạng Đồng. */
     STORE_FRIEND_MAX = 64,
     STORE_HISTORY_MAX = 20,
     STORE_MODE_COUNT = 4 /* Chỉ số theo thứ tự CLASSIC, TWO_V_TWO, SIDE, DRAFT. */
