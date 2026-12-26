@@ -9,11 +9,14 @@ import { INVALID_DISPLAY_NAME, validDisplayName } from '../net/displayName';
 import './pages.css';
 
 const HERO_CARDS = [
-  { card: { id: 'h1', color: 'blue', value: '5' }, x: 20, y: 40, r: -20 },
-  { card: { id: 'h2', color: 'green', value: 'reverse' }, x: 104, y: 12, r: -7 },
-  { card: { id: 'h3', color: 'red', value: 'draw2' }, x: 188, y: 14, r: 7 },
-  { card: { id: 'h4', color: 'yellow', value: '7' }, x: 272, y: 40, r: 20 },
+  { card: { id: 'h1', color: 'blue', value: '5' }, x: 20, y: 46, r: -20 },
+  { card: { id: 'h2', color: 'green', value: 'reverse' }, x: 122, y: 12, r: -7 },
+  { card: { id: 'h3', color: 'red', value: 'draw2' }, x: 226, y: 12, r: 7 },
+  { card: { id: 'h4', color: 'yellow', value: '7' }, x: 328, y: 46, r: 20 },
 ];
+
+// Custom là phòng riêng, không phải một chế độ chơi.
+const MODE_COUNT = LOBBY_MODES.filter((mode) => mode.key !== 'custom').length;
 
 export default function Login() {
   const { request, connection } = useSession();
@@ -23,6 +26,11 @@ export default function Login() {
   const [registering, setRegistering] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const switchTab = (toRegister) => {
+    setRegistering(toRegister);
+    setError('');
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -40,20 +48,19 @@ export default function Login() {
       }
       await request('LOGIN', credentials);
     } catch (error) {
-      setError(error.message);
+      setError(error.code === 'UNAUTHENTICATED' ? 'Sai email hoặc mật khẩu' : error.message);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="screen login">
-      <aside
-        className="login__hero"
-        style={ASSETS.backgrounds.login ? { backgroundImage: `url(${ASSETS.backgrounds.login})` } : undefined}
-      >
-        <span className="login__edition eyebrow">UNO ONLINE · CÙNG NHAU CHƠI</span>
-        <div className="login__hero-glow" />
+    <div
+      className="screen login"
+      style={ASSETS.backgrounds.login ? { backgroundImage: `url(${ASSETS.backgrounds.login})` } : undefined}
+    >
+      <div className="login__rays" />
+      <aside className="login__hero">
         <div className="login__cards">
           {HERO_CARDS.map((h, i) => (
             <div
@@ -61,7 +68,7 @@ export default function Login() {
               className="login__card"
               style={{ left: h.x, top: h.y, '--r': `${h.r}deg`, animationDelay: `${i * 0.12}s` }}
             >
-              <UnoCard card={h.card} width={104} />
+              <UnoCard card={h.card} width={132} />
             </div>
           ))}
         </div>
@@ -75,17 +82,20 @@ export default function Login() {
 
         <div className="login__stats">
           <div><IconUsers /><b className="display">4</b><span>Người mỗi bàn</span></div>
-          <div><IconCards /><b className="display">{LOBBY_MODES.length}</b><span>Chế độ chơi</span></div>
+          <div><IconCards /><b className="display">{MODE_COUNT}</b><span>Chế độ chơi</span></div>
           <div><IconTrophy /><b className="display">ELO</b><span>Thử sức xếp hạng</span></div>
         </div>
       </aside>
 
       <main className="login__main">
         <form className="login__form" onSubmit={submit} noValidate>
-          <div>
-            <span className="eyebrow">SẴN SÀNG CHO VÁN TIẾP THEO?</span>
-            <h1 className="display login__title">{registering ? 'Tạo tài khoản' : 'Chào mừng trở lại.'}</h1>
-            <div className="muted" style={{ fontSize: 14, marginTop: 4 }}>Vào sảnh chờ và tìm bạn chơi cùng</div>
+          <h1 className="login__title">{registering ? 'Tạo tài khoản' : 'Chào mừng trở lại'}</h1>
+
+          <div className="login__tabs">
+            <button type="button" className={registering ? '' : 'is-on'} aria-pressed={!registering}
+              disabled={busy} onClick={() => switchTab(false)}>Đăng nhập</button>
+            <button type="button" className={registering ? 'is-on' : ''} aria-pressed={registering}
+              disabled={busy} onClick={() => switchTab(true)}>Đăng ký</button>
           </div>
 
           {registering && <div>
@@ -120,22 +130,15 @@ export default function Login() {
 
           <div className="login__row">
             <span className="login__error" role="alert">{error}</span>
-            {connection !== 'connected' && connection !== 'reconnecting' && <span role="status">
+            {connection !== 'connected' && connection !== 'reconnecting' && <span className="login__status" role="status">
               {connection === 'unavailable' ? 'Mở UNO Desktop để kết nối.' :
                 connection === 'connecting' ? 'Đang kết nối…' : 'Máy chủ chưa kết nối.'}
             </span>}
           </div>
 
           <button type="submit" className="btn btn--primary btn--block" disabled={busy || connection !== 'connected'}>
-            {registering ? 'Đăng ký' : 'Vào sảnh chơi'} <IconArrowRight />
+            {registering ? 'Tạo tài khoản' : 'Vào sảnh chơi'} <IconArrowRight />
           </button>
-
-          <div className="muted" style={{ textAlign: 'center', fontSize: 13 }}>
-            <button type="button" className="link-btn link-btn--yellow" disabled={busy}
-              onClick={() => { setRegistering(!registering); setError(''); }}>
-              {registering ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký'}
-            </button>
-          </div>
         </form>
       </main>
     </div>

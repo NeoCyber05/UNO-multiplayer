@@ -111,18 +111,6 @@ button svg { flex-shrink:0; }
 @starting-style { .lobby-friends-drawer .modal[data-open='true'] .modal__box { transform:translateX(28px); } }
 
 /* The remaining menus use the same light surfaces. */
-.login__hero { background:radial-gradient(ellipse at 50% 40%,#ff8a5c,#e8412f 62%,#b8222c); }
-.login__edition { position:absolute; top:48px; left:48px; color:#fff2d0; }
-.login__hero-glow { animation:none; }.login__card { animation:hero-card 500ms var(--ease-out) both; }
-.login__main { background:#fff0e6 url('/images/login-bg.svg') center/cover no-repeat; }
-.login__form { width:450px; padding:32px; border-radius:24px; background:#fffaf5d9; backdrop-filter:blur(8px); border:1px solid #fff; box-shadow:var(--shadow); }
-.login__title { font-size:32px; margin:10px 0 8px; }.login__row { min-height:22px; gap:10px; }.login__error { font-size:11px; }.login__row .link-btn { flex-shrink:0; font-size:11px; }
-.login__stats { gap:0; padding:6px; border-radius:18px; background:#2d06088c; border:1px solid #ffffff2e; backdrop-filter:blur(6px); }
-.login__stats>div { flex-direction:row; flex-wrap:wrap; align-items:center; justify-content:center; column-gap:10px; min-width:132px; padding:10px 16px; border-radius:0; background:none; border:0; color:#fff; text-align:left; }
-.login__stats>div+div { border-left:1px solid #ffffff2e; }
-.login__stats svg { flex:none; box-sizing:content-box; padding:8px; border-radius:50%; background:#ffffff26; color:#ffe9b0; }
-.login__stats b { font-size:22px; line-height:1; }
-.login__stats span { flex-basis:100%; margin-left:46px; margin-top:-2px; font-size:11px; color:#ffd9cc; white-space:nowrap; }
 .page-head { padding:28px 48px 0; color:white; }.page-head .chip { background:#fff3cc; color:#8a682c; }
 .page-head .muted,.mr__sub { color:#eef6ff; text-shadow:0 1px 3px #24568755; }
 .section-title { color:#8295a2; font-size:11px; letter-spacing:.08em; }
