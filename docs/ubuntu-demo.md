@@ -46,7 +46,7 @@ sudo ufw status
 build/uno-desktop --host <IP LAN> --port 9090 --assets ./client/dist
 ```
 
-Ví dụ `build/uno-desktop --host 192.168.1.20 --port 9090 --assets ./client/dist`. Nên dùng IP: tên máy chỉ được phân giải một lần lúc khởi động (nếu không phân giải được, desktop báo `cannot resolve` và thoát). Nếu server chưa bật, cửa sổ vẫn mở và desktop thử nối lại (1 s, 2 s, 4 s, 8 s, 8 s, ...). Trạng thái được in ra stderr, ví dụ:
+Ví dụ `build/uno-desktop --host 192.168.1.20 --port 9090 --assets ./client/dist`. `--host` chỉ nhận địa chỉ IPv4; nếu nhập sai, desktop báo `invalid IPv4 address or port` và thoát. Nếu server chưa bật, cửa sổ vẫn mở và desktop thử nối lại (1 s, 2 s, 4 s, 8 s, 8 s, ...). Trạng thái được in ra stderr, ví dụ:
 
 ```
 desktop: connected to 192.168.1.20:9090

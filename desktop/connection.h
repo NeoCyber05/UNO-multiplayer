@@ -5,13 +5,11 @@
 #include <webkit2/webkit2.h>
 
 /**
- * @brief Phân giải địa chỉ máy chủ một lần trước khi GTK chạy.
+ * @brief Kiểm tra và lưu địa chỉ máy chủ trước khi GTK chạy.
  *
- * DNS có thể chặn, nên làm trước để vòng lặp GTK không bị đứng khi kết nối lại.
- *
- * @param[in] host Tên máy hoặc IPv4. Chuỗi phải tồn tại đến khi thoát.
+ * @param[in] host Địa chỉ IPv4. Chuỗi phải tồn tại đến khi thoát.
  * @param[in] port Cổng TCP của máy chủ.
- * @return OK, BAD_REQUEST nếu đầu vào sai, NOT_FOUND nếu không phân giải được.
+ * @return OK, BAD_REQUEST nếu đầu vào sai.
  */
 Status connectionPrepare(const char *host, uint16_t port);
 

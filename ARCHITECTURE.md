@@ -112,7 +112,7 @@ trong một transaction.
 |---|---|
 | `desktop/main.c` | Đọc `--host --port --assets --timeout`, tạo cửa sổ GTK và WebView |
 | `desktop/assets.c` | Đăng ký scheme `uno`, phục vụ file trong `client/dist` (mặc định `index.html`) |
-| `desktop/connection.c` | Phân giải địa chỉ trước khi chạy GTK, `connect()` không chặn có timeout 3 s, theo dõi socket bằng `g_io_add_watch`, PING mỗi 5 s (id = 0), ngắt nếu im lặng 15 s, kết nối lại sau 2 s. Báo JS bằng event cục bộ `CONNECTION_STATE` |
+| `desktop/connection.c` | Kiểm tra địa chỉ IPv4 trước khi chạy GTK, `connect()` không chặn có timeout 3 s, theo dõi socket bằng `g_io_add_watch`, PING mỗi 5 s (id = 0), ngắt nếu im lặng 15 s, kết nối lại sau 2 s. Báo JS bằng event cục bộ `CONNECTION_STATE` |
 | `desktop/tcp_client.c` | Bọc `Conn` của `shared/net.c` cho phía client: đọc, ghép frame, gửi |
 | `desktop/bridge.c` | Nhận JSON từ JS, chuyển thẳng xuống TCP; đẩy phản hồi và push từ server lên JS bằng `CustomEvent('uno:message')` |
 

@@ -15,16 +15,15 @@ typedef struct Client {
     void *pendingCtx;
 } Client;
 
-/* Địa chỉ IPv4 đã phân giải, dùng lại khi nối lại kết nối. */
+/* Địa chỉ IPv4 của server, dùng lại khi nối lại kết nối. */
 typedef struct sockaddr_in ClientAddress;
 
 /**
- * @brief Phân giải địa chỉ khi khởi động vì DNS có thể chặn.
+ * @brief Đổi địa chỉ IPv4 dạng chuỗi và port sang ClientAddress.
  *
- * Bỏ qua DNS nếu host là IPv4. Trả BAD_REQUEST nếu đầu vào sai, NOT_FOUND nếu không phân giải
- * được.
+ * Trả BAD_REQUEST nếu host không phải IPv4 hoặc port bằng 0.
  */
-Status clientResolve(const char *host, uint16_t port, ClientAddress *out);
+Status clientParseAddress(const char *host, uint16_t port, ClientAddress *out);
 
 /**
  * @brief Bắt đầu kết nối không chặn.

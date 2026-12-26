@@ -1,27 +1,21 @@
-#define _DEFAULT_SOURCE /* inet_aton, gethostbyname */
+#define _POSIX_C_SOURCE 200809L
 #include "tcp_client.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
-Status clientResolve(const char *host, uint16_t port, ClientAddress *out) {
+Status clientParseAddress(const char *host, uint16_t port, ClientAddress *out) {
     if (!host || port == 0 || !out) return BAD_REQUEST;
 
     memset(out, 0, sizeof(*out));
     out->sin_family = AF_INET;
     out->sin_port = htons(port);
-    /* Địa chỉ IPv4 dạng số không cần phân giải DNS. */
-    if (inet_aton(host, &out->sin_addr)) return OK;
-    struct hostent *entry = gethostbyname(host);
-    if (!entry || entry->h_addrtype != AF_INET || !entry->h_addr_list[0]) return NOT_FOUND;
-    memcpy(&out->sin_addr, entry->h_addr_list[0], sizeof(out->sin_addr));
-    return OK;
+    return inet_pton(AF_INET, host, &out->sin_addr) == 1 ? OK : BAD_REQUEST;
 }
 
 Status clientConnectStart(const ClientAddress *address, int *outFd, bool *outInProgress) {

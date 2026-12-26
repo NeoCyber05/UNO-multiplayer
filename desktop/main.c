@@ -86,7 +86,7 @@ int main(int argc, char *argv[]) {
     bridgeSetDoneCallback(onSpikeDone, NULL);
 
     if (connectionPrepare(options.host, options.port) != OK) {
-        fprintf(stderr, "desktop: cannot resolve %s:%u\n", options.host, options.port);
+        fprintf(stderr, "desktop: invalid IPv4 address or port %s:%u\n", options.host, options.port);
         return 1;
     }
 

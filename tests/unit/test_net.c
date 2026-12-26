@@ -220,17 +220,16 @@ static void testConnCloseIdempotent(void) {
     assert(connection.fd == -1);
 }
 
-static void testClientResolve(void) {
+static void testClientParseAddress(void) {
     ClientAddress address;
-    assert(clientResolve(NULL, 9090, &address) == BAD_REQUEST);
-    assert(clientResolve("127.0.0.1", 0, &address) == BAD_REQUEST);
-    assert(clientResolve("127.0.0.1", 9090, NULL) == BAD_REQUEST);
+    assert(clientParseAddress(NULL, 9090, &address) == BAD_REQUEST);
+    assert(clientParseAddress("127.0.0.1", 0, &address) == BAD_REQUEST);
+    assert(clientParseAddress("127.0.0.1", 9090, NULL) == BAD_REQUEST);
 
-    /* A numeric address resolves without DNS. */
-    assert(clientResolve("127.0.0.1", 9090, &address) == OK);
+    assert(clientParseAddress("127.0.0.1", 9090, &address) == OK);
     assert(address.sin_family == AF_INET && address.sin_port == htons(9090));
 
-    assert(clientResolve("this.host.does.not.exist.invalid.local", 9090, &address) == NOT_FOUND);
+    assert(clientParseAddress("localhost", 9090, &address) == BAD_REQUEST);
 }
 
 /* Listening socket on an ephemeral loopback port; returns the fd. */
@@ -267,7 +266,7 @@ static void testClientConnectStartFinish(void) {
     uint16_t port = 0;
     int listenFd = openListener(&port);
     ClientAddress address;
-    assert(clientResolve("127.0.0.1", port, &address) == OK);
+    assert(clientParseAddress("127.0.0.1", port, &address) == OK);
 
     /* Success: the start never blocks; finish turns the fd into a Client. */
     assert(clientConnectStart(&address, &fd, &inProgress) == OK);
@@ -296,7 +295,7 @@ static void testClientConnectStartFinish(void) {
 
     /* Abort closes a pending attempt's fd. */
     listenFd = openListener(&port);
-    assert(clientResolve("127.0.0.1", port, &address) == OK);
+    assert(clientParseAddress("127.0.0.1", port, &address) == OK);
     assert(clientConnectStart(&address, &fd, &inProgress) == OK);
     clientConnectAbort(fd);
     assert(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
@@ -373,7 +372,7 @@ int main(void) {
     testFragmentedRead();
     testSlowConsumerThreshold();
     testConnCloseIdempotent();
-    testClientResolve();
+    testClientParseAddress();
     testClientConnectStartFinish();
     testRejectConnectionSendsServerFull();
     testRejectConnectionReportsBrokenPeer();

@@ -26,7 +26,7 @@ static uint16_t gPort;
 /* Trang tải xong mới nhận được sự kiện, nên lưu trạng thái để phát lại. */
 static const char *gLastStatus = NULL;
 static bool gQuitting = false;
-/* Dùng lại địa chỉ đã phân giải để lần kết nối lại không phải chờ DNS. */
+/* Địa chỉ server, dùng lại cho mỗi lần kết nối lại. */
 static ClientAddress gAddress;
 /* fd của lần kết nối đang chờ, hoặc -1 nếu không có. */
 static int gConnectFd = -1;
@@ -288,7 +288,7 @@ static void onBridgeDisconnect(void *context) {
 Status connectionPrepare(const char *host, uint16_t port) {
     gHost = host;
     gPort = port;
-    return clientResolve(host, port, &gAddress);
+    return clientParseAddress(host, port, &gAddress);
 }
 
 Status connectionStart(WebKitWebView *webView) {
