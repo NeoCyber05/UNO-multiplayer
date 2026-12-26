@@ -161,7 +161,7 @@ static json_object *historyJson(const Profile *profile) {
         json_object_object_add(object, "mode", json_object_new_string(modeKey(row->mode)));
         json_object_object_add(object, "won", json_object_new_boolean(row->won));
         json_object_object_add(object, "delta", json_object_new_int(row->eloDelta));
-        /* SQLite lưu giây Unix, giao thức dùng mili giây như serverTimeMs. */
+        /* SQLite lưu giây Unix, giao thức dùng mili giây. */
         json_object_object_add(object, "when",
                                json_object_new_int64(row->endedAt * MS_PER_SECOND));
         json_object_array_add(history, object);

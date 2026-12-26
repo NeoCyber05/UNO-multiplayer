@@ -11,11 +11,6 @@ class TestTransport(unittest.TestCase):
             clients = [WireClient("127.0.0.1", server.port) for _ in range(8)]
             try:
                 for i, c in enumerate(clients):
-                    resp_hello = c.request("HELLO", {})
-                    self.assertEqual(resp_hello["type"], "OK")
-                    self.assertIn("serverTimeMs", resp_hello["payload"])
-                    self.assertIsInstance(resp_hello["payload"]["serverTimeMs"], (int, float))
-
                     resp_ping = c.request("PING", {})
                     self.assertEqual(resp_ping["type"], "OK")
             finally:
@@ -25,7 +20,7 @@ class TestTransport(unittest.TestCase):
     def test_coalesced_frames(self):
         with ServerProcess() as server:
             with WireClient("127.0.0.1", server.port) as client:
-                body1 = json.dumps({"id": 101, "type": "HELLO", "payload": {}}).encode("utf-8")
+                body1 = json.dumps({"id": 101, "type": "PING", "payload": {}}).encode("utf-8")
                 frame1 = struct.pack(">I", len(body1)) + body1
 
                 body2 = json.dumps({"id": 102, "type": "PING", "payload": {}}).encode("utf-8")
@@ -37,7 +32,6 @@ class TestTransport(unittest.TestCase):
                 resp1 = client.recv_envelope()
                 self.assertEqual(resp1["id"], 101)
                 self.assertEqual(resp1["type"], "OK")
-                self.assertIn("serverTimeMs", resp1["payload"])
 
                 resp2 = client.recv_envelope()
                 self.assertEqual(resp2["id"], 102)

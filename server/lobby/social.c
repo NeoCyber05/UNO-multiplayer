@@ -180,25 +180,6 @@ static void handleLeaderboard(App *app, ConnId conn, const Envelope *envelope) {
     json_object_put(payload);
 }
 
-static void handleLobby(App *app, ConnId conn, const Envelope *envelope, UserId me) {
-    json_object *payload = NULL;
-    Status status = socialFriendStateJson(app, me, &payload);
-    if (status != OK) {
-        appReplyStatus(app, conn, envelope->id, status);
-        return;
-    }
-    json_object *entries = NULL;
-    status = socialLeaderboardJson(app, &entries);
-    if (status != OK) {
-        json_object_put(payload);
-        appReplyStatus(app, conn, envelope->id, status);
-        return;
-    }
-    json_object_object_add(payload, "leaderboard", entries);
-    appReplyOk(app, conn, envelope->id, payload);
-    json_object_put(payload);
-}
-
 Status socialHandle(App *app, ConnId conn, UserId me, const Envelope *envelope) {
     if (strcmp(envelope->type, "FRIEND_LIST") == 0) handleFriendList(app, conn, envelope, me);
     else if (strcmp(envelope->type,
@@ -209,7 +190,6 @@ Status socialHandle(App *app, ConnId conn, UserId me, const Envelope *envelope) 
     else if (strcmp(envelope->type,
                     "PROFILE_UPDATE") == 0) handleProfileUpdate(app, conn, envelope, me);
     else if (strcmp(envelope->type, "LEADERBOARD_GET") == 0) handleLeaderboard(app, conn, envelope);
-    else if (strcmp(envelope->type, "LOBBY_GET") == 0) handleLobby(app, conn, envelope, me);
     else appReplyStatus(app, conn, envelope->id, BAD_REQUEST);
     return OK;
 }

@@ -49,7 +49,7 @@ it('cleans up remounts and expires pending requests', async () => {
   emit({ id: 0, type: 'GAME_STATE', payload: {} });
   expect(onPush).toHaveBeenCalledTimes(1);
   unsubscribe();
-  const rejected = expect(bridge.request('HELLO')).rejects.toMatchObject({ code: 'TIMEOUT' });
+  const rejected = expect(bridge.request('PING')).rejects.toMatchObject({ code: 'TIMEOUT' });
   await vi.advanceTimersByTimeAsync(10000);
   await rejected;
   bridge.stop();

@@ -3,10 +3,10 @@
 #include <stdio.h>
 #include <string.h>
 
-#define HELLO "{\"id\":1,\"type\":\"HELLO\",\"payload\":{}}"
+#define PING "{\"id\":1,\"type\":\"PING\",\"payload\":{}}"
 
-static Status countHello(const Envelope *envelope, void *context) {
-    assert(envelope->id == 1 && strcmp(envelope->type, "HELLO") == 0);
+static Status countPing(const Envelope *envelope, void *context) {
+    assert(envelope->id == 1 && strcmp(envelope->type, "PING") == 0);
     assert(json_object_is_type(envelope->payload, json_type_object));
     ++*(int *)context;
     return OK;
@@ -21,26 +21,26 @@ static Status feedBody(const char *body, size_t length, FrameCallback onFrame, v
 }
 
 static void testFragmentedAndCoalesced(void) {
-    Envelope hello = {1, "HELLO", json_object_new_object()};
+    Envelope ping = {1, "PING", json_object_new_object()};
     uint8_t pair[256];
     size_t length;
-    assert(frameEncode(&hello, pair, sizeof pair / 2, &length) == OK);
-    assert(length == sizeof HELLO + 3 && pair[3] == length - 4);
-    json_object_put(hello.payload);
+    assert(frameEncode(&ping, pair, sizeof pair / 2, &length) == OK);
+    assert(length == sizeof PING + 3 && pair[3] == length - 4);
+    json_object_put(ping.payload);
     FrameReader reader;
     frameReaderReset(&reader);
     int callbacks = 0;
     for (size_t i = 0; i < length; i++)
-        assert(frameFeed(&reader, pair + i, 1, countHello, &callbacks) == OK);
+        assert(frameFeed(&reader, pair + i, 1, countPing, &callbacks) == OK);
     memcpy(pair + length, pair, length);
-    assert(frameFeed(&reader, pair, 2 * length, countHello, &callbacks) == OK);
+    assert(frameFeed(&reader, pair, 2 * length, countPing, &callbacks) == OK);
     assert(callbacks == 3);
 }
 
 static bool rejectLength(size_t length) {
     FrameReader reader = {0};
     uint8_t prefix[] = {0, (uint8_t)(length >> 16), (uint8_t)(length >> 8), (uint8_t)length};
-    return frameFeed(&reader, prefix, 4, countHello, NULL) == BAD_REQUEST;
+    return frameFeed(&reader, prefix, 4, countPing, NULL) == BAD_REQUEST;
 }
 
 static Status observed(const Envelope *envelope, void *context) {
@@ -60,7 +60,7 @@ static void testFrameLimits(void) {
     assert(rejectLength(0) && rejectLength(65537));
     char json[FRAME_MAX_JSON];
     memset(json, ' ', sizeof json);
-    memcpy(json + sizeof json - strlen(HELLO), HELLO, strlen(HELLO));
+    memcpy(json + sizeof json - strlen(PING), PING, strlen(PING));
     assert(parse(json, sizeof json) == OK);
 }
 

@@ -132,8 +132,8 @@ class TestAuth(unittest.TestCase):
                 # Wait a bit for auth worker to complete its job
                 time.sleep(0.3)
 
-                # Client 2 sends another PING and HELLO - should work smoothly without interference
-                resp2 = c2.request("HELLO", {})
+                # Client 2 sends another PING - should work smoothly without interference
+                resp2 = c2.request("PING", {})
                 self.assertEqual(resp2["type"], "OK")
             finally:
                 c2.close()

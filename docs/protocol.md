@@ -1,9 +1,9 @@
 # Giao thức tầng ứng dụng trên TCP
 
-Mỗi bản tin bắt đầu bằng độ dài JSON (4 byte unsigned big-endian), theo sau là đúng số byte UTF-8 đó. Độ dài hợp lệ từ 1 đến 65.536, không tính header. Một lần đọc TCP có thể chỉ chứa một phần header/body hoặc chứa nhiều frame liên tiếp. Ví dụ, body HELLO dưới đây dài 36 byte nếu viết liền như trong fixture (hãy dùng độ dài chuỗi đã serialize khi gửi).
+Mỗi bản tin bắt đầu bằng độ dài JSON (4 byte unsigned big-endian), theo sau là đúng số byte UTF-8 đó. Độ dài hợp lệ từ 1 đến 65.536, không tính header. Một lần đọc TCP có thể chỉ chứa một phần header/body hoặc chứa nhiều frame liên tiếp. Ví dụ, body PING dưới đây dài 35 byte nếu viết liền như trong fixture (hãy dùng độ dài chuỗi đã serialize khi gửi).
 
 ```json
-{"id":1,"type":"HELLO","payload":{}}
+{"id":1,"type":"PING","payload":{}}
 ```
 
 Body là một object JSON, độ sâu tối đa 16 tính cả object ngoài cùng. Byte cuối phải kết thúc object. Byte NUL, UTF-8 hỏng, dữ liệu thừa hoặc trường bắt buộc sai kiểu làm hỏng frame. Với key trùng, json-c lấy giá trị cuối.
@@ -18,12 +18,12 @@ Body là một object JSON, độ sâu tối đa 16 tính cả object ngoài cù
 
 | Request | Trường payload |
 |---|---|
-| HELLO, PING, LOGOUT | Không có. HELLO trả `serverTimeMs` |
+| PING, LOGOUT | Không có |
 | RESUME | token. Trả `me`, không trả lại token. Chỉ native desktop gửi |
 | REGISTER | email, password, name, avatar. Trả `userId` |
 | LOGIN | email, password. Trả token, me |
 | PROFILE_GET / PROFILE_UPDATE | userId tùy chọn / name, avatar (userId nếu có phải là chính mình) |
-| LOBBY_GET, FRIEND_LIST, LEADERBOARD_GET | Không có |
+| FRIEND_LIST, LEADERBOARD_GET | Không có |
 | FRIEND_REQUEST / FRIEND_REPLY | tag / requestId, accept |
 | ROOM_CREATE, ROOM_MODE | mode |
 | ROOM_JOIN / ROOM_BOT / ROOM_KICK | code / seat, level / seat |
@@ -35,7 +35,7 @@ Body là một object JSON, độ sâu tối đa 16 tính cả object ngoài cù
 | SAY_UNO, MATCH_LEAVE | matchId |
 | DRAFT_PICK / CHAT | matchId, draftTurn, index / matchId, chatId |
 
-Response dùng `OK` với object kết quả, hoặc `ERROR` với `{"code":"…","message":"…"}` (luôn đủ hai trường). Server push dùng FRIEND_STATE, INVITE, PARTY_STATE, QUEUE_STATE, ROOM_STATE, GAME_STATE, GAME_CHAT, MATCH_RESULT, PROFILE_STATE hoặc SERVER_SHUTDOWN. LOBBY_STATE được dành sẵn nhưng server hiện chưa phát; lobby lấy bằng LOBBY_GET và FRIEND_STATE. Client so sánh revision theo từng entity để bỏ snapshot cũ.
+Response dùng `OK` với object kết quả, hoặc `ERROR` với `{"code":"…","message":"…"}` (luôn đủ hai trường). Server push dùng FRIEND_STATE, INVITE, PARTY_STATE, QUEUE_STATE, ROOM_STATE, GAME_STATE, GAME_CHAT, MATCH_RESULT, PROFILE_STATE hoặc SERVER_SHUTDOWN. LOBBY_STATE được dành sẵn nhưng server hiện chưa phát; sảnh lấy dữ liệu bằng FRIEND_LIST và LEADERBOARD_GET, sau đó cập nhật bạn bè qua FRIEND_STATE. Client so sánh revision theo từng entity để bỏ snapshot cũ.
 
 Mã lỗi gồm BAD_REQUEST, UNAUTHENTICATED, FORBIDDEN, BUSY, NOT_FOUND, ROOM_FULL, INVALID_ACTION, NOT_YOUR_TURN, STALE_TURN, STALE_REQUEST, RATE_LIMITED, STORAGE_ERROR và SERVER_FULL.
 
@@ -58,7 +58,6 @@ Mọi id người dùng là chuỗi thập phân. `me` của LOGIN và RESUME l�
 | FRIEND_STATE | `{friends:[{userId, tag, name, avatar, elo, presence, online, pending, incoming, requestId?}]}`, cũng là kết quả FRIEND_LIST. `presence` là `offline`, `idle`, `online` hoặc `in_match`; chỉ bạn đã chấp nhận mới thấy presence thật. `requestId` (bằng userId người gửi) chỉ có ở lời mời đến |
 | PROFILE_STATE | `<profile>`, push cho chính chủ sau PROFILE_UPDATE. PROFILE_GET và PROFILE_UPDATE trả `{profile}` |
 | LEADERBOARD_GET | Trả `{entries:[{userId, tag, name, avatar, elo, rank}]}`, tối đa 20, ELO giảm dần |
-| LOBBY_GET | Trả `{friends, leaderboard}` cùng dạng FRIEND_STATE và `entries` |
 | MATCH_RESULT | `{matchId, mode, ranked, winnerSeat, winnerTeam, durationMs, players}`; mỗi player có `eloBefore` và `eloAfter` |
 
 `<profile>` là `{userId, tag, name, avatar, elo, rank, stats, badges, modes, history}`. `rank` là `bronze`, `silver`, `gold` hoặc `diamond`. `stats` gồm `matches, wins, teamWins, plus4, unoCalls, streak, bestStreak, peakElo`. `badges` là mảng key (`first-win`, `win-100`, `streak-10`, `plus4`, `uno-master`, `team`, `matches-500`, `diamond`). `modes` là `[{key, matches, wins}]` cho 4 mode. `history` là tối đa 20 trận mới nhất `{matchId, mode, won, delta, when}`, `when` tính bằng epoch ms. Profile chỉ chứa thông tin công khai, nên ai đăng nhập cũng xem được.

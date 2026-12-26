@@ -22,23 +22,23 @@
       }
     });
 
-    function sendHello() {
+    function sendPing() {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.uno) {
-        statusEl.textContent = 'Sending HELLO...';
+        statusEl.textContent = 'Sending PING...';
         window.webkit.messageHandlers.uno.postMessage(JSON.stringify({
           id: 1,
-          type: 'HELLO',
+          type: 'PING',
           payload: {}
         }));
       } else {
-        setTimeout(sendHello, 50);
+        setTimeout(sendPing, 50);
       }
     }
 
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', sendHello);
+      document.addEventListener('DOMContentLoaded', sendPing);
     } else {
-      sendHello();
+      sendPing();
     }
   </script>
 </body>

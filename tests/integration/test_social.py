@@ -281,9 +281,8 @@ class TestSocial(unittest.TestCase):
                     profile = assert_ok(self, fresh.request("PROFILE_GET", {}))["profile"]
                     self.assertEqual(profile["avatar"], NEW_AVATAR)
                     self.assertEqual(profile["name"], alice.me["name"])
-                    lobby = assert_ok(self, fresh.request("LOBBY_GET", {}))
-                    self.assertEqual(lobby["friends"], listed["friends"])
-                    self.assertEqual(len(lobby["leaderboard"]), 2)
+                    board = assert_ok(self, fresh.request("LEADERBOARD_GET", {}))
+                    self.assertEqual(len(board["entries"]), 2)
                 finally:
                     fresh.close()
         finally:

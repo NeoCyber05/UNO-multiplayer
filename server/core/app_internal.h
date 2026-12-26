@@ -33,7 +33,7 @@ Status appOnFrame(const Envelope *envelope, void *context);
 /**
  * @brief Gửi phản hồi OK và trả lỗi gửi cho nơi gọi.
  *
- * HELLO và PING cần biết lỗi gửi để vòng đọc đóng socket hỏng ngay.
+ * PING cần biết lỗi gửi để vòng đọc đóng socket hỏng ngay.
  *
  * @param[in] app     Máy chủ.
  * @param[in] conn    Kết nối nhận phản hồi.

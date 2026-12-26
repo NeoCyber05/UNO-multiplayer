@@ -15,18 +15,18 @@ static void testBridgeDispatchValidation(void) {
     const char *badJson = "{\"id\":";
     assert(bridgeDispatch(NULL, badJson, strlen(badJson), &jsId) == BAD_REQUEST);
 
-    const char *zeroId = "{\"id\": 0, \"type\": \"HELLO\", \"payload\": {}}";
+    const char *zeroId = "{\"id\": 0, \"type\": \"PING\", \"payload\": {}}";
     assert(bridgeDispatch(NULL, zeroId, strlen(zeroId), &jsId) == BAD_REQUEST);
 
     const char *emptyType = "{\"id\": 1, \"type\": \"\", \"payload\": {}}";
     assert(bridgeDispatch(NULL, emptyType, strlen(emptyType), &jsId) == BAD_REQUEST);
 
-    const char *noPayload = "{\"id\": 1, \"type\": \"HELLO\"}";
+    const char *noPayload = "{\"id\": 1, \"type\": \"PING\"}";
     assert(bridgeDispatch(NULL, noPayload, strlen(noPayload), &jsId) == BAD_REQUEST);
 
     /* Disconnected (client == NULL) returns BUSY with parsed jsId. */
-    const char *hello = "{\"id\": 9, \"type\": \"HELLO\", \"payload\": {}}";
-    assert(bridgeDispatch(NULL, hello, strlen(hello), &jsId) == BUSY);
+    const char *ping = "{\"id\": 9, \"type\": \"PING\", \"payload\": {}}";
+    assert(bridgeDispatch(NULL, ping, strlen(ping), &jsId) == BUSY);
     assert(jsId == 9);
 
     /* SPIKE_DONE works without a TCP client. */
@@ -61,8 +61,8 @@ static void testDispatchForwardsIdAndReportsDisconnect(void) {
     bridgeSetDisconnectCallback(countDisconnect, NULL);
     g_disconnect_reports = 0;
 
-    const char *hello = "{\"id\": 8, \"type\": \"HELLO\", \"payload\": {}}";
-    assert(bridgeDispatch(client, hello, strlen(hello), &jsId) != OK);
+    const char *ping = "{\"id\": 8, \"type\": \"PING\", \"payload\": {}}";
+    assert(bridgeDispatch(client, ping, strlen(ping), &jsId) != OK);
     assert(jsId == 8);
     assert(g_disconnect_reports == 1);
 

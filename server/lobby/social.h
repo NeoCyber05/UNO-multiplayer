@@ -40,7 +40,7 @@ bool socialParseTag(const char *tag, UserId *outUserId);
  * @param[in] app      Máy chủ đang chạy.
  * @param[in] conn     Kết nối gửi lệnh.
  * @param[in] me       Tài khoản đã xác thực bởi appOnFrame.
- * @param[in] envelope Lệnh FRIEND_*, PROFILE_*, LEADERBOARD_GET hoặc LOBBY_GET.
+ * @param[in] envelope Lệnh FRIEND_*, PROFILE_* hoặc LEADERBOARD_GET.
  * @return OK. Lỗi của lệnh được gửi cho client qua ERROR.
  */
 Status socialHandle(App *app, ConnId conn, UserId me, const Envelope *envelope);

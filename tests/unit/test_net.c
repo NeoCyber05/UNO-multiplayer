@@ -55,7 +55,7 @@ static void testPartialWriteAndFlush(void) {
     bigString[sizeof(bigString) - 1] = '\0';
     json_object_object_add(payload, "bulk", json_object_new_string(bigString));
 
-    Envelope envelope = {42, "HELLO", payload};
+    Envelope envelope = {42, "PLAY", payload};
     assert(connQueue(&connection, &envelope) == OK);
     json_object_put(payload);
 
@@ -113,7 +113,7 @@ static void testPartialWriteAndFlush(void) {
     assert(frameFeed(&reader, receiveBuffer, totalReceived, onFrameReceived, &receiver) == OK);
     assert(receiver.count == 1);
     assert(receiver.lastId == 42);
-    assert(strcmp(receiver.lastType, "HELLO") == 0);
+    assert(strcmp(receiver.lastType, "PLAY") == 0);
 
     connClose(&connection);
     close(socketPair[1]);
@@ -138,7 +138,7 @@ static void testFragmentedRead(void) {
 
     struct json_object *secondPayload = json_object_new_object();
     json_object_object_add(secondPayload, "val", json_object_new_int(99));
-    Envelope secondEnvelope = {2, "HELLO", secondPayload};
+    Envelope secondEnvelope = {2, "PLAY", secondPayload};
     uint8_t secondFrame[256];
     size_t secondLength = 0;
     assert(frameEncode(&secondEnvelope, secondFrame, sizeof(secondFrame), &secondLength) == OK);
@@ -170,7 +170,7 @@ static void testFragmentedRead(void) {
 
     assert(receiver.count == 2);
     assert(receiver.lastId == 2);
-    assert(strcmp(receiver.lastType, "HELLO") == 0);
+    assert(strcmp(receiver.lastType, "PLAY") == 0);
 
     connClose(&connection);
     close(socketPair[1]);

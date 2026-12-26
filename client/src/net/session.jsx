@@ -20,18 +20,8 @@ export function SessionProvider({ children }) {
       }
     }));
     bridge.start();
-    let disposed = false;
-    if (bridge.available()) {
-      bridge.request('HELLO').then(() => {
-        if (!disposed) receive('CONNECTION_STATE', { status: 'connected' });
-      }).catch(() => {
-        if (!disposed) receive('CONNECTION_STATE', { status: 'disconnected' });
-      });
-    } else {
-      receive('CONNECTION_STATE', { status: 'unavailable' });
-    }
+    if (!bridge.available()) receive('CONNECTION_STATE', { status: 'unavailable' });
     return () => {
-      disposed = true;
       unsubscribe.forEach((stop) => stop());
       bridge.stop();
     };
