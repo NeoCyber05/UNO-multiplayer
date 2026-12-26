@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/logo.svg" width="180" alt="Logo UNO Online">
+  <img src="docs/logo.svg" width="240" alt="Logo UNO Online">
 </p>
 
 <h1 align="center">UNO Online</h1>
