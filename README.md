@@ -65,5 +65,4 @@ make integration               # integration test qua TCP
 
 ## Tài liệu
 
-- [Giao thức](docs/protocol.md)
 - [Chạy demo trên Ubuntu](docs/ubuntu-demo.md)
