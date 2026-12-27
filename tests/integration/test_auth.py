@@ -19,6 +19,21 @@ def is_error(resp, expected_code):
     return False
 
 class TestAuth(unittest.TestCase):
+    def test_log_shows_activity_without_secrets(self):
+        with ServerProcess(extra_args=["--log"]) as server:
+            client = WireClient("127.0.0.1", server.port)
+            client.request("REGISTER", {"email": "log@example.com", "password": "Secret-Pass1",
+                                        "name": "Logger", "avatar": "fox"})
+            login = client.request("LOGIN", {"email": "log@example.com",
+                                             "password": "Secret-Pass1"})
+            client.close()
+            server.proc.terminate()
+            log = server.proc.stdout.read()
+        for text in ("[CONN ] #0", "[RECV ] #0 LOGIN", "[SEND ] #0 OK", "[AUTH ] #0"):
+            self.assertIn(text, log)
+        self.assertNotIn("Secret-Pass1", log)
+        self.assertNotIn(login["payload"]["token"], log)
+
     def test_register_and_login_flow(self):
         with ServerProcess() as server:
             with WireClient("127.0.0.1", server.port) as client:

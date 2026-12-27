@@ -105,9 +105,9 @@ static void checkDraftAndResult(Matches *matches, RoomStart room, Capture *messa
     MatchId matchId;
     uint64_t nowMs = 800000;
     assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
-    matchesTick(matches, nowMs + 699);
+    matchesTick(matches, nowMs + 999);
     assert(number(messages->views[2], "draftTurn") == 0);
-    nowMs += 700;
+    nowMs += 1000;
     matchesTick(matches, nowMs);
     assert(number(messages->views[2], "draftTurn") == 1);
 
@@ -165,7 +165,7 @@ static void checkDraftAndResult(Matches *matches, RoomStart room, Capture *messa
             }
             assert(sendPayload(matches, 2, type, (const MatchId *)&matchId, payload, nowMs) == OK);
         }
-        nowMs += 700;
+        nowMs += 2500;
         matchesTick(matches, nowMs);
     }
     assert(messages->results == 1 && messages->finished == finishedBefore + 1);
@@ -260,7 +260,7 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
             playClassicTurn(matches, messages, room.players[turn].userId, (const MatchId *)&matchId,
                             nowMs);
         }
-        nowMs += 700;
+        nowMs += 3000;
         matchesTick(matches, nowMs);
     }
     assert(messages->results > resultsBefore && messages->finished == finishedBefore + 1);
@@ -287,6 +287,50 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
         assert(after.peakElo ==
                (expected > before[seat].peakElo ? expected : before[seat].peakElo));
     }
+}
+
+/* Bot dễ, thường, khó chờ 3,5, 3 và 2,5 giây. Bước tiếp theo trong cùng lượt chỉ chờ 1 giây. */
+static void testBotDelayByLevel(Matches *matches, RoomStart room, Capture *messages) {
+    static const uint64_t DELAYS[] = {3500, 3000, 2500};
+    room.mode = CLASSIC;
+    room.ranked = false;
+    for (Seat seat = 1; seat < 4; seat++) {
+        room.players[seat].userId = 0;
+        room.players[seat].isBot = true;
+        room.players[seat].botLevel = (BotLevel)(seat - 1);
+    }
+    matchesSetSeed(matches, 7);
+    MatchId matchId;
+    uint64_t nowMs = 2000000;
+    assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
+
+    int resultsBefore = messages->results;
+    int lastBotTurn = 0;
+    bool seen[3] = {false};
+    bool sawFollowUp = false;
+    for (int step = 0; step < 2000 && messages->results == resultsBefore; step++) {
+        int turn = number(messages->views[1], "turn");
+        int turnNo = number(messages->views[1], "turnNo");
+        if (turn == 0) {
+            bool canPass = json_object_get_boolean(field(messages->views[1], "canPass"));
+            assert(send(matches, 1, canPass ? "PASS" : "DRAW", (const MatchId *)&matchId, turnNo,
+                        nowMs) == OK);
+            continue;
+        }
+        bool followUp = turnNo == lastBotTurn;
+        uint64_t waitMs = followUp ? 1000 : DELAYS[turn - 1];
+        int revision = number(messages->views[1], "revision");
+        matchesTick(matches, nowMs + waitMs - 1);
+        assert(number(messages->views[1], "revision") == revision);
+        nowMs += waitMs;
+        matchesTick(matches, nowMs);
+        assert(number(messages->views[1], "revision") > revision);
+        lastBotTurn = turnNo;
+        seen[turn - 1] = true;
+        sawFollowUp = sawFollowUp || followUp;
+    }
+    assert(messages->results == resultsBefore + 1);
+    assert(seen[EASY] && seen[NORMAL] && seen[HARD] && sawFollowUp);
 }
 
 int main(void) {
@@ -369,6 +413,7 @@ int main(void) {
     sqlite3_finalize(query);
     testRankedRoomWithBotRejected(matches, db, room);
     testRankedFinishAppliesElo(matches, store, room, &messages);
+    testBotDelayByLevel(matches, room, &messages);
 
     for (UserId userId = 1; userId <= 4; userId++)
         json_object_put(messages.views[userId]);

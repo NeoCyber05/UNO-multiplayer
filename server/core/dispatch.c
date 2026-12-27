@@ -1,4 +1,5 @@
 #include "app_internal.h"
+#include "log.h"
 #include "server/auth/accounts.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
@@ -82,6 +83,12 @@ Status appOnFrame(const Envelope *envelope, void *context) {
     slot->lastFrameMs = nowMs;
 
     CommandGroup group = commandGroup(envelope->type);
+    /* PING đến đều đặn nên không in để khỏi che các bản tin khác. */
+    if (group != COMMAND_PING) {
+        /* Không in nguyên chuỗi lạ do client gửi ra terminal. */
+        logLine("RECV", "#%u %s id=%d", conn.slot,
+                group == COMMAND_UNKNOWN ? "(lệnh lạ)" : envelope->type, (int)envelope->id);
+    }
     switch (group) {
         case COMMAND_PING: return appSendOk(app, conn, envelope->id, NULL);
         case COMMAND_ACCOUNT: return accountsHandle(app, conn, envelope);

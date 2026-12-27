@@ -4,16 +4,23 @@
 #include "server/game/bot.h"
 #include "server/game/profile.h"
 #include "server/app.h"
+#include "server/core/log.h"
+#include "server/lobby/social.h"
 #include "server/storage/store.h"
 
+#include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum {
     MAX_MATCHES = 16,
     TURN_MS = 20000,
-    BOT_DELAY_MS = 700
+    BOT_STEP_MS = 1000 /* Chọn bài Draft và các bước tiếp theo trong cùng một lượt. */
 };
+
+/* Thời gian bot chờ trước khi đánh, tính từ đầu lượt. Hiệu ứng lá chức năng ở client dài 2,4 giây
+ * nên mọi mức đều chờ lâu hơn để hiệu ứng của lượt trước kịp kết thúc. */
+static const uint64_t BOT_TURN_MS[] = {[EASY] = 3500, [NORMAL] = 3000, [HARD] = 2500};
 
 /*
  * Khi SQLite lỗi: nước đi chỉ được công bố sau khi lưu xong, nên lưu lỗi thì ván giữ nguyên
@@ -124,9 +131,13 @@ static void broadcast(Matches *matches, const Match *match, const char *type,
     }
 }
 
+static uint64_t botTurnDelay(const Game *game) {
+    return game->phase == DRAFTING ? BOT_STEP_MS : BOT_TURN_MS[game->players[game->turn].botLevel];
+}
+
 static void scheduleTurn(Match *match, uint64_t nowMs) {
     match->deadline = nowMs + TURN_MS;
-    match->botAt = nowMs + BOT_DELAY_MS;
+    match->botAt = nowMs + botTurnDelay(&match->game);
     /* Chỉ tính thời lượng trận từ lượt đánh đầu tiên, sau giai đoạn chọn bài. */
     if (match->game.phase == PLAYING && !match->played) {
         match->played = true;
@@ -218,6 +229,21 @@ static Status persistMatchAbort(Store *store, const Match *match) {
                        match->result.durationMs);
 }
 
+static void logResult(const Match *match, const ProfileDelta deltas[PROFILE_SEAT_COUNT]) {
+    logLine("MATCH", "kết thúc %s, ghế thắng %d", match->result.matchId, match->result.winnerSeat);
+    for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
+        const PlayerResult *player = &match->result.players[seat];
+        if (!player->userId) continue;
+        logLine("ELO", "UNO#%" PRIu64 " %d -> %d", player->userId, player->eloBefore,
+                player->eloAfter);
+        if (!deltas[seat].unlocked) continue;
+        json_object *badges = socialBadgesJson(deltas[seat].unlocked);
+        logLine("BADGE", "UNO#%" PRIu64 " mở khóa %s", player->userId,
+                json_object_to_json_string(badges));
+        json_object_put(badges);
+    }
+}
+
 /**
  * @brief Lưu kết quả trận rồi báo cho người chơi.
  * @return OK, hoặc lỗi lưu. Khi lỗi, trận vẫn ở trạng thái finishing để tickMatch lưu lại.
@@ -232,6 +258,7 @@ static Status finishMatch(Matches *matches, Match *match, uint64_t nowMs) {
         ProfileDelta deltas[PROFILE_SEAT_COUNT];
         status = profileCompute(matches->store, &match->result, deltas);
         if (status == OK) status = storeFinalize(matches->store, &match->result, deltas);
+        if (status == OK) logResult(match, deltas);
     }
     if (status != OK) return status;
 
@@ -298,10 +325,15 @@ static void runDueAction(Matches *matches, Match *match, bool expired, uint64_t 
         }
         if (status == OK) status = gameApply(&candidate, turn, &intent, &events);
     }
-    /* Lưu lỗi thì giữ botRng cũ để lần thử lại chọn đúng nước đi như trước. */
-    if (status == OK && applyEvents(matches, match, &candidate, &events, nowMs) == OK) {
+    if (status != OK) return;
+    /* Nếu nước đi làm đổi lượt, scheduleTurn trong applyEvents sẽ đặt lại botAt. */
+    uint64_t previousBotAt = match->botAt;
+    match->botAt = nowMs + BOT_STEP_MS;
+    if (applyEvents(matches, match, &candidate, &events, nowMs) == OK) {
         match->botRng = botRng;
-        match->botAt = nowMs + BOT_DELAY_MS;
+    } else {
+        /* Lưu lỗi thì giữ botRng và botAt cũ để thử lại ngay đúng nước đi như trước. */
+        match->botAt = previousBotAt;
     }
 }
 
@@ -367,7 +399,7 @@ static Status leaveMatch(Matches *matches, Match *match, Seat seat, uint64_t now
     candidate.players[seat].botLevel = NORMAL;
     match->game = candidate;
     match->result.players[seat].left = true;
-    if (seat == candidate.turn) match->botAt = nowMs + BOT_DELAY_MS;
+    if (seat == candidate.turn) match->botAt = nowMs + botTurnDelay(&match->game);
     updatePresence(matches, match, seat, false, nowMs);
     return OK;
 }

@@ -84,3 +84,45 @@ Desktop chạy trong WSL cần WSLg (Windows 11) để hiện cửa sổ.
 
 
 Trong lúc chưa nối lại (hoặc đang `RESUME`), mọi yêu cầu từ UI bị trả ngay `ERROR` với `code:"DISCONNECTED"`; desktop không xếp hàng hay gửi lại yêu cầu cũ.
+
+## 8. Xem hoạt động của server và gói tin
+
+### Log server
+
+Thêm `--log` khi chạy server để in kết nối, bản tin đến và đi, ghép trận, ELO và huy hiệu:
+
+```bash
+build/uno-server --bind 0.0.0.0 --port 9090 --db runtime/uno.db --log
+```
+
+```
+00:42:06 [RECV ] #3 QUEUE_JOIN id=3
+00:42:06 [QUEUE] UNO#4 chờ classic, 1 người, ELO 1000
+00:42:06 [QUEUE] ghép trận classic 2d2ff893...: UNO#1, UNO#2, UNO#3, UNO#4
+00:42:14 [ELO  ] UNO#3 1000 -> 1030
+00:42:14 [BADGE] UNO#3 mở khóa [ "first-win" ]
+```
+
+`#3` là số thứ tự kết nối, `UNO#4` là tài khoản. Log không in nội dung bản tin nên không lộ mật khẩu, token hay bài. PING không được in vì đến liên tục, xem bằng Wireshark. Muốn gọn hơn thì lọc: thêm `| grep -v SEND` vào cuối lệnh.
+
+### Wireshark
+
+Cài một lần. Khi được hỏi có cho người dùng thường bắt gói tin không, chọn **Yes**. Không chạy Wireshark bằng `sudo` vì khi đó plugin không được nạp.
+
+```bash
+sudo apt install -y wireshark
+sudo dpkg-reconfigure wireshark-common
+sudo usermod -aG wireshark $USER       # đăng xuất rồi đăng nhập lại (WSL: wsl --shutdown)
+mkdir -p ~/.local/lib/wireshark/plugins
+cp tools/wireshark/uno.lua ~/.local/lib/wireshark/plugins/
+```
+
+Mở `wireshark` trên máy server, chọn giao diện `any`. Nhập bộ lọc vào thanh phía trên:
+
+| Bộ lọc | Để xem |
+|---|---|
+| `uno` | Mọi bản tin của game |
+| `uno.type == "PLAY"` | Các lượt đánh bài |
+| `uno.type == "GAME_STATE"` | Trạng thái server gửi riêng cho từng người, đối thủ chỉ có `cardCount` |
+| `uno.type == "PING"` | Heartbeat, mỗi client 5 giây một lần |
+| `tcp.port == 9090` | Cả bắt tay TCP, ACK và đóng kết nối |

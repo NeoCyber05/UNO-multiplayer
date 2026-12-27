@@ -55,4 +55,11 @@ Status socialHandle(App *app, ConnId conn, UserId me, const Envelope *envelope);
  */
 void socialPresence(App *app, UserId user);
 
+/**
+ * @brief Đổi tập huy hiệu thành mảng khóa của giao thức.
+ * @param[in] badges Các bit BadgeBit.
+ * @return Mảng JSON mới, nơi gọi sở hữu, ví dụ ["first-win"].
+ */
+json_object *socialBadgesJson(uint32_t badges);
+
 #endif

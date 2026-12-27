@@ -1,8 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "app_internal.h"
+#include "log.h"
 #include "server/auth/accounts.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
+#include <arpa/inet.h>
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
@@ -51,6 +53,7 @@ void appCloseSlot(App *app, int slotIndex) {
     if (sessionsUser(app, conn, &userId) == OK) {
         appUserLeave(app, conn, userId);
     }
+    logLine("CONN", "#%d đóng kết nối", slotIndex);
     connClose(&slot->conn);
     slot->active = false;
     slot->generation++;
@@ -108,7 +111,10 @@ static void sweepIdleConnections(App *app, uint64_t nowMs) {
     for (int index = 0; index < APP_MAX_CONNS; index++) {
         AppConnSlot *slot = &app->slots[index];
         if (!slot->active || nowMs < slot->lastFrameMs) continue;
-        if (nowMs - slot->lastFrameMs >= limitMs) appCloseSlot(app, index);
+        if (nowMs - slot->lastFrameMs >= limitMs) {
+            logLine("CONN", "#%d im lặng quá %d ms", index, app->heartbeatMs);
+            appCloseSlot(app, index);
+        }
     }
 }
 
@@ -135,7 +141,9 @@ static int findFreeSlot(const App *app) {
 
 static void acceptClients(App *app) {
     while (1) {
-        int connectionSocket = accept(app->listenFd, NULL, NULL);
+        struct sockaddr_in peer = {0};
+        socklen_t peerLength = sizeof peer;
+        int connectionSocket = accept(app->listenFd, (struct sockaddr *)&peer, &peerLength);
         if (connectionSocket < 0) {
             if (errno == EINTR) continue;
             /* EAGAIN báo hàng chờ đã cạn. Lỗi khác cũng kết thúc đợt nhận này. */
@@ -143,6 +151,7 @@ static void acceptClients(App *app) {
         }
         int slotIndex = findFreeSlot(app);
         if (slotIndex < 0) {
+            logLine("CONN", "từ chối %s: hết chỗ", inet_ntoa(peer.sin_addr));
             (void)appRejectConnection(connectionSocket);
             continue;
         }
@@ -156,6 +165,8 @@ static void acceptClients(App *app) {
         slot->generation++;
         /* Cho socket mới đủ một khoảng heartbeat để gửi frame đầu tiên. */
         slot->lastFrameMs = appNowMs();
+        logLine("CONN", "#%d kết nối từ %s:%u", slotIndex, inet_ntoa(peer.sin_addr),
+                (unsigned)ntohs(peer.sin_port));
     }
 }
 

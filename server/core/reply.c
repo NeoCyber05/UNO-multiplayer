@@ -1,4 +1,7 @@
 #include "app_internal.h"
+#include "json_util.h"
+#include "log.h"
+#include <string.h>
 #include "server/auth/accounts.h"
 
 static const char *statusMessage(Status status) {
@@ -32,6 +35,13 @@ AppConnSlot *appLiveSlot(App *app, ConnId conn) {
 static Status sendEnvelope(AppConnSlot *slot, const Envelope *envelope) {
     Status queued = connQueue(&slot->conn, envelope);
     if (queued != OK) return queued;
+    if (strcmp(envelope->type, "ERROR") == 0) {
+        const char *code = jsonStringField(envelope->payload, "code");
+        logLine("SEND", "#%u ERROR id=%d %s", slot->conn.slot, (int)envelope->id, code ? code : "");
+    } else if (envelope->id != 0 || strcmp(envelope->type, "OK") != 0) {
+        /* Desktop gửi PING với id 0 nên OK mang id 0 cũng không in. */
+        logLine("SEND", "#%u %s id=%d", slot->conn.slot, envelope->type, (int)envelope->id);
+    }
     return connFlush(&slot->conn);
 }
 

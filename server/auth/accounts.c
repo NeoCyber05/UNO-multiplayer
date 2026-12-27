@@ -1,12 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 #include "accounts_internal.h"
 #include "server/core/json_util.h"
+#include "server/core/log.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
 #include "server/lobby/rooms.h"
 #include "server/lobby/social.h"
 #include "server/storage/store.h"
 #include <crypt.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -140,6 +142,7 @@ static void handleLogin(App *app, ConnId conn, const Envelope *envelope) {
     json_object_object_add(reply, "token", json_object_new_string(token));
     json_object_object_add(reply, "me", meJson(account.id, &account));
     replyPayload(app, conn, envelope->id, reply);
+    logLine("AUTH", "#%u đăng nhập UNO#%" PRIu64 " (%s)", conn.slot, account.id, account.name);
     syncAfterLogin(app, account.id);
 }
 
@@ -169,6 +172,7 @@ static void handleResume(App *app, ConnId conn, const Envelope *envelope) {
     json_object *reply = json_object_new_object();
     json_object_object_add(reply, "me", meJson(userId, &account));
     replyPayload(app, conn, envelope->id, reply);
+    logLine("AUTH", "#%u khôi phục phiên UNO#%" PRIu64 " (%s)", conn.slot, userId, account.name);
     syncAfterLogin(app, userId);
 }
 

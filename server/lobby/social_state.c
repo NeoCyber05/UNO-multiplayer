@@ -124,7 +124,7 @@ static json_object *statsJson(const ProfileStats *stats) {
     return object;
 }
 
-static json_object *badgesJson(uint32_t badges) {
+json_object *socialBadgesJson(uint32_t badges) {
     json_object *keys = json_object_new_array();
     size_t badgeCount = sizeof BADGE_KEYS / sizeof BADGE_KEYS[0];
     for (size_t index = 0; index < badgeCount; index++) {
@@ -175,7 +175,7 @@ static json_object *profileJson(const Profile *profile) {
     json_object_object_add(object, "rank",
                            json_object_new_string(ratingRankKey(ratingRank(profile->elo))));
     json_object_object_add(object, "stats", statsJson(&profile->stats));
-    json_object_object_add(object, "badges", badgesJson(profile->badges));
+    json_object_object_add(object, "badges", socialBadgesJson(profile->badges));
     json_object_object_add(object, "modes", modesJson(profile));
     json_object_object_add(object, "history", historyJson(profile));
     return object;

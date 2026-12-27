@@ -3,9 +3,11 @@
 #include "server/lobby/social.h"
 #include "server/auth/accounts.h"
 #include "server/core/json_util.h"
+#include "server/core/log.h"
 #include "server/game/match.h"
 #include "server/lobby/rooms.h"
 #include "server/storage/store.h"
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -119,6 +121,8 @@ static void tryStart(App *app, Mode mode, uint64_t nowMs) {
             modeQueue->retryAtMs = nowMs + QUEUE_RETRY_MS;
             break;
         }
+        logLine("QUEUE", "ghép trận %s %s: UNO#%" PRIu64 ", UNO#%" PRIu64 ", UNO#%" PRIu64
+                ", UNO#%" PRIu64, MODE_NAMES[mode], matchId, seats[0], seats[1], seats[2], seats[3]);
         queueTake(app->queue, mode, picked, pickedCount);
         notifyInactive(app, mode, seats, QUEUE_MATCH_SEATS, matchId);
         started = true;
@@ -236,6 +240,8 @@ static void handleJoin(App *app, ConnId conn, const Envelope *envelope, UserId u
         appReplyStatus(app, conn, envelope->id, status);
         return;
     }
+    logLine("QUEUE", "UNO#%" PRIu64 " chờ %s, %zu người, ELO %d", user, MODE_NAMES[mode],
+            entry.count, entry.elo);
     /* Client phải thấy active:true trước thông báo ghép trận có revision cao hơn. */
     json_object *state = activeStateJson(app, mode, entry.count);
     json_object *reply = json_object_new_object();
