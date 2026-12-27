@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 enum {
     DEFAULT_PORT = 9090,
@@ -35,10 +36,12 @@ static DesktopOptions parseArgs(int argc, char *argv[]) {
     return options;
 }
 
-static void onLoadChanged(WebKitWebView *webView, WebKitLoadEvent event, gpointer data) {
-    (void)webView;
-    (void)data;
-    if (event == WEBKIT_LOAD_FINISHED) connectionReplayStatus();
+/* Trên WSL, Mesa mặc định vẽ bằng CPU nên hoạt ảnh rất giật. Biến do người dùng đặt được giữ nguyên. */
+static void preferWslGpu(void) {
+    if (access("/dev/dxg", F_OK) != 0) return;
+    setenv("GALLIUM_DRIVER", "d3d12", 0);
+    /* d3d12 vẽ sai góc bo và nét cong, nên GPU chỉ ghép và di chuyển các lớp hình đã vẽ sẵn. */
+    setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
 }
 
 static void requestQuit(void) {
@@ -74,7 +77,6 @@ static GtkWidget *createWindow(WebKitWebView **outView) {
 
     GtkWidget *viewWidget = webkit_web_view_new();
     WebKitWebView *webView = WEBKIT_WEB_VIEW(viewWidget);
-    g_signal_connect(webView, "load-changed", G_CALLBACK(onLoadChanged), NULL);
     gtk_container_add(GTK_CONTAINER(window), viewWidget);
     *outView = webView;
     return window;
@@ -90,6 +92,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
+    preferWslGpu();
     gtk_init(&argc, &argv);
 
     WebKitWebView *webView;

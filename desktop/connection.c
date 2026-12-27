@@ -285,6 +285,12 @@ static void onBridgeDisconnect(void *context) {
     handleDisconnect("send failed");
 }
 
+/* Sự kiện phát trước khi giao diện lắng nghe sẽ mất, nên gửi lại trạng thái gần nhất. */
+static void onBridgeReady(void *context) {
+    (void)context;
+    if (gLastStatus) emitStatus(gLastStatus);
+}
+
 Status connectionPrepare(const char *host, uint16_t port) {
     gHost = host;
     gPort = port;
@@ -297,16 +303,13 @@ Status connectionStart(WebKitWebView *webView) {
 
     gWebView = webView;
     bridgeSetDisconnectCallback(onBridgeDisconnect, NULL);
+    bridgeSetReadyCallback(onBridgeReady, NULL);
 
     /* Máy chủ chưa mở thì vẫn hiển thị cửa sổ và thử kết nối lại. */
     emitStatus("connecting");
     startConnectAttempt();
     gPingTimerId = g_timeout_add(PING_INTERVAL_MS, onHeartbeat, NULL);
     return OK;
-}
-
-void connectionReplayStatus(void) {
-    if (gLastStatus) emitStatus(gLastStatus);
 }
 
 void connectionBeginShutdown(void) {

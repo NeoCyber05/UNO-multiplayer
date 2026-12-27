@@ -35,6 +35,23 @@ static void testBridgeDispatchValidation(void) {
     assert(jsId == 99);
 }
 
+static int g_ready_reports = 0;
+
+static void countReady(void *ctx) {
+    (void)ctx;
+    g_ready_reports++;
+}
+
+/* UI_READY is handled locally, so it must work before the TCP client exists. */
+static void testUiReadyReportsLocally(void) {
+    int32_t jsId = -1;
+    const char *ready = "{\"id\": 1, \"type\": \"UI_READY\", \"payload\": {}}";
+    bridgeSetReadyCallback(countReady, NULL);
+    assert(bridgeDispatch(NULL, ready, strlen(ready), &jsId) == OK);
+    assert(g_ready_reports == 1);
+    bridgeSetReadyCallback(NULL, NULL);
+}
+
 static int g_disconnect_reports = 0;
 
 static void countDisconnect(void *ctx) {
@@ -114,6 +131,7 @@ static void testBridgeEmitPreservesToken(void) {
 
 int main(void) {
     testBridgeDispatchValidation();
+    testUiReadyReportsLocally();
     testDispatchForwardsIdAndReportsDisconnect();
     testBridgeEmitPreservesToken();
     testSchemeResolvePath();

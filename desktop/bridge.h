@@ -10,11 +10,15 @@
 
 typedef void (*BridgeDoneCallback)(void *context);
 typedef void (*BridgeDisconnectCallback)(void *context);
+typedef void (*BridgeReadyCallback)(void *context);
 
 void bridgeSetAssetsDir(const char *assetsDir);
 const char *bridgeGetAssetsDir(void);
 void bridgeSetDoneCallback(BridgeDoneCallback callback, void *context);
 void bridgeSetDisconnectCallback(BridgeDisconnectCallback callback, void *context);
+
+/** @brief Đặt hàm được gọi khi giao diện gửi UI_READY, tức là đã lắng nghe sự kiện. */
+void bridgeSetReadyCallback(BridgeReadyCallback callback, void *context);
 
 Status bridgeInit(WebKitWebView *webView, Client **clientSlot);
 Status bridgeDispatch(Client *client, const char *jsonText, size_t length, int32_t *outJsId);

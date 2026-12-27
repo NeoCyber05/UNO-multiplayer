@@ -21,13 +21,6 @@ Status connectionPrepare(const char *host, uint16_t port);
 Status connectionStart(WebKitWebView *webView);
 
 /**
- * @brief Gửi lại trạng thái kết nối gần nhất cho trang vừa tải xong.
- *
- * Trang chưa tải xong thì không nhận được sự kiện, nên trạng thái được lưu để phát lại.
- */
-void connectionReplayStatus(void);
-
-/**
  * @brief Ngừng lên lịch kết nối lại và thôi mượn WebView trước khi thoát GTK.
  */
 void connectionBeginShutdown(void);

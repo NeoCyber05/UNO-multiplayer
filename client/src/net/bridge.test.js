@@ -37,6 +37,14 @@ it('resolves the matching response and rejects errors without resending', async 
   bridge.stop();
 });
 
+it('announces readiness without waiting for a reply', () => {
+  const { bridge, post } = setupBridge();
+  bridge.start();
+  bridge.announceReady();
+  expect(JSON.parse(post.mock.calls[0][0])).toMatchObject({ type: 'UI_READY', payload: {} });
+  bridge.stop();
+});
+
 it('cleans up remounts and expires pending requests', async () => {
   vi.useFakeTimers();
   const { bridge, emit } = setupBridge();

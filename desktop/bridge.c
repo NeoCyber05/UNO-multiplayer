@@ -6,6 +6,8 @@ static BridgeDoneCallback gDoneCallback = NULL;
 static void *gDoneContext = NULL;
 static BridgeDisconnectCallback gDisconnectCallback = NULL;
 static void *gDisconnectContext = NULL;
+static BridgeReadyCallback gReadyCallback = NULL;
+static void *gReadyContext = NULL;
 
 void bridgeSetDoneCallback(BridgeDoneCallback callback, void *context) {
     gDoneCallback = callback;
@@ -15,6 +17,11 @@ void bridgeSetDoneCallback(BridgeDoneCallback callback, void *context) {
 void bridgeSetDisconnectCallback(BridgeDisconnectCallback callback, void *context) {
     gDisconnectCallback = callback;
     gDisconnectContext = context;
+}
+
+void bridgeSetReadyCallback(BridgeReadyCallback callback, void *context) {
+    gReadyCallback = callback;
+    gReadyContext = context;
 }
 
 static bool clientIsBroken(const Client *client) {
@@ -63,6 +70,12 @@ Status bridgeDispatch(Client *client, const char *jsonText, size_t length, int32
         } else if (gtk_main_level() > 0) {
             gtk_main_quit();
         }
+        goto done;
+    }
+
+    /* Lệnh cục bộ, không gửi lên máy chủ và không có phản hồi. */
+    if (strcmp(request.type, "UI_READY") == 0) {
+        if (gReadyCallback) gReadyCallback(gReadyContext);
         goto done;
     }
 

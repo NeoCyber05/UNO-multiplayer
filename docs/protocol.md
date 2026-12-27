@@ -68,6 +68,8 @@ ROOM_KICK gửi cho người bị kick cùng ROOM_STATE như các ghế còn l�
 
 ## Desktop bridge
 
+Khi đã lắng nghe sự kiện, JS gửi lệnh cục bộ `UI_READY` (payload `{}`) và native phát lại `CONNECTION_STATE` gần nhất. Nhờ vậy trạng thái không bị mất nếu TCP nối xong trước khi trang tải xong. `UI_READY` không có phản hồi và không đi trên TCP.
+
 `CONNECTION_STATE` là event cục bộ do native phát cho JS, không bao giờ đi trên TCP: `{status, me?, sessionExpired?}` với `status` là `connecting`, `connected` hoặc `reconnecting`. Mất kết nối chuyển sang `reconnecting` và native tự kết nối lại với backoff 1 đến 8 giây. Nếu đang giữ token, native gửi RESUME và chỉ báo `connected` khi có kết quả: thành công kèm `me`, thất bại kèm `sessionExpired:true` (JS phải đăng nhập lại). Khi nhận `reconnecting`, JS phải bỏ room, party, queue và cả game (trận có thể đã kết thúc khi offline), rồi dựng lại chỉ từ các snapshot tới sau RESUME OK; thành viên đã mất trong lúc offline không được báo riêng. Request JS gửi khi chưa `connected` bị trả ngay `ERROR {"code":"DISCONNECTED","message":"…"}` và không được gửi lại sau. RESUME không có trong whitelist của JS; native giữ token và xóa trường `token` khỏi mọi payload chuyển cho JS.
 
 ## Ownership của API C

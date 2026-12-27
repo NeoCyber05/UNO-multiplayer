@@ -20,7 +20,9 @@ export function SessionProvider({ children }) {
       }
     }));
     bridge.start();
-    if (!bridge.available()) receive('CONNECTION_STATE', { status: 'unavailable' });
+    // Desktop replies with the current CONNECTION_STATE, which may have changed before we listened.
+    if (bridge.available()) bridge.announceReady();
+    else receive('CONNECTION_STATE', { status: 'unavailable' });
     return () => {
       unsubscribe.forEach((stop) => stop());
       bridge.stop();

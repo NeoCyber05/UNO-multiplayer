@@ -61,6 +61,9 @@ export function createBridge(target) {
       target.removeEventListener('uno:message', receive);
       for (const id of pending.keys()) settle(id, bridgeError('DISCONNECTED'));
     },
+    announceReady() {
+      handler()?.postMessage(JSON.stringify({ id: ++requestId, type: 'UI_READY', payload: {} }));
+    },
     subscribe(type, listener) {
       const listeners = subscribers.get(type) ?? new Set();
       subscribers.set(type, listeners);
