@@ -18,6 +18,8 @@ export default function App() {
   const reconnecting = connection === 'reconnecting';
   const matchId = game?.matchId;
   const mode = game?.mode;
+  // Bàn chơi trống tự báo tình trạng kết nối nên không cần thêm banner.
+  const waitingAtTable = !game && pathname.startsWith('/game/');
   const routedMatch = useRef(null);
   useEffect(() => {
     if (!userId || !matchId) {
@@ -35,12 +37,12 @@ export default function App() {
 
   return (
     <Stage>
-      {(reconnecting || (me && connection === 'disconnected')) && (
+      {!waitingAtTable && (reconnecting || (me && connection === 'disconnected')) && (
         <div className="connection-banner" role="status">
           {reconnecting ? 'Đang kết nối lại với máy chủ…' : 'Đã mất kết nối với máy chủ.'}
         </div>
       )}
-      <div inert={reconnecting ? '' : undefined}>
+      <div inert={reconnecting && !waitingAtTable ? '' : undefined}>
         <Routes>
           <Route path="/" element={me ? <Navigate to={matchId ? `/game/${mode}` : '/lobby'} replace /> : <Login />} />
           <Route path="/lobby" element={<Lobby />} />

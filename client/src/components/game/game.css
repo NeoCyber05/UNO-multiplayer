@@ -1024,4 +1024,25 @@
   .uno-burst::before, .uno-burst__ring, .uno-burst__card { display: none; }
   .uno-burst__stamp { animation: none; }
 }
-.game-wait { align-items: center; justify-content: center; }
+
+/* ---------- Chờ vào bàn, kết nối lại ---------- */
+.game-wait {
+  position: absolute;
+  inset: 107px 0 auto;
+  height: 650px; /* trùng với mặt bàn */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  text-align: center;
+}
+.game-wait__cards { display: flex; gap: 14px; }
+.game-wait__cards > div { animation: wait-hop 1.6s ease-in-out calc(var(--i) * 0.16s) infinite; }
+.game-wait__cards.is-stopped > div { animation: none; opacity: 0.55; }
+.game-wait__title { margin: 0; color: #ffdd6b; font-size: 44px; font-weight: 700; text-shadow: 0 4px 0 #3a0d18; }
+.game-wait__text { margin: 12px 0 0; color: #ffeedd; font-size: 19px; }
+@keyframes wait-hop {
+  0%, 50%, 100% { transform: none; }
+  25% { transform: translateY(-22px) rotate(-4deg); }
+}

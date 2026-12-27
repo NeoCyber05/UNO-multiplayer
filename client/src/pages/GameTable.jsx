@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { IconGear, IconSmile } from '../components/Icons.jsx';
+import UnoCard from '../components/card/UnoCard.jsx';
 import TableBackground from '../components/game/TableBackground.jsx';
 import PlayerBadge from '../components/game/PlayerBadge.jsx';
 import Fan from '../components/game/Fan.jsx';
@@ -13,7 +14,7 @@ import QuickChat from '../components/game/QuickChat.jsx';
 import MatchClock from '../components/game/MatchClock.jsx';
 import MatchMenu from '../components/game/MatchMenu.jsx';
 import DraftSelection, { DraftTray } from '../components/game/DraftSelection.jsx';
-import { MODES, SEATS } from '../game/constants';
+import { COLORS, MODES, SEATS } from '../game/constants';
 import { useSession } from '../net/session';
 import { useRemoteGame } from '../net/useRemoteGame';
 import '../components/game/game.css';
@@ -185,14 +186,37 @@ function GameScreen() {
   );
 }
 
+const WAIT_TEXT = {
+  unavailable: ['Chưa mở UNO Desktop', 'Mở UNO Desktop để chơi online.'],
+  reconnecting: ['Đang kết nối lại', 'Bạn sẽ trở lại bàn ngay khi có mạng, nếu ván chưa kết thúc.'],
+  disconnected: ['Đã mất kết nối', 'Không liên lạc được với máy chủ.'],
+};
+const WAIT_DEFAULT = ['Đang vào bàn', 'Đang chờ trạng thái trận từ máy chủ.'];
+
+function GameWait({ connection }) {
+  const [title, text] = WAIT_TEXT[connection] ?? WAIT_DEFAULT;
+  const stopped = connection === 'unavailable' || connection === 'disconnected';
+  return (
+    <div className="table">
+      <TableBackground />
+      <div className="game-wait">
+        <div className={`game-wait__cards ${stopped ? 'is-stopped' : ''}`} aria-hidden="true">
+          {COLORS.map((color, i) => (
+            <div key={color} style={{ '--i': i }}><UnoCard card={{ color, value: '1' }} width={92} /></div>
+          ))}
+        </div>
+        <div role="status">
+          <h1 className="game-wait__title display">{title}</h1>
+          <p className="game-wait__text">{text}</p>
+        </div>
+        {connection === 'connected' && <Link className="btn btn--primary" to="/lobby">Về sảnh</Link>}
+      </div>
+    </div>
+  );
+}
+
 export default function GameTable() {
   const { game, connection } = useSession();
-  if (!game) {
-    return <div className="screen game-wait">
-      <p role="status">{connection === 'unavailable'
-        ? 'Mở UNO Desktop để chơi online.' : 'Đang chờ trạng thái trận từ máy chủ.'}</p>
-      {connection === 'connected' && <Link className="btn btn--outline" to="/lobby">Về sảnh</Link>}
-    </div>;
-  }
+  if (!game) return <GameWait connection={connection} />;
   return <GameScreen key={game.matchId} />;
 }
