@@ -33,8 +33,8 @@ export default function PlayerBadge({
       <div className="pbadge__avatar" style={{ width: size, height: size }}>
         {isTurn && !drafting && <span key={turnKey} className="pbadge__timer" style={{
           '--turn-dur': `${TURN_SECONDS}s`,
-          animationDelay: `${remaining - TURN_SECONDS}s`,
-        }} />}
+          '--turn-delay': `${remaining - TURN_SECONDS}s`,
+        }}><i /><i /></span>}
         {isTurn && (
           <span className={`turn-arrow turn-arrow--${arrowSide}`} aria-hidden="true">
             <span className="turn-arrow__tag">{drafting ? 'CHỌN' : 'LƯỢT'}</span>

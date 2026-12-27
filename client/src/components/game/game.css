@@ -33,10 +33,9 @@
   top: -160px;
   width: 460px;
   height: 1000px;
-  background: linear-gradient(180deg, rgba(170, 210, 255, 0.55), rgba(170, 210, 255, 0) 70%);
-  clip-path: polygon(42% 0, 58% 0, 100% 100%, 0 100%);
-  filter: blur(22px);
-  mix-blend-mode: screen;
+  /* Bàn chơi không dùng filter vì làm khựng hình trong WebKitGTK. Mép mềm được vẽ bằng gradient. */
+  background: conic-gradient(from 164deg at 50% 0, transparent, rgba(190, 220, 255, 0.55) 11deg 21deg, transparent 32deg);
+  mask-image: linear-gradient(180deg, #000, transparent 70%);
   opacity: 0.45;
   transform-origin: top center;
 }
@@ -54,10 +53,12 @@
   height: 650px;
   margin: -325px 0 0 -560px;
   border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 43%, #91392cea, #69222bec 65%, #471525f5);
+  background: radial-gradient(ellipse at 50% 42%, #8a2b30, #5f1a29 58%, #350d1f);
   box-shadow:
-    inset 0 0 0 9px rgba(255, 196, 120, 0.4),
-    inset 0 0 0 15px rgba(90, 0, 14, 0.45),
+    inset 0 0 0 3px #ffe3a3,
+    inset 0 0 0 11px #c98a3a,
+    inset 0 0 0 13px #7a4517,
+    inset 0 0 0 19px #2c0a18,
     inset 0 26px 60px rgba(40, 0, 6, 0.45),
     0 24px 60px rgba(40, 0, 6, 0.5);
 }
@@ -131,28 +132,49 @@
   border: 3px solid #fff;
   box-shadow: 0 10px 22px rgba(60, 0, 8, 0.45);
 }
-.pbadge.is-turn .avatar--square { animation: turn-glow 1.4s ease-in-out infinite; }
-@keyframes turn-glow {
-  50% { box-shadow: 0 0 0 3px rgba(255, 225, 77, 0.6), 0 0 34px 8px rgba(255, 225, 77, 0.55); }
+/* Viền sáng và vòng giờ chỉ đổi opacity/transform để GPU tự chạy, không phải vẽ lại từng khung hình. */
+.pbadge__avatar > .avatar--square { position: relative; z-index: 1; }
+.pbadge.is-turn .pbadge__avatar::before {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 24px;
+  box-shadow: 0 0 30px 10px rgba(255, 225, 77, 0.7);
+  animation: turn-glow 1.4s ease-in-out infinite alternate;
 }
+@keyframes turn-glow { from { opacity: 0.25; } }
 
-@property --turn-p { syntax: '<number>'; inherits: false; initial-value: 1; }
-@property --turn-c { syntax: '<color>'; inherits: false; initial-value: #7dff6a; }
+/* Vòng giờ: hai nửa hình màu lần lượt xoay ra khỏi khung của mình, avatar che phần giữa. */
 .pbadge__timer {
   position: absolute;
   inset: -9px;
   border-radius: 24px;
-  padding: 5px;
-  background: conic-gradient(var(--turn-c) calc(var(--turn-p) * 1turn), rgba(0, 0, 0, 0.28) 0);
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: turn-timer var(--turn-dur) linear forwards;
+  overflow: hidden;
+  background: #3a1019;
+  color: #7dff6a;
+  animation: turn-color var(--turn-dur) var(--turn-delay) linear forwards;
 }
-@keyframes turn-timer {
-  0% { --turn-p: 1; --turn-c: #7dff6a; }
-  55% { --turn-c: #ffe14d; }
-  100% { --turn-p: 0; --turn-c: #ff3b3b; }
+.pbadge__timer i { position: absolute; inset: 0 0 0 50%; overflow: hidden; }
+.pbadge__timer i + i { inset: 0 50% 0 0; }
+.pbadge__timer i::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -50%;
+  width: 200%;
+  height: 200%;
+  background: currentColor;
+  transform-origin: 0 50%;
+  animation: turn-sweep-last var(--turn-dur) var(--turn-delay) linear forwards;
+}
+.pbadge__timer i + i::before { left: -100%; transform-origin: 100% 50%; animation-name: turn-sweep-first; }
+.pbadge__timer::after { content: ''; position: absolute; inset: 5px; border-radius: 19px; background: #3a1019; }
+@keyframes turn-sweep-first { 50%, 100% { transform: rotate(-180deg); } }
+@keyframes turn-sweep-last { 0%, 50% { transform: rotate(0deg); } 100% { transform: rotate(-180deg); } }
+@keyframes turn-color {
+  0%, 45% { color: #7dff6a; }
+  50%, 72% { color: #ffe14d; }
+  77%, 100% { color: #ff4d42; }
 }
 
 .pbadge__count {
@@ -242,7 +264,6 @@
   align-items: center;
   gap: 2px;
   pointer-events: none;
-  filter: drop-shadow(0 3px 0 rgba(120, 50, 0, 0.55)) drop-shadow(0 0 10px rgba(255, 225, 77, 0.7));
 }
 .turn-arrow--top { left: 50%; bottom: calc(100% + 14px); animation: arrow-bob-y 0.8s ease-in-out infinite alternate; }
 .turn-arrow--left { right: calc(100% + 16px); top: 50%; flex-direction: row; animation: arrow-bob-x 0.8s ease-in-out infinite alternate; }
@@ -257,6 +278,7 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   white-space: nowrap;
+  box-shadow: 0 3px 0 rgba(120, 50, 0, 0.55), 0 0 10px rgba(255, 225, 77, 0.7);
 }
 .turn-arrow__tri {
   width: 30px;
@@ -381,13 +403,14 @@
   border-radius: 50%;
   background: radial-gradient(circle, var(--cur) 0%, transparent 68%);
   opacity: 0.55;
-  filter: blur(14px);
   transition: background 0.5s;
 }
 .dir-ring {
   position: absolute;
   inset: 0;
-  color: rgba(255, 233, 200, 0.38);
+  color: color-mix(in srgb, var(--cur) 45%, #ffe9c8);
+  opacity: 0.6;
+  transition: color 0.4s ease;
 }
 .dir-ring__svg {
   width: 100%;
@@ -398,7 +421,6 @@
   stroke-width: 3;
   stroke-linecap: round;
   stroke-linejoin: round;
-  filter: drop-shadow(0 4px 0 rgba(120, 0, 10, 0.35));
 }
 .dir-ring__head { fill: currentColor; stroke-width: 2; }
 .dir-ring__flip { width: 100%; height: 100%; }
@@ -407,10 +429,10 @@
 .dir-ring.is-ccw .dir-ring__svg { transform: rotateY(180deg); }
 .dir-ring__flip.is-flipping { animation: ring-flip-flash 1.1s ease-out; }
 @keyframes ring-flip-flash {
-  0% { transform: scale(1); color: inherit; filter: none; }
-  25% { transform: scale(1.14); color: #ffd21f; filter: drop-shadow(0 0 14px rgba(255, 210, 31, 0.9)); }
-  60% { transform: scale(1.04); color: #ffd21f; filter: drop-shadow(0 0 8px rgba(255, 210, 31, 0.6)); }
-  100% { transform: scale(1); filter: none; }
+  0% { transform: scale(1); color: inherit; }
+  25% { transform: scale(1.14); color: #ffd21f; }
+  60% { transform: scale(1.04); color: #ffd21f; }
+  100% { transform: scale(1); }
 }
 
 /* ---------- Hiệu ứng lá chức năng (wild, +2, +4, đảo chiều) ---------- */
@@ -464,7 +486,6 @@
 .afx__arrow {
   position: absolute; left: -130px; top: -130px; width: 260px; height: 260px; overflow: visible;
   fill: none; stroke: #ffd21f; stroke-width: 9; stroke-linecap: round; stroke-linejoin: round;
-  filter: drop-shadow(0 0 10px rgba(255, 210, 31, 0.8));
   animation: afx-spin-cw 2.4s cubic-bezier(0.25, 0.8, 0.3, 1) forwards;
 }
 .afx__arrow .dir-ring__head { fill: #ffd21f; }
@@ -506,8 +527,18 @@
   pointer-events: none;
   transform: rotate(var(--a));
   transition: transform 0.5s cubic-bezier(0.3, 1.3, 0.5, 1);
-  /* filter on the wrapper so the clip-path'd arrow still gets an outline shadow */
-  filter: drop-shadow(0 0 2px #4a0a10) drop-shadow(0 4px 0 rgba(74, 10, 16, 0.55)) drop-shadow(0 0 14px rgba(255, 236, 150, 0.85));
+}
+/* Viền tối phía sau mũi tên vì clip-path cắt mất box-shadow. */
+.turn-pointer::before {
+  content: '';
+  position: absolute;
+  left: calc(50% + 126px);
+  top: 50%;
+  width: 57px;
+  height: 72px;
+  margin-top: -36px;
+  background: #4a0a10;
+  clip-path: polygon(0 0, 100% 50%, 0 100%, 22% 50%);
 }
 .turn-pointer__tri {
   position: absolute;
@@ -530,20 +561,20 @@
 .center__color {
   position: absolute;
   left: 50%;
-  top: 58px;
+  top: calc(100% + 14px);
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
+  gap: 7px;
+  padding: 4px 12px;
   border-radius: 999px;
-  background: rgba(50, 0, 8, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  font-size: 13px;
+  background: #3a1019;
+  border: 1px solid var(--cur);
+  font-size: 12px;
   font-weight: 800;
   white-space: nowrap;
 }
-.center__color .dot { box-shadow: 0 0 0 2px #fff, 0 0 12px var(--cur); }
+.center__color .dot { box-shadow: 0 0 0 2px #fff; }
 
 .center__piles {
   position: absolute;
@@ -589,12 +620,14 @@
 
 .discard { position: relative; width: 112px; height: 168px; }
 .discard__card { position: absolute; left: 0; top: 0; transform: rotate(var(--tilt)); }
-.discard__card.is-top { animation: card-drop 0.4s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+.discard__card.is-top { animation: card-drop 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .discard__card.is-top .uno-card {
   box-shadow: 0 0 0 4px var(--cur), 0 0 34px var(--cur), 0 10px 22px rgba(0, 0, 0, 0.4);
 }
 @keyframes card-drop {
-  from { opacity: 0; transform: translateY(120px) scale(1.35) rotate(0deg); }
+  /* Bay ra từ phía người vừa đánh */
+  from { opacity: 0; transform: translate(var(--from-x), var(--from-y)) scale(0.6) rotate(0deg); }
+  25% { opacity: 1; }
   to { opacity: 1; transform: rotate(var(--tilt)); }
 }
 
@@ -701,7 +734,9 @@
   color: #5a2a00;
   border-color: #fff;
   box-shadow: 0 3px 12px #40101c55;
+  animation: pill-in 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
+@keyframes pill-in { from { transform: scale(0.9); } }
 .turn-pill.is-mine .turn-pill__dot { background: #c1121f; }
 .pass-btn { background: #fff; color: #b3121b; border: none; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); }
 .pass-btn:hover:not(:disabled) { background: #ffe9e9; }
@@ -725,7 +760,7 @@
   border-radius: 13px;
   transform-origin: 50% 140%;
   transform: translateY(calc(var(--y) + var(--lift, 0px))) rotate(var(--r));
-  transition: transform 0.2s ease, left 0.3s ease, filter 0.2s;
+  transition: transform 0.2s ease, left 0.3s ease;
   animation: deal-in 0.32s cubic-bezier(0.2, 1, 0.4, 1) backwards;
 }
 .hand__card:disabled { cursor: default; }
@@ -739,7 +774,8 @@
 .hand__card.is-playable .uno-card {
   box-shadow: 0 0 0 3px #ffe14d, 0 0 22px rgba(255, 225, 77, 0.85), 0 12px 22px rgba(0, 0, 0, 0.35);
 }
-.hand__card.is-dim { filter: brightness(0.6) saturate(0.7); cursor: not-allowed; }
+.hand__card.is-dim { cursor: not-allowed; }
+.hand__card.is-dim .uno-card::after { content: ''; position: absolute; inset: 0; border-radius: inherit; background: rgba(20, 10, 14, 0.45); }
 .hand__card.is-drawn.is-playable { --lift: -40px; }
 @media (prefers-reduced-motion: reduce) {
   .hand__card { animation: none; }
@@ -795,10 +831,18 @@
   transform: rotate(-8deg);
 }
 .uno-btn:disabled .uno-btn__cap { filter: saturate(0.55) brightness(0.8); }
-.uno-btn.is-active { animation: uno-ready 0.9s ease-in-out infinite; }
+.uno-btn.is-active::before {
+  content: '';
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  background: rgba(255, 210, 31, 0.45);
+  z-index: -1;
+  animation: uno-ready 0.9s ease-in-out infinite alternate;
+}
 .uno-btn.is-active:active { transform: translateY(8px); box-shadow: 0 2px 0 #5e606c, 0 8px 16px rgba(0, 0, 0, 0.4); }
 @keyframes uno-ready {
-  50% { box-shadow: 0 10px 0 #5e606c, 0 0 0 14px rgba(255, 210, 31, 0.4), 0 20px 34px rgba(0, 0, 0, 0.45); }
+  from { opacity: 0; transform: scale(0.9); }
 }
 .uno-btn--img { background: none; box-shadow: none; }
 .uno-btn--img img { width: 100%; height: 100%; object-fit: contain; }

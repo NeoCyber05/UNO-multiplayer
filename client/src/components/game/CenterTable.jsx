@@ -102,9 +102,21 @@ function TurnPointer({ seat }) {
   );
 }
 
+// Nơi lá bài bay ra khi từng ghế đánh, tính từ chồng đánh
+const PLAY_FROM = { bottom: [-80, 330], left: [-560, 0], top: [-80, -330], right: [400, 0] };
+const tiltOf = (card) => (Number.parseInt(card.id.slice(1), 10) * 7) % 13 - 6;
+
 /** Khu vực giữa bàn: chồng rút, chồng đánh, vòng chiều đi, màu hiện tại. */
 export default function CenterTable({ discard, currentColor, direction, deckCount, canDraw, needsDraw, onDraw, turnSeat }) {
-  const visible = discard.slice(-4);
+  const top = discard[discard.length - 1];
+  // Lá trên cùng đổi nghĩa là người có lượt trước đó vừa đánh; giữ lá cũ nằm dưới khi lá mới bay vào
+  const last = useRef({ top, seat: turnSeat, from: 'bottom', under: null });
+  if (last.current.top.id !== top.id) {
+    last.current = { top, seat: turnSeat, from: last.current.seat ?? 'bottom', under: last.current.top };
+  }
+  if (turnSeat) last.current.seat = turnSeat;
+  const [fromX, fromY] = PLAY_FROM[last.current.from];
+  const visible = last.current.under ? [last.current.under, top] : [top];
   const colorHex = COLOR_HEX[currentColor];
 
   return (
@@ -112,11 +124,6 @@ export default function CenterTable({ discard, currentColor, direction, deckCoun
       <div className="center__glow" />
       <DirectionRing direction={direction} />
       <TurnPointer seat={turnSeat} />
-
-      <div className="center__color">
-        <span className="dot" style={{ background: colorHex, width: 12, height: 12 }} />
-        Màu: {COLOR_LABEL[currentColor]}
-      </div>
 
       <div className="center__piles">
         <button
@@ -139,15 +146,19 @@ export default function CenterTable({ discard, currentColor, direction, deckCoun
               <div
                 key={card.id}
                 className={`discard__card ${isTop ? 'is-top' : ''}`}
-                style={{ '--tilt': `${card.tilt}deg` }}
+                style={{ '--tilt': `${tiltOf(card)}deg`, '--from-x': `${fromX}px`, '--from-y': `${fromY}px` }}
               >
                 <UnoCard card={card} width={112} />
               </div>
             );
           })}
+          <div className="center__color">
+            <span className="dot" style={{ background: colorHex, width: 12, height: 12 }} />
+            {COLOR_LABEL[currentColor]}
+          </div>
         </div>
       </div>
-      <ActionFx card={discard[discard.length - 1]} color={currentColor} direction={direction} />
+      <ActionFx card={top} color={currentColor} direction={direction} />
     </div>
   );
 }
