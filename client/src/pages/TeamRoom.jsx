@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import Avatar from '../components/Avatar.jsx';
 import MenuBackground from '../components/MenuBackground.jsx';
@@ -28,7 +28,7 @@ function Room({ mode, party }) {
   const cfg = MODES[mode];
   const navigate = useNavigate();
   const { me, friends } = useSocial();
-  const { request, receive, connection } = useSession();
+  const { request, receive, connection, queue } = useSession();
   const { isInvited } = useInvites();
   const [pending, setPending] = useState(false);
   const [toast, setToast] = useState(null);
@@ -36,6 +36,11 @@ function Room({ mode, party }) {
   const teammate = mate && asPerson(mate);
   const isLeader = party.leaderId === me.id;
   const connected = connection === 'connected';
+  // Một người bấm tìm trận thì cả hai cùng sang màn chờ.
+  const searching = queue?.active === true && queue.mode === mode;
+  useEffect(() => {
+    if (searching) navigate(`/matchmaking/${mode}`);
+  }, [searching, mode, navigate]);
   const notify = (text) => setToast({ id: Date.now(), text });
   const list = friends.filter((friend) => !friend.pending)
     .sort((a, b) => Number(b.online) - Number(a.online));
@@ -48,7 +53,6 @@ function Room({ mode, party }) {
       const response = await request(type, payload);
       if (type === 'QUEUE_JOIN') {
         if (response?.queue) receive('QUEUE_STATE', response.queue);
-        navigate(`/matchmaking/${mode}`);
       } else if (type === 'INVITE_SEND') {
         notify('Đã gửi lời mời tổ đội');
       }

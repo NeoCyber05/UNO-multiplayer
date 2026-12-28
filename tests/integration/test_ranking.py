@@ -134,14 +134,18 @@ class TestRanking(unittest.TestCase):
                             client.request("QUEUE_JOIN", {"mode": "classic"})["type"], "OK")
                     wider = recv_queue_state(strong, lambda state: state.get("range") == 150,
                                              timeout=WIDEN_TIMEOUT_S)
-                    self.assertEqual(len(wider["players"]), SEAT_COUNT)
+                    # Strangers are only counted, never named, until the match starts.
+                    self.assertEqual(wider["waiting"], SEAT_COUNT)
+                    self.assertEqual([player["userId"] for player in wider["players"]],
+                                     [strong.me["userId"]])
+                    self.assertTrue(5000 <= wider["waitedMs"] < 6000, wider["waitedMs"])
                     last = others[3].request("QUEUE_JOIN", {"mode": "classic"})
                     self.assertEqual(last["type"], "OK", last)
                     for client in others:
                         state = client.recv_event("GAME_STATE", timeout=PUSH_TIMEOUT_S)["payload"]
                         ids = {player["userId"] for player in state["players"]}
                         self.assertEqual(ids, {other.me["userId"] for other in others})
-                    alone = recv_queue_state(strong, lambda state: len(state["players"]) == 1)
+                    alone = recv_queue_state(strong, lambda state: state.get("waiting") == 1)
                     self.assertIs(alone["active"], True)
                 finally:
                     close_all(clients)
@@ -208,7 +212,8 @@ class TestRanking(unittest.TestCase):
                 self.assertEqual(leader.request("QUEUE_JOIN", {"mode": "side"})["type"], "OK")
                 queued = solo.request("QUEUE_JOIN", {"mode": "side"})
                 self.assertEqual(queued["type"], "OK", queued)
-                # Solos and parties are matched apart, so the waiting party is not listed.
+                # Solos and parties are matched apart, so the waiting party is not counted.
+                self.assertEqual(queued["payload"]["queue"]["waiting"], 1)
                 ids = [player["userId"] for player in queued["payload"]["queue"]["players"]]
                 self.assertEqual(ids, [solo.me["userId"]])
                 left = partner.request("PARTY_LEAVE", {})
@@ -216,7 +221,7 @@ class TestRanking(unittest.TestCase):
                 for client in (leader, partner):
                     recv_queue_state(client, lambda state: state["active"] is False)
                 remaining = recv_queue_state(
-                    solo, lambda state: state["active"] is True and len(state["players"]) == 1)
+                    solo, lambda state: state["active"] is True and state["waiting"] == 1)
                 self.assertEqual(remaining["players"][0]["userId"], solo.me["userId"])
             finally:
                 close_all([leader, partner, solo])

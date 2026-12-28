@@ -59,7 +59,10 @@ export function sessionReducer(state, { type, payload, receivedAt }) {
       if (!payload?.members.length) return { ...state, party: null };
       return { ...state, ...noRoom, party: payload };
     case 'QUEUE_STATE':
-      return !payload || newer(state.queue, payload, 'mode') ? { ...state, queue: payload } : state;
+      if (!payload) return { ...state, queue: null };
+      // since là mốc vào hàng tính theo đồng hồ máy này, để thời gian chờ chạy tiếp giữa hai bản tin.
+      return newer(state.queue, payload, 'mode')
+        ? { ...state, queue: { ...payload, since: receivedAt - (payload.waitedMs ?? 0) } } : state;
     case 'GAME_STATE':
       if (!payload || newer(state.game, payload, 'matchId')) {
         const newMatch = payload?.matchId !== state.game?.matchId;

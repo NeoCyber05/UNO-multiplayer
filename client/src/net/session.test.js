@@ -37,6 +37,14 @@ it('uses server auth, connection, profile and queue updates', () => {
   expect(rankOf(1800).key).toBe('diamond');
 });
 
+it('counts queue waiting time from the server value', () => {
+  const session = sessionReducer(initialSession, {
+    type: 'QUEUE_STATE', payload: { mode: 'side', active: true, revision: 1, waitedMs: 7000 }, receivedAt: 10000,
+  });
+  expect(session.queue.since).toBe(3000);
+  expect(sessionReducer(session, { type: 'QUEUE_STATE', payload: null }).queue).toBeNull();
+});
+
 it('clears stale membership and game state before applying RESUME snapshots', () => {
   const me = { userId: '1' };
   const game = { matchId: 'match', revision: 3 };

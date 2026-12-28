@@ -693,8 +693,9 @@ class TestSessionLeave(unittest.TestCase):
                 stayer_id = stayer.me["userId"]
                 remaining = recv_until(
                     stayer, "QUEUE_STATE",
-                    lambda queue: queue["active"] and
-                    [player["userId"] for player in queue["players"]] == [stayer_id])
+                    lambda queue: queue["active"] and queue["waiting"] == 1)
+                self.assertEqual([player["userId"] for player in remaining["payload"]["players"]],
+                                 [stayer_id])
                 self.assertEqual(remaining["payload"]["mode"], "classic")
             finally:
                 close_all([leaver, stayer])

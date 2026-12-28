@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { IconClock } from '../Icons.jsx';
 
-const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+export const fmt = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 
 /** Đồng hồ thời gian ván đấu (góc trên trái). */
 export default function MatchClock({ mode, receivedAt, durationMs, stopped, drafting }) {

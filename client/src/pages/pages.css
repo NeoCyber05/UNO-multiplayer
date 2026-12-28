@@ -6,8 +6,7 @@
 /* Chữ nằm thẳng trên ảnh nền sáng: đổ bóng nhẹ cho dễ đọc */
 .page-head__title,
 .mm__title,
-.mm .muted,
-.mm__slot > span:not(.chip) { text-shadow: 0 1px 3px rgba(4, 12, 30, 0.7); }
+.mm .muted { text-shadow: 0 1px 3px rgba(4, 12, 30, 0.7); }
 .section-title { font-size: 12px; font-weight: 800; letter-spacing: 0.08em; color: var(--text-muted); }
 
 .link-btn { background: none; border: none; padding: 0; font-weight: 700; font-size: 13px; color: var(--blue); }
@@ -283,32 +282,39 @@
 .join-form__input { text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 0.3em; }
 
 /* ---------- Matchmaking ---------- */
-.mm { position: relative; z-index: 1; flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; }
-.radar { position: relative; width: 280px; height: 280px; display: flex; align-items: center; justify-content: center; }
-.radar__ring { position: absolute; border-radius: 50%; border: 1.5px solid rgba(255, 201, 74, 0.22); }
-.radar__wave {
-  position: absolute;
-  inset: 90px;
-  border-radius: 50%;
-  border: 2px solid var(--yellow);
-  animation: wave 2.4s ease-out infinite;
+.mm { position: relative; z-index: 1; flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; padding-bottom: 40px; }
+.mm p { margin: 0; }
+.mm__title { margin: 0; font-size: 30px; font-weight: 600; }
+.mm__versus { display: grid; grid-template-columns: 400px 216px 400px; align-items: center; gap: 36px; }
+.mm__side,
+.mm__clock { background: var(--surface); box-shadow: 0 8px 0 #c7d7e3, 0 20px 40px #10305a33; }
+.mm__side {
+  --side: var(--green);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 22px 20px 20px;
+  border: 2px solid #fff;
+  border-radius: 24px;
 }
-@keyframes wave { to { inset: -30px; opacity: 0; } }
-.radar__sweep {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(from 0deg, rgba(255, 201, 74, 0.35), transparent 70deg);
-  animation: spin 2.2s linear infinite;
-}
-.radar__me { position: relative; box-shadow: 0 0 0 8px var(--bg), 0 0 0 11px var(--yellow); }
-.mm__title { font-size: 26px; font-weight: 600; }
-.mm__clock { display: flex; align-items: center; gap: 8px; color: var(--yellow); font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.mm__slots { display: flex; gap: 22px; }
-.mm__slot { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 96px; font-size: 12px; font-weight: 700; color: var(--text-faint); }
-.mm__slot .avatar--empty { animation: wait-pulse 1.4s ease-in-out infinite; }
-.mm__slot.is-found { color: var(--text); }
-.mm__slot.is-found .avatar { box-shadow: 0 0 0 3px var(--green); animation: pop-in 0.4s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+.mm__side--rival { --side: var(--red); }
+.mm__side h2 { margin: 0; font-size: 15px; font-weight: 800; color: var(--side); }
+.mm__people { display: flex; gap: 12px; }
+.mm__person { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 108px; font-size: 15px; font-weight: 700; }
+.mm__person > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm__person .avatar:not(.avatar--empty) { border: 3px solid #fff; box-shadow: 0 0 0 3px var(--side); }
+.mm__person .avatar--empty { animation: wait-pulse 1.6s ease-in-out infinite; }
+.mm__elo { display: flex; align-items: center; gap: 8px; height: 30px; font-size: 15px; font-weight: 700; color: var(--text-muted); }
+.mm__elo b { font-family: var(--font-display); font-size: 24px; font-weight: 600; color: var(--text); }
+.mm__clock { position: relative; display: grid; place-items: center; width: 216px; height: 216px; border-radius: 50%; text-align: center; }
+.mm__clock svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+.mm__clock circle { fill: none; stroke: #e3ebf1; stroke-width: 12; }
+.mm__clock .mm__progress { stroke: #f2b82e; stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
+.mm__clock time { display: block; font-family: var(--font-display); font-size: 54px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.mm__clock small { display: block; margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--text-muted); }
+.mm__hint { padding: 8px 18px; border-radius: 99px; background: #0d2a52a8; color: #fff; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mm > .btn { min-width: 210px; height: 54px; font-size: 16px; }
 
 /* ---------- Phòng tổ đội (2 vs 2 / Side) ---------- */
 .team-friends { max-height: 420px; overflow-y: auto; }
