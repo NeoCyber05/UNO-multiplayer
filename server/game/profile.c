@@ -56,18 +56,20 @@ static void updateCompetitiveStats(ProfileStats *stats, const PlayerResult *play
 static Status computeSeat(Store *store, const MatchResult *result, Seat seat, ProfileDelta *out) {
     const PlayerResult *player = &result->players[seat];
     /* Ghế bot ban đầu có userId bằng 0. Người rời trận vẫn giữ userId. */
-    bool vsBots = false;
+    int humanCount = 0;
     for (Seat other = 0; other < PROFILE_SEAT_COUNT; other++) {
-        if (!result->players[other].userId) vsBots = true;
+        if (result->players[other].userId) humanCount++;
     }
+    /* Đấu một mình với bot chỉ là luyện tập, nếu tính thì có thể cày thành tựu. */
+    bool practice = humanCount < 2;
     ProfileStats before;
     Status status = storeProfileStats(store, player->userId, &before);
     if (status != OK) return status;
 
     ProfileStats after = before;
     after.matches = addCount(before.matches, 1);
-    /* Các mốc này được ghi theo giá trị tuyệt đối, nên trận có bot giữ số liệu cũ. */
-    if (!vsBots) {
+    /* Các mốc này được ghi theo giá trị tuyệt đối, nên trận luyện tập giữ số liệu cũ. */
+    if (!practice) {
         bool teamMode = result->mode == TWO_V_TWO || result->mode == SIDE;
         bool won = !player->left && (teamMode ? player->team == result->winnerTeam
                                               : seat == result->winnerSeat);

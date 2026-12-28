@@ -77,9 +77,13 @@ static const Command COMMANDS[] = {
     {"ROOM_KICK", true, roomsHandle},
     {"ROOM_MODE", true, roomsHandle},
     {"ROOM_START", true, roomsHandle},
+    {"SEAT_SWAP", true, roomsHandle},
+    {"SEAT_SWAP_REPLY", true, roomsHandle},
     {"INVITE_SEND", true, roomsHandle},
     {"INVITE_REPLY", true, roomsHandle},
+    {"PARTY_CREATE", true, roomsHandle},
     {"PARTY_LEAVE", true, roomsHandle},
+    {"PARTY_KICK", true, roomsHandle},
     /* Hàng chờ ghép trận xếp hạng. */
     {"QUEUE_JOIN", true, queueHandle},
     {"QUEUE_LEAVE", true, queueHandle},

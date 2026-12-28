@@ -158,6 +158,7 @@ function Badges({ stats, badges = [] }) {
         <span className="pf-ach-sum__text"><b className="display">{done}/{list.length}</b> thành tựu đã mở khoá</span>
         <span className="pf-bar pf-bar--xp"><i style={{ width: `${pct(done, list.length)}%` }} /></span>
       </div>
+      <p className="muted pf-ach-note">Trận chỉ có bạn và bot là luyện tập, chỉ tính vào số trận đã chơi.</p>
       <div className="pf-badges">
         {list.map((b) => {
           return (

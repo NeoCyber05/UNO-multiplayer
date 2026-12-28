@@ -4,7 +4,9 @@
 #include "server/core/util.h"
 #include "server/lobby/queue.h"
 #include "server/lobby/social.h"
+#include "server/game/match.h"
 #include <string.h>
+#include <strings.h>
 
 Party *partyFindByUser(Rooms *rooms, UserId userId) {
     if (!rooms || userId == 0) return NULL;
@@ -20,16 +22,36 @@ Party *partyFindByUser(Rooms *rooms, UserId userId) {
     return NULL;
 }
 
-static json_object *partyStateJson(const Party *party) {
+Party *partyFindByCode(Rooms *rooms, const char *code) {
+    if (!rooms || !code) return NULL;
+    for (int i = 0; i < MAX_PARTIES; i++) {
+        Party *party = &rooms->parties[i];
+        if (party->active && strcasecmp(party->code, code) == 0) return party;
+    }
+    return NULL;
+}
+
+/* Gửi kèm tên và avatar vì người vào bằng mã có thể không nằm trong danh sách bạn bè. */
+static json_object *partyMemberJson(App *app, UserId user) {
+    Account account = roomLoadIdentity(app, user);
+    json_object *member = json_object_new_object();
+    json_object_object_add(member, "userId", jsonUserId(user));
+    json_object_object_add(member, "name", json_object_new_string(account.name));
+    json_object_object_add(member, "avatar", json_object_new_string(account.avatar));
+    return member;
+}
+
+static json_object *partyStateJson(App *app, const Party *party) {
     struct json_object *payload = json_object_new_object();
     json_object_object_add(payload, "partyId", json_object_new_int((int)party->partyId));
     json_object_object_add(payload, "leaderId", jsonUserId(party->leaderId));
     json_object_object_add(payload, "revision", json_object_new_int64(party->revision));
     json_object_object_add(payload, "mode", json_object_new_string(roomModeName(party->mode)));
+    json_object_object_add(payload, "code", json_object_new_string(party->code));
 
     struct json_object *membersJson = json_object_new_array();
     for (size_t i = 0; i < party->memberCount; i++) {
-        json_object_array_add(membersJson, jsonUserId(party->members[i]));
+        json_object_array_add(membersJson, partyMemberJson(app, party->members[i]));
     }
     json_object_object_add(payload, "members", membersJson);
     return payload;
@@ -38,7 +60,7 @@ static json_object *partyStateJson(const Party *party) {
 void partyBroadcastState(App *app, const Party *party) {
     if (!app || !party) return;
 
-    json_object *payload = partyStateJson(party);
+    json_object *payload = partyStateJson(app, party);
     for (size_t i = 0; i < party->memberCount; i++) {
         (void)appPush(app, party->members[i], "PARTY_STATE", payload);
     }
@@ -48,7 +70,7 @@ void partyBroadcastState(App *app, const Party *party) {
 void partySyncUser(App *app, UserId user) {
     const Party *party = partyFindByUser(app->rooms, user);
     if (!party) return;
-    json_object *payload = partyStateJson(party);
+    json_object *payload = partyStateJson(app, party);
     (void)appPush(app, user, "PARTY_STATE", payload);
     json_object_put(payload);
 }
@@ -56,48 +78,106 @@ void partySyncUser(App *app, UserId user) {
 void partyLeave(Rooms *rooms, UserId userId) {
     Party *party = partyFindByUser(rooms, userId);
     if (!party) return;
-    /* Nhóm tối đa hai người. Báo giải tán cho thành viên cũ trước khi xóa nhóm. */
-    Party dissolved = {.partyId = party->partyId, .mode = party->mode,
-                       .revision = party->revision + 1};
-    json_object *payload = partyStateJson(&dissolved);
-    Envelope push = {0, "PARTY_STATE", payload};
-    UserId formerMembers[PARTY_MAX_MEMBERS];
-    size_t formerCount = party->memberCount;
-    memcpy(formerMembers, party->members, formerCount * sizeof formerMembers[0]);
-    for (size_t i = 0; i < formerCount; i++) {
-        ConnId conn;
-        if (sessionsFindConn(rooms->app, formerMembers[i], &conn) == OK) {
-            appSendRoomFrame(rooms->app, conn, &push);
-        }
+    App *app = rooms->app;
+
+    party->revision++;
+    if (app) {
+        Party left = {.partyId = party->partyId, .mode = party->mode, .revision = party->revision};
+        json_object *payload = partyStateJson(app, &left);
+        (void)appPush(app, userId, "PARTY_STATE", payload);
+        json_object_put(payload);
     }
-    json_object_put(payload);
-    memset(party, 0, sizeof *party);
-    if (rooms->app && rooms->app->running) {
-        for (size_t i = 0; i < formerCount; i++) {
-            if (formerMembers[i] != rooms->app->leavingUser) {
-                socialPresence(rooms->app, formerMembers[i]);
-            }
-        }
+
+    /* Nhóm tối đa hai người nên chỉ còn nhiều nhất một người ở lại. */
+    UserId remaining = party->members[0] == userId ? party->members[1] : party->members[0];
+    if (remaining) {
+        party->leaderId = remaining;
+        party->members[0] = remaining;
+        party->members[1] = 0;
+        party->memberCount = 1;
+        partyBroadcastState(app, party);
+    } else {
+        memset(party, 0, sizeof *party);
+    }
+    if (app && app->running) {
+        if (userId != app->leavingUser) socialPresence(app, userId);
+        if (remaining) socialPresence(app, remaining);
     }
 }
 
-/* Tạo party lúc chấp nhận để lời mời chờ chưa chiếm chỗ trong mảng party. */
-Party *partyAcceptInvite(Rooms *rooms, const Invite *invite, UserId user) {
-    Party *party = partyFindByUser(rooms, invite->senderId);
-    if (party) {
-        party->members[party->memberCount++] = user;
-        party->revision++;
-        return party;
-    }
+Party *partyCreate(Rooms *rooms, UserId leaderId, Mode mode) {
     for (size_t i = 0; i < MAX_PARTIES; i++) {
-        party = &rooms->parties[i];
+        Party *party = &rooms->parties[i];
         if (party->active) continue;
-        *party = (Party){.active = true, .partyId = rooms->nextPartyId++,
-                         .leaderId = invite->senderId, .members = {invite->senderId, user},
-                         .memberCount = 2, .mode = invite->mode, .revision = 1};
+        *party = (Party){.partyId = rooms->nextPartyId++, .leaderId = leaderId,
+                         .members = {leaderId}, .memberCount = 1, .mode = mode, .revision = 1};
+        roomsGenerateCode(rooms, party->code);
+        party->active = true;
         return party;
     }
     return NULL;
+}
+
+bool partyAdd(const RoomRequest *request, Party *party) {
+    App *app = request->app;
+    if (party->memberCount >= PARTY_MAX_MEMBERS) {
+        roomReplyError(request, ROOM_FULL, "Party is full");
+        return false;
+    }
+    /* Trưởng nhóm đang tìm trận hoặc đang chơi thì lượt đó đã chốt số người. */
+    if (queueContains(app->queue, party->leaderId) ||
+        matchesContains(app->matches, party->leaderId)) {
+        roomReplyError(request, BUSY, "Party is in matchmaking or a match");
+        return false;
+    }
+    if (!roomLeaveAlone(request)) return false;
+    party->members[party->memberCount++] = request->user;
+    party->revision++;
+    partyBroadcastState(app, party);
+    return true;
+}
+
+static void replyParty(const RoomRequest *request, const Party *party) {
+    json_object *payload = json_object_new_object();
+    json_object_object_add(payload, "partyId", json_object_new_int((int)party->partyId));
+    json_object_object_add(payload, "mode", json_object_new_string(roomModeName(party->mode)));
+    json_object_object_add(payload, "code", json_object_new_string(party->code));
+    roomReplyOk(request, payload);
+}
+
+void partyJoinByCode(const RoomRequest *request, Party *party) {
+    if (partyFindByUser(request->app->rooms, request->user) == party) {
+        roomReplyError(request, BUSY, "Already in this party");
+        return;
+    }
+    if (!partyAdd(request, party)) return;
+    replyParty(request, party);
+    socialPresence(request->app, party->leaderId);
+    socialPresence(request->app, request->user);
+}
+
+void handlePartyCreate(const RoomRequest *request) {
+    App *app = request->app;
+    Mode mode = TWO_V_TWO;
+    if (!partyParseMode(request->envelope->payload, &mode)) {
+        roomReplyError(request, BAD_REQUEST, "Party mode must be 2v2 or side");
+        return;
+    }
+    if (roomRejectUnavailable(request)) return;
+    /* Sau trận, hai người vẫn chung nhóm nên quay về phòng cũ thay vì tạo nhóm mới. */
+    Party *party = partyFindByUser(app->rooms, request->user);
+    if (!party || party->mode != mode) {
+        if (!roomLeaveAlone(request)) return;
+        party = partyCreate(app->rooms, request->user, mode);
+        if (!party) {
+            roomReplyError(request, SERVER_FULL, "Server party capacity reached");
+            return;
+        }
+    }
+    /* Trạng thái đi trước phản hồi để client đã có phòng khi chuyển trang. */
+    partyBroadcastState(app, party);
+    replyParty(request, party);
+    socialPresence(app, request->user);
 }
 
 void handlePartyLeave(const RoomRequest *request) {
@@ -105,5 +185,23 @@ void handlePartyLeave(const RoomRequest *request) {
     /* Rút entry khi còn tra được thành viên, để hàng chờ báo cho cả hai. */
     if (partyFindByUser(app->rooms, request->user)) queueUserGone(app, request->user);
     partyLeave(app->rooms, request->user);
+    roomReplyOk(request, NULL);
+}
+
+void handlePartyKick(const RoomRequest *request) {
+    App *app = request->app;
+    Party *party = partyFindByUser(app->rooms, request->user);
+    if (!party || party->memberCount < PARTY_MAX_MEMBERS) {
+        roomReplyError(request, NOT_FOUND, "No teammate to remove");
+        return;
+    }
+    if (party->leaderId != request->user) {
+        roomReplyError(request, FORBIDDEN, "Only the leader can remove a teammate");
+        return;
+    }
+    if (roomRejectUnavailable(request)) return;
+    UserId kicked = party->members[0] == request->user ? party->members[1] : party->members[0];
+    partyLeave(app->rooms, kicked);
+    roomPushKicked(app, kicked);
     roomReplyOk(request, NULL);
 }

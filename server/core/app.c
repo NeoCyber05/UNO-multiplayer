@@ -87,7 +87,7 @@ void appUserLeave(App *app, ConnId conn, UserId user) {
      * được giữ để người chơi vào lại qua RESUME hoặc LOGIN. */
     app->leavingUser = user;
     (void)matchesConnected(app->matches, user, false, appNowMs());
-    /* Rút cả nhóm khỏi hàng chờ khi còn tra được thành viên, trước khi giải tán. */
+    /* Rút cả nhóm khỏi hàng chờ khi còn tra được thành viên, trước khi rời nhóm. */
     queueUserGone(app, user);
     roomsDisconnect(app, user);
     sessionsDisconnect(app, conn);

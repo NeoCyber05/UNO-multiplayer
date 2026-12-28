@@ -151,8 +151,6 @@
   border-radius: 24px;
   overflow: hidden;
   background: #3a1019;
-  color: #7dff6a;
-  animation: turn-color var(--turn-dur) var(--turn-delay) linear forwards;
 }
 .pbadge__timer i { position: absolute; inset: 0 0 0 50%; overflow: hidden; }
 .pbadge__timer i + i { inset: 0 50% 0 0; }
@@ -163,18 +161,20 @@
   top: -50%;
   width: 200%;
   height: 200%;
-  background: currentColor;
+  background: #7dff6a;
   transform-origin: 0 50%;
-  animation: turn-sweep-last var(--turn-dur) var(--turn-delay) linear forwards;
+  /* Đổi màu ngay trên phần đang xoay. Nếu đổi color ở phần tử cha, WebKitGTK làm viền nhấp nháy. */
+  animation: turn-sweep-last var(--turn-dur) var(--turn-delay) linear forwards,
+             turn-color var(--turn-dur) var(--turn-delay) linear forwards;
 }
-.pbadge__timer i + i::before { left: -100%; transform-origin: 100% 50%; animation-name: turn-sweep-first; }
+.pbadge__timer i + i::before { left: -100%; transform-origin: 100% 50%; animation-name: turn-sweep-first, turn-color; }
 .pbadge__timer::after { content: ''; position: absolute; inset: 5px; border-radius: 19px; background: #3a1019; }
 @keyframes turn-sweep-first { 50%, 100% { transform: rotate(-180deg); } }
 @keyframes turn-sweep-last { 0%, 50% { transform: rotate(0deg); } 100% { transform: rotate(-180deg); } }
 @keyframes turn-color {
-  0%, 45% { color: #7dff6a; }
-  50%, 72% { color: #ffe14d; }
-  77%, 100% { color: #ff4d42; }
+  0%, 45% { background-color: #7dff6a; }
+  50%, 72% { background-color: #ffe14d; }
+  77%, 100% { background-color: #ff4d42; }
 }
 
 .pbadge__count {

@@ -46,9 +46,17 @@ int main(void) {
     assert(profileForfeit(store, &result, 1, &forfeit) == BAD_REQUEST);
     assert(profileCompute(store, &result, deltas) == OK && deltas[0].add.matches == 0);
 
-    // The 500th match still earns the participation badge when a bot seat is present.
+    // A win still counts when bots fill the empty seats, as long as another person played.
     result.players[0].left = false;
+    result.players[2].userId = 0;
     result.players[3].userId = 0;
+    assert(profileCompute(store, &result, deltas) == OK);
+    assert(deltas[0].add.wins == 1 && deltas[0].add.teamWins == 1 && deltas[0].streak == 10);
+    assert(deltas[1].add.wins == 0 && deltas[1].streak == -1);
+    assert(deltas[2].add.matches == 0 && deltas[3].add.matches == 0);
+
+    // Alone against bots is practice: only the 500th match badge is earned.
+    result.players[1].userId = 0;
     assert(profileCompute(store, &result, deltas) == OK);
     assert(deltas[0].add.matches == 1 && deltas[0].add.wins == 0 && deltas[0].add.plus4 == 0);
     assert(deltas[0].streak == 9 && deltas[0].bestStreak == 9 && deltas[0].peakElo == 1799);

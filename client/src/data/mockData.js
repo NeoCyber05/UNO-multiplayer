@@ -10,7 +10,7 @@ export const BOT_LEVELS = [
 export const QUICK_CHAT = ['Chơi hay lắm!', 'Nhanh lên nào!', "Let's win!", 'Hên thôi 😅', '😂', '😎', '😡', '👍'];
 
 export const BADGES = [
-    { key: 'first-win', icon: 'trophy', tier: 'bronze', name: 'Chiến thắng đầu tiên', desc: 'Thắng 1 ván bất kỳ', stat: 'wins', goal: 1 },
+    { key: 'first-win', icon: 'trophy', tier: 'bronze', name: 'Chiến thắng đầu tiên', desc: 'Thắng 1 trận có người chơi khác', stat: 'wins', goal: 1 },
     { key: 'win-100', icon: 'crown', tier: 'gold', name: 'Bách chiến bách thắng', desc: 'Thắng 100 trận', stat: 'wins', goal: 100 },
     { key: 'streak-10', icon: 'flame', tier: 'silver', name: 'Chuỗi 10 trận thắng', desc: 'Thắng liên tiếp 10 trận', stat: 'bestStreak', goal: 10 },
     { key: 'plus4', icon: 'cards', tier: 'bronze', name: 'Ném 50 lá +4', desc: 'Đánh 50 lá Wild +4', stat: 'plus4', goal: 50 },

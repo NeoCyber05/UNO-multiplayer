@@ -53,6 +53,9 @@ def close_all(clients):
 
 
 def make_party(inviter, invitee, mode):
+    created = inviter.request("PARTY_CREATE", {"mode": mode})
+    assert created["type"] == "OK", created
+    inviter.recv_event("PARTY_STATE", timeout=PUSH_TIMEOUT_S)
     sent = inviter.request("INVITE_SEND", {
         "userId": invitee.me["userId"], "kind": "party", "mode": mode
     })

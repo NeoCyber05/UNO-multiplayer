@@ -5,13 +5,24 @@ export const initialSession = {
   game: null, receivedAt: 0, result: null, friends: [], leaderboard: [], profile: null,
   // invites giữ cả lời mời đã trả lời để làm lịch sử trong lúc app đang mở.
   invites: [], declinedInvite: null, chat: null,
+  // Yêu cầu đổi chỗ đang chờ trong phòng hiện tại, mỗi người và mỗi chiều một yêu cầu.
+  swaps: [], declinedSwap: null,
+  // Vừa bị mời ra khỏi phòng và chưa đọc thông báo.
+  kicked: false,
 };
 
 export const stateEvents = [
   'CONNECTION_STATE', 'SERVER_SHUTDOWN', 'ROOM_STATE', 'PARTY_STATE', 'QUEUE_STATE',
   'GAME_STATE', 'MATCH_RESULT', 'GAME_CHAT', 'FRIEND_STATE', 'PROFILE_STATE', 'INVITE',
-  'INVITE_RESULT',
+  'INVITE_RESULT', 'SEAT_SWAP_REQUEST', 'SEAT_SWAP_RESULT', 'KICKED',
 ];
+
+const noRoom = { room: null, swaps: [], declinedSwap: null };
+
+const withoutSwap = (swaps, userId, outgoing) =>
+  swaps.filter((swap) => swap.userId !== userId || swap.outgoing !== outgoing);
+const addSwap = (swaps, userId, outgoing, receivedAt) =>
+  [...withoutSwap(swaps, userId, outgoing), { userId, outgoing, status: 'pending', receivedAt }];
 
 function newer(current, next, id) {
   return !current || current[id] !== next[id] || next.revision == null || next.revision > current.revision;
@@ -24,7 +35,7 @@ export function sessionReducer(state, { type, payload, receivedAt }) {
       const reset = status === 'reconnecting' || status === 'disconnected';
       return {
         ...state,
-        ...(reset && { room: null, queue: null, party: null, invites: expirePending(state.invites), game: null, receivedAt: 0, chat: null }),
+        ...(reset && { ...noRoom, queue: null, party: null, invites: expirePending(state.invites), game: null, receivedAt: 0, chat: null }),
         connection: status,
       };
     }
@@ -37,11 +48,16 @@ export function sessionReducer(state, { type, payload, receivedAt }) {
     case 'ROOM_STATE': {
       if (payload && !newer(state.room, payload, 'roomId')) return state;
       const seated = state.me && payload?.seats.some((seat) => seat?.userId === state.me.userId);
-      return { ...state, room: seated ? payload : null };
+      if (!seated) return { ...state, ...noRoom };
+      // Người kia đã rời phòng thì yêu cầu đổi chỗ với họ cũng hết hiệu lực.
+      const swaps = state.swaps.filter((swap) => payload.seats.some((seat) => seat?.userId === swap.userId));
+      // Mỗi người chỉ ở một phòng hoặc một tổ đội.
+      return { ...state, room: payload, swaps, party: null };
     }
     case 'PARTY_STATE':
       if (payload && !newer(state.party, payload, 'partyId')) return state;
-      return { ...state, party: payload?.members.length ? payload : null };
+      if (!payload?.members.length) return { ...state, party: null };
+      return { ...state, ...noRoom, party: payload };
     case 'QUEUE_STATE':
       return !payload || newer(state.queue, payload, 'mode') ? { ...state, queue: payload } : state;
     case 'GAME_STATE':
@@ -55,7 +71,7 @@ export function sessionReducer(state, { type, payload, receivedAt }) {
       return state;
     case 'MATCH_LEFT':
       // Bỏ trận là thua ngay nên ELO đổi luôn, không có MATCH_RESULT.
-      return { ...state, me: { ...state.me, elo: payload.elo ?? state.me.elo }, room: null, game: null, chat: null };
+      return { ...state, me: { ...state.me, elo: payload.elo ?? state.me.elo }, ...noRoom, game: null, chat: null };
     case 'GAME_CHAT':
       return { ...state, chat: { ...payload, receivedAt } };
     case 'MATCH_RESULT': {
@@ -63,7 +79,7 @@ export function sessionReducer(state, { type, payload, receivedAt }) {
       const viewerSeat = state.game.viewerSeat;
       const player = payload.players.find((item) => item.seat === viewerSeat);
       const me = state.me && player ? { ...state.me, elo: player.eloAfter } : state.me;
-      return { ...state, me, result: { ...payload, viewerSeat }, room: null, queue: null };
+      return { ...state, me, result: { ...payload, viewerSeat }, ...noRoom, queue: null };
     }
     case 'FRIEND_STATE':
       return { ...state, friends: payload.friends ?? [] };
@@ -100,6 +116,22 @@ export function sessionReducer(state, { type, payload, receivedAt }) {
         declinedInvite: invite?.outgoing && !payload.accepted ? invite : state.declinedInvite,
       };
     }
+    case 'SEAT_SWAP_REQUEST':
+      return { ...state, swaps: addSwap(state.swaps, payload.userId, false, receivedAt) };
+    case 'SEAT_SWAP_SENT':
+      return { ...state, swaps: addSwap(state.swaps, payload.userId, true, receivedAt) };
+    case 'SEAT_SWAP_ANSWERED':
+      return { ...state, swaps: withoutSwap(state.swaps, payload, false) };
+    case 'SEAT_SWAP_RESULT':
+      return {
+        ...state,
+        swaps: withoutSwap(state.swaps, payload.userId, true),
+        declinedSwap: payload.accepted ? null : { userId: payload.userId, receivedAt },
+      };
+    case 'KICKED':
+      return { ...state, kicked: true };
+    case 'KICKED_SEEN':
+      return { ...state, kicked: false };
     case 'INVITE_EXPIRED':
       return { ...state, invites: settleInvite(state.invites, payload, 'expired') };
     default:

@@ -5,9 +5,13 @@ const errorLabels = {
   FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
   NOT_FOUND: 'Không tìm thấy phòng hoặc người chơi.',
   ROOM_FULL: 'Phòng đã đủ người.',
-  RATE_LIMITED: 'Bạn vừa mời người này. Hãy đợi một chút rồi mời lại.',
+  RATE_LIMITED: 'Bạn vừa gửi yêu cầu cho người này. Hãy đợi một chút rồi gửi lại.',
   STALE_TURN: 'Lượt đã thay đổi.',
   STORAGE_ERROR: 'Máy chủ chưa lưu được thay đổi.',
+  EMAIL_TAKEN: 'Email này đã được đăng ký. Hãy đăng nhập hoặc dùng email khác.',
+  BAD_REQUEST: 'Thông tin gửi lên chưa hợp lệ.',
+  INVALID_ACTION: 'Chưa thể thực hiện thao tác này.',
+  SERVER_FULL: 'Máy chủ đã đầy. Hãy thử lại sau.',
 };
 
 export function bridgeError(code, message = code) {

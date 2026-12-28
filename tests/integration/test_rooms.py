@@ -6,7 +6,6 @@ from tests.integration.helpers import (
 )
 
 SEAT_COUNT = 4
-KICKED_SEAT = 1
 MATCH_TIMEOUT_S = 60
 PUSH_TIMEOUT_S = 3.0
 
@@ -86,7 +85,8 @@ class TestRooms(unittest.TestCase):
                 # Bob joins room by code
                 resp_join = client_b.request("ROOM_JOIN", {"code": room_code})
                 self.assertEqual(resp_join["type"], "OK")
-                self.assertEqual(resp_join["payload"].get("seat"), 1)
+                seat_b = resp_join["payload"]["seat"]
+                self.assertIn(seat_b, (1, 2, 3))
 
                 # Both Alice and Bob receive push ROOM_STATE with updated revision
                 state_a2 = recv_until_type(client_a, "ROOM_STATE")
@@ -98,11 +98,9 @@ class TestRooms(unittest.TestCase):
                 # Check seats in broadcast
                 seats = state_b2["payload"]["seats"]
                 self.assertIsNotNone(seats[0])
-                self.assertIsNotNone(seats[1])
                 self.assertEqual(seats[0]["userId"], uid_a)
-                self.assertEqual(seats[1]["userId"], uid_b)
-                self.assertIsNone(seats[2])
-                self.assertIsNone(seats[3])
+                self.assertEqual(seats[seat_b]["userId"], uid_b)
+                self.assertEqual(sum(seat is None for seat in seats), 2)
 
                 # Check privacy again
                 raw_b = json.dumps(state_b2)
@@ -120,7 +118,8 @@ class TestRooms(unittest.TestCase):
             try:
                 resp_create = client_a.request("ROOM_CREATE", {"mode": "classic"})
                 room_code = resp_create["payload"].get("code") or resp_create["payload"].get("roomId")
-                client_b.request("ROOM_JOIN", {"code": room_code})
+                seat_b = client_b.request("ROOM_JOIN", {"code": room_code})["payload"]["seat"]
+                bot_seat = 2 if seat_b != 2 else 3
 
                 # Drain join broadcast on client_a
                 recv_until_type(client_a, "ROOM_STATE")
@@ -129,24 +128,24 @@ class TestRooms(unittest.TestCase):
                 resp_mode = client_b.request("ROOM_MODE", {"mode": "draft"})
                 self.assertTrue(is_error(resp_mode, "FORBIDDEN"), f"Expected FORBIDDEN, got {resp_mode}")
 
-                resp_bot = client_b.request("ROOM_BOT", {"seat": 2, "level": "easy"})
+                resp_bot = client_b.request("ROOM_BOT", {"seat": bot_seat, "level": "easy"})
                 self.assertTrue(is_error(resp_bot, "FORBIDDEN"), f"Expected FORBIDDEN, got {resp_bot}")
 
                 resp_kick = client_b.request("ROOM_KICK", {"seat": 0})
                 self.assertTrue(is_error(resp_kick, "FORBIDDEN"), f"Expected FORBIDDEN, got {resp_kick}")
 
                 # Host configures bot
-                resp_host_bot = client_a.request("ROOM_BOT", {"seat": 2, "level": "hard"})
+                resp_host_bot = client_a.request("ROOM_BOT", {"seat": bot_seat, "level": "hard"})
                 self.assertEqual(resp_host_bot["type"], "OK")
 
-                # Both receive updated ROOM_STATE with bot at seat 2
+                # Both receive updated ROOM_STATE with the bot
                 while True:
                     state_a = recv_until_type(client_a, "ROOM_STATE")
-                    if state_a["payload"]["seats"][2] is not None:
+                    if state_a["payload"]["seats"][bot_seat] is not None:
                         break
                 seats = state_a["payload"]["seats"]
-                self.assertTrue(seats[2]["isBot"])
-                self.assertEqual(seats[2]["botLevel"].lower(), "hard")
+                self.assertTrue(seats[bot_seat]["isBot"])
+                self.assertEqual(seats[bot_seat]["botLevel"].lower(), "hard")
             finally:
                 client_a.close()
                 client_b.close()
@@ -176,12 +175,13 @@ class TestRooms(unittest.TestCase):
                 # Bob accepts invite
                 resp_reply = client_b.request("INVITE_REPLY", {"inviteId": invite_id, "accept": True})
                 self.assertEqual(resp_reply["type"], "OK")
+                seat_b = resp_reply["payload"]["seat"]
 
                 # Both receive push ROOM_STATE showing Bob in room
                 state_a = recv_until_type(client_a, "ROOM_STATE")
                 state_b = recv_until_type(client_b, "ROOM_STATE")
-                self.assertEqual(state_a["payload"]["seats"][1]["userId"], uid_b)
-                self.assertEqual(state_b["payload"]["seats"][1]["userId"], uid_b)
+                self.assertEqual(state_a["payload"]["seats"][seat_b]["userId"], uid_b)
+                self.assertEqual(state_b["payload"]["seats"][seat_b]["userId"], uid_b)
             finally:
                 client_a.close()
                 client_b.close()
@@ -192,7 +192,9 @@ class TestRooms(unittest.TestCase):
             client_b, uid_b = register_and_login(server, "p2@test.com", "Party2", "bear")
             client_c, uid_c = register_and_login(server, "p3@test.com", "Party3", "cat")
             try:
-                # A invites B to party
+                # A opens a team room and invites B
+                client_a.request("PARTY_CREATE", {"mode": "2v2"})
+                client_a.recv_event("PARTY_STATE", timeout=PUSH_TIMEOUT_S)
                 resp_inv = client_a.request("INVITE_SEND", {"userId": uid_b, "kind": "party", "mode": "2v2"})
                 self.assertEqual(resp_inv["type"], "OK")
                 inv_id = resp_inv["payload"]["inviteId"]
@@ -268,7 +270,9 @@ class TestRooms(unittest.TestCase):
             client_a, uid_a = register_and_login(server, "pa@test.com", "PartyA", "fox")
             client_b, uid_b = register_and_login(server, "pb@test.com", "PartyB", "bear")
             try:
-                # A invites B to party
+                # A opens a team room and invites B
+                client_a.request("PARTY_CREATE", {"mode": "2v2"})
+                client_a.recv_event("PARTY_STATE", timeout=PUSH_TIMEOUT_S)
                 resp_inv = client_a.request("INVITE_SEND", {"userId": uid_b, "kind": "party", "mode": "2v2"})
                 self.assertEqual(resp_inv["type"], "OK")
                 inv_id = resp_inv["payload"]["inviteId"]
@@ -290,10 +294,12 @@ class TestRooms(unittest.TestCase):
                 resp_leave = client_b.request("PARTY_LEAVE", {})
                 self.assertEqual(resp_leave["type"], "OK")
 
-                # Both receive disbanded PARTY_STATE with empty members
+                # The leaver gets an empty party, the other one keeps the party and its code
                 pstate_leave_a = recv_until_type(client_a, "PARTY_STATE")
                 pstate_leave_b = recv_until_type(client_b, "PARTY_STATE")
-                self.assertEqual(len(pstate_leave_a["payload"]["members"]), 0)
+                self.assertEqual([member["userId"] for member in
+                                  pstate_leave_a["payload"]["members"]], [uid_a])
+                self.assertEqual(pstate_leave_a["payload"]["code"], pstate_a["payload"]["code"])
                 self.assertEqual(len(pstate_leave_b["payload"]["members"]), 0)
             finally:
                 client_a.close()
@@ -307,15 +313,16 @@ class TestRooms(unittest.TestCase):
                 created = host.request("ROOM_CREATE", {"mode": "classic"})
                 self.assertEqual(created["type"], "OK")
                 joined = guest.request("ROOM_JOIN", {"code": created["payload"]["roomId"]})
-                self.assertEqual(joined["payload"]["seat"], KICKED_SEAT)
+                kicked_seat = joined["payload"]["seat"]
 
-                kicked = host.request("ROOM_KICK", {"seat": KICKED_SEAT})
+                kicked = host.request("ROOM_KICK", {"seat": kicked_seat})
                 self.assertEqual(kicked["type"], "OK")
 
                 state = recv_until(guest, "ROOM_STATE",
-                                   lambda room: room["seats"][KICKED_SEAT] is None)
+                                   lambda room: room["seats"][kicked_seat] is None)
                 self.assertNotIn(uid_g, seat_user_ids(state["payload"]))
                 self.assertEqual(seat_user_ids(state["payload"]), [uid_h])
+                recv_until_type(guest, "KICKED")
             finally:
                 host.close()
                 guest.close()
@@ -332,6 +339,11 @@ class TestRooms(unittest.TestCase):
                                            {"userId": uid_c, "kind": "party", "mode": "draft"})
                 self.assertTrue(is_error(unknown, "BAD_REQUEST"), unknown)
 
+                outside = client_a.request("INVITE_SEND",
+                                           {"userId": uid_b, "kind": "party", "mode": "side"})
+                self.assertTrue(is_error(outside, "INVALID_ACTION"), outside)
+                client_a.request("PARTY_CREATE", {"mode": "side"})
+                client_a.recv_event("PARTY_STATE", timeout=PUSH_TIMEOUT_S)
                 sent = client_a.request("INVITE_SEND",
                                         {"userId": uid_b, "kind": "party", "mode": "side"})
                 self.assertEqual(sent["type"], "OK")
@@ -401,6 +413,9 @@ class TestRooms(unittest.TestCase):
 
 
 def make_party(inviter, invitee, mode):
+    created = inviter.request("PARTY_CREATE", {"mode": mode})
+    assert created["type"] == "OK", created
+    inviter.recv_event("PARTY_STATE", timeout=PUSH_TIMEOUT_S)
     sent = inviter.request("INVITE_SEND", {
         "userId": invitee.me["userId"], "kind": "party", "mode": mode
     })
@@ -415,6 +430,160 @@ def make_party(inviter, invitee, mode):
 def close_all(clients):
     for client in clients:
         client.close()
+
+
+def member_ids(party):
+    return [member["userId"] for member in party["members"]]
+
+
+class TestJoinByCode(unittest.TestCase):
+    """One code box: ROOM_JOIN takes the code of a room or of a team room."""
+
+    def test_party_code(self):
+        with ServerProcess() as server:
+            leader, mate, late = login_many(server, 3)
+            leader_id, mate_id = leader.me["userId"], mate.me["userId"]
+            try:
+                bad = leader.request("PARTY_CREATE", {"mode": "classic"})
+                self.assertTrue(is_error(bad, "BAD_REQUEST"), bad)
+                created = leader.request("PARTY_CREATE", {"mode": "side"})["payload"]
+                self.assertEqual(len(created["code"]), 6)
+                # Coming back to the same team room keeps its code.
+                self.assertEqual(leader.request("PARTY_CREATE", {"mode": "side"})["payload"],
+                                 created)
+
+                joined = mate.request("ROOM_JOIN", {"code": created["code"].lower()})
+                self.assertEqual(joined["payload"], created)
+                state = recv_until(leader, "PARTY_STATE",
+                                   lambda party: len(party["members"]) == 2)["payload"]
+                self.assertEqual(member_ids(state), [leader_id, mate_id])
+                self.assertTrue(all(member["name"] for member in state["members"]))
+                full = late.request("ROOM_JOIN", {"code": created["code"]})
+                self.assertTrue(is_error(full, "ROOM_FULL"), full)
+
+                denied = mate.request("PARTY_KICK", {})
+                self.assertTrue(is_error(denied, "FORBIDDEN"), denied)
+                self.assertEqual(leader.request("PARTY_KICK", {})["type"], "OK")
+                recv_until_type(mate, "KICKED")
+                state = recv_until(leader, "PARTY_STATE",
+                                   lambda party: len(party["members"]) == 1)["payload"]
+                self.assertEqual(state["code"], created["code"])
+
+                # The leader leaves and the teammate inherits the room.
+                self.assertEqual(late.request("ROOM_JOIN", {"code": created["code"]})["type"], "OK")
+                leader.request("PARTY_LEAVE", {})
+                state = recv_until(late, "PARTY_STATE",
+                                   lambda party: len(party["members"]) == 1)["payload"]
+                self.assertEqual(state["leaderId"], late.me["userId"])
+            finally:
+                close_all([leader, mate, late])
+
+    def test_queued_party_cannot_be_joined(self):
+        with ServerProcess() as server:
+            leader, mate = login_many(server, 2)
+            try:
+                code = leader.request("PARTY_CREATE", {"mode": "2v2"})["payload"]["code"]
+                self.assertEqual(leader.request("QUEUE_JOIN", {"mode": "2v2"})["type"], "OK")
+                busy = mate.request("ROOM_JOIN", {"code": code})
+                self.assertTrue(is_error(busy, "BUSY"), busy)
+            finally:
+                close_all([leader, mate])
+
+    def test_invite_ends_when_inviter_leaves_party(self):
+        with ServerProcess() as server:
+            leader, mate = login_many(server, 2)
+            try:
+                leader.request("PARTY_CREATE", {"mode": "2v2"})
+                sent = leader.request("INVITE_SEND", {
+                    "userId": mate.me["userId"], "kind": "party", "mode": "2v2"})
+                self.assertEqual(sent["type"], "OK", sent)
+                leader.request("PARTY_LEAVE", {})
+                late = mate.request("INVITE_REPLY", {
+                    "inviteId": sent["payload"]["inviteId"], "accept": True})
+                self.assertTrue(is_error(late, "NOT_FOUND"), late)
+                # Neither player was pulled into a party, so both can queue anywhere.
+                for client in (leader, mate):
+                    queued = client.request("QUEUE_JOIN", {"mode": "classic"})
+                    self.assertEqual(queued["type"], "OK", queued)
+            finally:
+                close_all([leader, mate])
+
+    def test_waiting_alone_can_move(self):
+        with ServerProcess() as server:
+            host, guest, third = login_many(server, 3)
+            try:
+                code = host.request("ROOM_CREATE", {"mode": "draft"})["payload"]["code"]
+                own = guest.request("PARTY_CREATE", {"mode": "2v2"})["payload"]["code"]
+                missing = guest.request("ROOM_JOIN", {"code": "ZZZZZZ"})
+                self.assertTrue(is_error(missing, "NOT_FOUND"), missing)
+                # A wrong code did not cost the guest the team room.
+                self.assertEqual(guest.request("PARTY_CREATE", {"mode": "2v2"})["payload"]["code"],
+                                 own)
+                # Alone in a team room, the guest can still be invited and move over.
+                invite_id = invite_room(host, guest)["payload"]["inviteId"]
+                self.assertEqual(guest.request("INVITE_REPLY", {
+                    "inviteId": invite_id, "accept": True})["type"], "OK")
+                gone = third.request("ROOM_JOIN", {"code": own})
+                self.assertTrue(is_error(gone, "NOT_FOUND"), gone)
+                # Sitting with someone else, neither may be moved without leaving first.
+                other = third.request("PARTY_CREATE", {"mode": "side"})["payload"]["code"]
+                busy = guest.request("ROOM_JOIN", {"code": other})
+                self.assertTrue(is_error(busy, "BUSY"), busy)
+                again = guest.request("ROOM_JOIN", {"code": code})
+                self.assertTrue(is_error(again, "BUSY"), again)
+            finally:
+                close_all([host, guest, third])
+
+
+class TestSeatSwap(unittest.TestCase):
+    def test_swap_needs_consent(self):
+        with ServerProcess() as server:
+            host, guest = login_many(server, 2)
+            host_id, guest_id = host.me["userId"], guest.me["userId"]
+            try:
+                code = host.request("ROOM_CREATE", {"mode": "2v2"})["payload"]["roomId"]
+                guest_seat = guest.request("ROOM_JOIN", {"code": code})["payload"]["seat"]
+
+                asked = guest.request("SEAT_SWAP", {"seat": 0})
+                self.assertEqual(asked["payload"], {"pending": True})
+                push = host.recv_event("SEAT_SWAP_REQUEST", timeout=PUSH_TIMEOUT_S)["payload"]
+                self.assertEqual(push, {"userId": guest_id})
+                again = guest.request("SEAT_SWAP", {"seat": 0})
+                self.assertTrue(is_error(again, "RATE_LIMITED"), again)
+
+                self.assertEqual(host.request("SEAT_SWAP_REPLY", {
+                    "userId": guest_id, "accept": True})["type"], "OK")
+                result = guest.recv_event("SEAT_SWAP_RESULT", timeout=PUSH_TIMEOUT_S)["payload"]
+                self.assertEqual(result, {"userId": host_id, "accepted": True})
+                for client in (host, guest):
+                    state = recv_until(client, "ROOM_STATE",
+                                       lambda room: room["hostSeat"] == guest_seat)["payload"]
+                    self.assertEqual(state["seats"][0]["userId"], guest_id)
+                    self.assertEqual(state["seats"][guest_seat]["userId"], host_id)
+            finally:
+                close_all([host, guest])
+
+    def test_declined_and_empty_seats(self):
+        with ServerProcess() as server:
+            host, guest = login_many(server, 2)
+            guest_id = guest.me["userId"]
+            try:
+                code = host.request("ROOM_CREATE", {"mode": "classic"})["payload"]["roomId"]
+                guest_seat = guest.request("ROOM_JOIN", {"code": code})["payload"]["seat"]
+                guest.request("SEAT_SWAP", {"seat": 0})
+                host.request("SEAT_SWAP_REPLY", {"userId": guest_id, "accept": False})
+                result = guest.recv_event("SEAT_SWAP_RESULT", timeout=PUSH_TIMEOUT_S)["payload"]
+                self.assertIs(result["accepted"], False)
+
+                empty = next(seat for seat in (1, 2, 3) if seat != guest_seat)
+                moved = guest.request("SEAT_SWAP", {"seat": empty})
+                self.assertEqual(moved["payload"], {"pending": False})
+                state = recv_until(host, "ROOM_STATE",
+                                   lambda room: room["seats"][empty] is not None)["payload"]
+                self.assertEqual(state["seats"][empty]["userId"], guest_id)
+                self.assertIsNone(state["seats"][guest_seat])
+            finally:
+                close_all([host, guest])
 
 
 def invite_room(sender, recipient):
@@ -461,19 +630,20 @@ class TestInviteLimits(unittest.TestCase):
 
     def test_busy_users_cannot_be_invited(self):
         with ServerProcess() as server:
-            host, queued, hosting = login_many(server, 3)
+            host, queued, hosting, seated = login_many(server, 4)
             try:
                 host.request("ROOM_CREATE", {"mode": "classic"})
                 self.assertEqual(queued.request("QUEUE_JOIN", {"mode": "classic"})["type"], "OK")
                 busy = invite_room(host, queued)
                 self.assertTrue(is_error(busy, "BUSY"), busy)
                 # A party invite must not pull someone out of the room they are sitting in.
-                hosting.request("ROOM_CREATE", {"mode": "classic"})
+                code = hosting.request("ROOM_CREATE", {"mode": "classic"})["payload"]["code"]
+                self.assertEqual(seated.request("ROOM_JOIN", {"code": code})["type"], "OK")
                 busy = queued.request("INVITE_SEND", {
                     "userId": hosting.me["userId"], "kind": "party", "mode": "2v2"})
                 self.assertTrue(is_error(busy, "BUSY"), busy)
             finally:
-                close_all([host, queued, hosting])
+                close_all([host, queued, hosting, seated])
 
 
 class TestSessionLeave(unittest.TestCase):
@@ -497,15 +667,15 @@ class TestSessionLeave(unittest.TestCase):
             finally:
                 close_all([host, guest])
 
-    def test_logout_dissolves_party(self):
+    def test_logout_leaves_party(self):
         with ServerProcess() as server:
             leader, partner = login_many(server, 2)
             try:
                 make_party(leader, partner, "2v2")
                 self.assertEqual(partner.request("LOGOUT", {})["type"], "OK")
-                dissolved = recv_until(leader, "PARTY_STATE",
-                                       lambda party: party["members"] == [])
-                self.assertEqual(dissolved["payload"]["leaderId"], "0")
+                remaining = recv_until(leader, "PARTY_STATE",
+                                       lambda party: len(party["members"]) == 1)
+                self.assertEqual(member_ids(remaining["payload"]), [leader.me["userId"]])
             finally:
                 close_all([leader, partner])
 

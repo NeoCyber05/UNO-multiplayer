@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import MenuBackground from '../components/MenuBackground.jsx';
 import TopBar from '../components/lobby/TopBar.jsx';
@@ -9,9 +9,12 @@ import RulesModal from '../components/lobby/RulesModal.jsx';
 import ProfileModal from '../components/lobby/ProfileModal.jsx';
 import LobbySettingsModal from '../components/lobby/LobbySettingsModal.jsx';
 import FriendsModal from '../components/lobby/FriendsModal.jsx';
+import JoinRoomModal from '../components/JoinRoomModal.jsx';
 import useSettings from '../hooks/useSettings';
+import useRoomEntry from '../hooks/useRoomEntry';
 import { IconBook, IconPlay, IconTrophy, IconUsers } from '../components/Icons.jsx';
 import { DEFAULT_MODE, LOBBY_MODES } from '../data/lobbyModes';
+import { MODES } from '../game/constants';
 import { useSocial } from '../context/SocialContext.jsx';
 import { useSession } from '../net/session';
 import '../components/lobby/lobby.css';
@@ -21,16 +24,16 @@ const START_INDEX = Math.max(0, LOBBY_MODES.findIndex((m) => m.key === DEFAULT_M
 export default function Lobby() {
   const navigate = useNavigate();
   const { me } = useSocial();
-  const { request, receive, room, connection } = useSession();
+  const { request, receive, room, party, connection } = useSession();
+  const { createRoom, openTeam } = useRoomEntry();
   const [active, setActive] = useState(START_INDEX);
-  const [modal, setModal] = useState(null); // 'rank' | 'rules' | 'profile' | 'settings' | null
+  const [modal, setModal] = useState(null); // 'rank' | 'rules' | 'profile' | 'settings' | 'friends' | 'join' | null
   const { settings, set: setSetting, reset: resetSettings } = useSettings();
   const { state: arrival } = useLocation();
   const [toast, setToast] = useState(arrival?.notice ? { id: 0, text: arrival.notice } : null);
 
   const notify = (text) => setToast({ id: Date.now(), text });
   const closeModal = () => setModal(null);
-  const enter = (m) => navigate(m.to);
   const mode = LOBBY_MODES[active];
   const command = async (operation) => {
     try {
@@ -39,6 +42,16 @@ export default function Lobby() {
       notify(error.message);
     }
   };
+  const enter = (m) => command(async () => {
+    if (m.key === 'custom') await createRoom();
+    else if (MODES[m.key].teams) await openTeam(m.key);
+    else navigate(`/matchmaking/${m.key}`);
+  });
+
+  // Sau trận xếp hạng tổ đội vẫn còn. Về sảnh là rời tổ đội, nếu không sẽ không tìm được trận chế độ khác.
+  useEffect(() => {
+    if (party) request('PARTY_LEAVE').catch(() => {});
+  }, []); // chỉ khi vừa vào sảnh, vì tổ đội mở từ sảnh sẽ chuyển trang ngay sau đó
   const openPanel = (panel) => {
     setModal(panel);
     const queries = {
@@ -106,6 +119,7 @@ export default function Lobby() {
           <button type="button" className="btn btn--primary lobby__play" aria-label={mode.key === 'custom' ? 'Tạo phòng riêng' : `Chơi ngay · ${mode.title}`} onClick={() => enter(mode)}>
             <IconPlay /> {mode.key === 'custom' ? 'TẠO PHÒNG RIÊNG' : 'CHƠI NGAY'}
           </button>
+          <button type="button" className="btn btn--ghost lobby__join" onClick={() => setModal('join')}>Nhập mã phòng</button>
         </div>
       </section>
 
@@ -124,6 +138,7 @@ export default function Lobby() {
         notify={notify}
         onInvite={invite}
       /></div>
+      <JoinRoomModal open={modal === 'join'} onClose={closeModal} />
       <LeaderboardModal open={modal === 'rank'} onClose={closeModal} />
       <RulesModal open={modal === 'rules'} onClose={closeModal} />
       <ProfileModal open={modal === 'profile'} onClose={closeModal} me={me} />

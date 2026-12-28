@@ -67,8 +67,7 @@ Invite *roomsFindInvite(Rooms *rooms, const char *inviteId) {
     return NULL;
 }
 
-static bool parsePartyMode(json_object *payload, Mode *mode) {
-    /* Party chỉ ghép ở hai mode đánh đội, nên yêu cầu đúng tên mode. */
+bool partyParseMode(json_object *payload, Mode *mode) {
     const char *name = jsonStringField(payload, "mode");
     if (!name) return false;
     if (strcmp(name, roomModeName(TWO_V_TWO)) == 0) {
@@ -80,7 +79,7 @@ static bool parsePartyMode(json_object *payload, Mode *mode) {
     return true;
 }
 
-static UserId inviteTarget(json_object *value) {
+UserId roomReadUserId(json_object *value) {
     if (json_object_is_type(value, json_type_string)) {
         return (UserId)strtoull(json_object_get_string(value), NULL, 10);
     }
@@ -98,18 +97,17 @@ typedef struct {
     char roomCode[ROOM_CODE_SIZE];
 } InviteTarget;
 
-/* Mỗi người chỉ ở một phòng hoặc một party, nên nhận lời mời mới sẽ làm lệch chỗ đang ngồi. */
-static bool inRoomOrParty(Rooms *rooms, UserId user) {
-    return roomsFindByUser(rooms, user) || partyFindByUser(rooms, user);
-}
-
-static bool checkInviteParty(const RoomRequest *request) {
-    Rooms *rooms = request->app->rooms;
-    Party *party = partyFindByUser(rooms, request->user);
-    if (party && party->memberCount >= PARTY_MAX_MEMBERS) {
+static bool checkInviteParty(const RoomRequest *request, InviteTarget *target) {
+    const Party *party = partyFindByUser(request->app->rooms, request->user);
+    if (!party || party->mode != target->mode) {
+        roomReplyError(request, INVALID_ACTION, "You are not in a party of this mode");
+        return false;
+    }
+    if (party->memberCount >= PARTY_MAX_MEMBERS) {
         roomReplyError(request, BUSY, "Party is full");
         return false;
     }
+    strcpy(target->roomCode, party->code);
     return true;
 }
 
@@ -120,11 +118,7 @@ static bool checkInviteRoom(const RoomRequest *request, InviteTarget *target) {
         roomReplyError(request, INVALID_ACTION, "You are not in a room");
         return false;
     }
-    int occupiedSeats = 0;
-    for (int i = 0; i < ROOM_MAX_SEATS; i++) {
-        if (room->seats[i].occupied) occupiedSeats++;
-    }
-    if (occupiedSeats >= ROOM_MAX_SEATS) {
+    if (roomIsFull(room)) {
         roomReplyError(request, ROOM_FULL, "Room is full");
         return false;
     }
@@ -141,7 +135,7 @@ static bool readInviteTarget(const RoomRequest *request, InviteTarget *target) {
         return false;
     }
 
-    target->user = inviteTarget(userValue);
+    target->user = roomReadUserId(userValue);
     if (!target->user || target->user == request->user) {
         roomReplyError(request, BAD_REQUEST, "Invalid target user");
         return false;
@@ -152,7 +146,7 @@ static bool readInviteTarget(const RoomRequest *request, InviteTarget *target) {
         roomReplyError(request, BAD_REQUEST, "Kind must be room or party");
         return false;
     }
-    if (target->isParty && !parsePartyMode(body, &target->mode)) {
+    if (target->isParty && !partyParseMode(body, &target->mode)) {
         roomReplyError(request, BAD_REQUEST, "Party mode must be 2v2 or side");
         return false;
     }
@@ -165,7 +159,8 @@ static bool readInviteTarget(const RoomRequest *request, InviteTarget *target) {
         roomReplyError(request, BUSY, "Target user is in a match or matchmaking");
         return false;
     }
-    if (inRoomOrParty(app->rooms, target->user)) {
+    /* Người đang ngồi một mình vẫn mời được, vì họ chỉ chuyển chỗ khi tự bấm chấp nhận. */
+    if (roomsWithOthers(app->rooms, target->user)) {
         roomReplyError(request, BUSY, "Target user is already in a room or party");
         return false;
     }
@@ -173,7 +168,7 @@ static bool readInviteTarget(const RoomRequest *request, InviteTarget *target) {
         roomReplyError(request, RATE_LIMITED, "This user was invited recently");
         return false;
     }
-    return target->isParty ? checkInviteParty(request) : checkInviteRoom(request, target);
+    return target->isParty ? checkInviteParty(request, target) : checkInviteRoom(request, target);
 }
 
 static void pushInvite(const RoomRequest *request, const InviteTarget *target,
@@ -184,11 +179,10 @@ static void pushInvite(const RoomRequest *request, const InviteTarget *target,
     json_object_object_add(payload, "senderId", jsonUserId(request->user));
     json_object_object_add(payload, "senderName", json_object_new_string(sender.name));
     json_object_object_add(payload, "kind", json_object_new_string(invite->isParty ? "party" : "room"));
-    if (target->roomCode[0]) {
-        json_object_object_add(payload, "roomId", json_object_new_string(target->roomCode));
-    }
     if (target->isParty) {
         json_object_object_add(payload, "mode", json_object_new_string(roomModeName(invite->mode)));
+    } else {
+        json_object_object_add(payload, "roomId", json_object_new_string(target->roomCode));
     }
     Envelope push = {0, "INVITE", payload};
     appSendRoomFrame(request->app, target->conn, &push);
@@ -223,42 +217,26 @@ void handleInviteSend(const RoomRequest *request) {
 
 static void acceptRoomInvite(const RoomRequest *request, Invite *invite) {
     App *app = request->app;
-    if (inRoomOrParty(app->rooms, request->user)) {
-        roomReplyError(request, BUSY, "Already in a room or party");
-        return;
-    }
-
-    Account account = roomLoadIdentity(app, request->user);
-    Seat seat = 0;
-    Status status = roomsJoin(app->rooms, request->user, account.name, account.avatar,
-                              invite->roomCode, &seat);
+    Status status = roomJoinByCode(request, invite->roomCode);
     /* Người bận có thể dùng lại lời mời. Phòng mất hoặc đầy thì kết thúc lời mời. */
     if (status != BUSY) invite->active = false;
-    if (status != OK) {
-        roomReplyJoinError(request, status, "Already in a room");
-        return;
-    }
-    roomReplyJoined(request, invite->roomCode, seat);
-    pushInviteResult(app, invite, true);
+    if (status == OK) pushInviteResult(app, invite, true);
 }
 
 static void acceptPartyInvite(const RoomRequest *request, Invite *invite) {
     App *app = request->app;
-    if (inRoomOrParty(app->rooms, request->user)) {
-        roomReplyError(request, BUSY, "Already in a room or party");
+    /* Tìm theo mã, để người mời đã rời nhóm không bị kéo trở lại. */
+    Party *party = partyFindByCode(app->rooms, invite->roomCode);
+    if (!party) {
+        invite->active = false;
+        roomReplyError(request, NOT_FOUND, "Party no longer exists");
         return;
     }
-    const Party *existing = partyFindByUser(app->rooms, invite->senderId);
+    if (!partyAdd(request, party)) return;
     invite->active = false;
-    if (existing && existing->memberCount >= PARTY_MAX_MEMBERS) {
-        roomReplyError(request, BUSY, "Party is full");
-        return;
-    }
-    Party *party = partyAcceptInvite(app->rooms, invite, request->user);
     roomReplyOk(request, NULL);
     pushInviteResult(app, invite, true);
-    partyBroadcastState(app, party);
-    socialPresence(app, invite->senderId);
+    socialPresence(app, party->leaderId);
     socialPresence(app, request->user);
 }
 
@@ -291,10 +269,6 @@ void handleInviteReply(const RoomRequest *request) {
 
     /* Lời mời còn hiệu lực nếu người nhận có thể thử lại sau trận hoặc hàng chờ. */
     if (roomRejectUnavailable(request)) return;
-    if (invite->isParty && queueContains(app->queue, invite->senderId)) {
-        roomReplyError(request, BUSY, "Inviter is in matchmaking");
-        return;
-    }
     if (invite->isParty) acceptPartyInvite(request, invite);
     else acceptRoomInvite(request, invite);
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Stage from './components/Stage.jsx';
 import InvitePopup from './components/InvitePopup.jsx';
+import KickedPopup from './components/KickedPopup.jsx';
 import Login from './pages/Login.jsx';
 import Lobby from './pages/Lobby.jsx';
 import CustomRoom from './pages/CustomRoom.jsx';
@@ -56,6 +57,7 @@ export default function App() {
         </Routes>
       </div>
       <InvitePopup />
+      <KickedPopup />
     </Stage>
   );
 }

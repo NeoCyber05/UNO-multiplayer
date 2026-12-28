@@ -156,7 +156,7 @@ Status storeProfileUpdate(Store *store, UserId id, const char *name, const char 
 /**
  * @brief Tạo tài khoản và hồ sơ trống trong một giao dịch.
  *
- * Mật khẩu phải được băm trước. Email đã tồn tại trả BAD_REQUEST, SQLite lỗi trả STORAGE_ERROR.
+ * Mật khẩu phải được băm trước. Email đã tồn tại trả EMAIL_TAKEN, SQLite lỗi trả STORAGE_ERROR.
  */
 Status storeAccountCreate(Store *store, const AccountCreate *newAccount, UserId *outId);
 

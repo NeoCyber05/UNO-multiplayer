@@ -46,16 +46,48 @@ void roomsBroadcastWithRemoved(App *app, const Room *room, UserId removed);
 void partySyncUser(App *app, UserId user);
 
 /**
- * @brief Thêm người nhận vào party của người mời, hoặc tạo party mới cho hai người.
- *
- * Party chỉ được tạo lúc chấp nhận để lời mời đang chờ chưa chiếm chỗ trong mảng party.
- *
- * @param[in,out] rooms  Bộ quản lý phòng.
- * @param[in]     invite Lời mời party đã kiểm tra.
- * @param[in]     user   Người chấp nhận lời mời.
- * @return Party sau khi thêm, hoặc NULL nếu hết chỗ.
+ * @brief Thêm người gửi lệnh vào party rồi phát PARTY_STATE.
+ * @param[in]     request Lệnh đang xử lý.
+ * @param[in,out] party   Party cần vào.
+ * @return false nếu không vào được, khi đó đã gửi ERROR.
  */
-Party *partyAcceptInvite(Rooms *rooms, const Invite *invite, UserId user);
+bool partyAdd(const RoomRequest *request, Party *party);
+
+/**
+ * @brief Xử lý ROOM_JOIN khi mã thuộc về một party.
+ * @param[in]     request Lệnh đang xử lý.
+ * @param[in,out] party   Party tìm được theo mã.
+ */
+void partyJoinByCode(const RoomRequest *request, Party *party);
+
+/**
+ * @brief Đọc mode của party. Party chỉ ghép ở hai mode đánh đội.
+ * @param[in]  payload Payload có trường mode.
+ * @param[out] mode    TWO_V_TWO hoặc SIDE.
+ * @return false nếu thiếu hoặc sai mode.
+ */
+bool partyParseMode(json_object *payload, Mode *mode);
+
+/**
+ * @brief Kiểm tra người này có đang ngồi cùng người thật khác trong phòng hoặc party không.
+ * @param[in] rooms Bộ quản lý phòng.
+ * @param[in] user  Tài khoản cần kiểm tra.
+ */
+bool roomsWithOthers(Rooms *rooms, UserId user);
+
+/**
+ * @brief Rời phòng hoặc party đang ngồi một mình để vào chỗ khác.
+ * @param[in] request Lệnh đang xử lý.
+ * @return false nếu đang ngồi cùng người khác, khi đó đã gửi ERROR.
+ */
+bool roomLeaveAlone(const RoomRequest *request);
+
+/**
+ * @brief Báo cho người vừa bị mời ra, để client phân biệt với việc tự rời.
+ * @param[in] app  Máy chủ.
+ * @param[in] user Người bị mời ra.
+ */
+void roomPushKicked(App *app, UserId user);
 
 /**
  * @brief Gửi PARTY_STATE cho mọi thành viên.
@@ -80,20 +112,18 @@ void roomReplyError(const RoomRequest *request, Status status, const char *messa
 void roomReplyOk(const RoomRequest *request, json_object *payload);
 
 /**
- * @brief Trả OK có mã phòng và số ghế rồi gửi ROOM_STATE cho cả phòng.
+ * @brief Đưa người gửi lệnh vào phòng, phát ROOM_STATE rồi trả OK có mã phòng và số ghế.
  * @param[in] request Lệnh ROOM_JOIN hoặc INVITE_REPLY.
- * @param[in] code    Mã phòng vừa vào.
- * @param[in] seat    Ghế được cấp.
+ * @param[in] code    Mã phòng cần vào.
+ * @return OK, hoặc mã lỗi đã gửi cho client.
  */
-void roomReplyJoined(const RoomRequest *request, const char *code, Seat seat);
+Status roomJoinByCode(const RoomRequest *request, const char *code);
 
 /**
- * @brief Đổi lỗi của roomsJoin thành ERROR có thông báo phù hợp.
- * @param[in] request     Lệnh đang xử lý.
- * @param[in] status      Mã lỗi từ roomsJoin.
- * @param[in] busyMessage Thông báo dùng cho BUSY.
+ * @brief Kiểm tra cả bốn ghế của phòng đã có người hoặc bot.
+ * @param[in] room Phòng cần kiểm tra.
  */
-void roomReplyJoinError(const RoomRequest *request, Status status, const char *busyMessage);
+bool roomIsFull(const Room *room);
 
 /**
  * @brief Từ chối lệnh nếu người dùng đang trong trận hoặc hàng chờ.
@@ -111,6 +141,25 @@ bool roomRejectUnavailable(const RoomRequest *request);
 Account roomLoadIdentity(App *app, UserId user);
 
 /**
+ * @brief Đọc UserId dạng chuỗi thập phân hoặc số nguyên JSON.
+ * @param[in] value Giá trị trong payload.
+ * @return UserId, hoặc 0 nếu sai kiểu.
+ */
+UserId roomReadUserId(json_object *value);
+
+/**
+ * @brief Xử lý SEAT_SWAP: đổi ngay với ghế trống hoặc bot, hoặc hỏi người đang ngồi ghế đó.
+ * @param[in] request Lệnh đang xử lý.
+ */
+void handleSeatSwap(const RoomRequest *request);
+
+/**
+ * @brief Xử lý SEAT_SWAP_REPLY: đồng ý hoặc từ chối đổi chỗ, rồi báo cho người xin.
+ * @param[in] request Lệnh đang xử lý.
+ */
+void handleSeatSwapReply(const RoomRequest *request);
+
+/**
  * @brief Xử lý INVITE_SEND: kiểm tra người nhận rồi đẩy INVITE cho họ.
  * @param[in] request Lệnh đang xử lý.
  */
@@ -123,7 +172,19 @@ void handleInviteSend(const RoomRequest *request);
 void handleInviteReply(const RoomRequest *request);
 
 /**
- * @brief Xử lý PARTY_LEAVE: rút party khỏi hàng chờ rồi giải tán.
+ * @brief Xử lý PARTY_CREATE: vào party đang có cùng mode, hoặc tạo party một người.
+ * @param[in] request Lệnh đang xử lý.
+ */
+void handlePartyCreate(const RoomRequest *request);
+
+/**
+ * @brief Xử lý PARTY_KICK: trưởng nhóm mời đồng đội ra.
+ * @param[in] request Lệnh đang xử lý.
+ */
+void handlePartyKick(const RoomRequest *request);
+
+/**
+ * @brief Xử lý PARTY_LEAVE: rút party khỏi hàng chờ rồi rời party.
  * @param[in] request Lệnh đang xử lý.
  */
 void handlePartyLeave(const RoomRequest *request);

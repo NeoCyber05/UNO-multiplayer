@@ -87,28 +87,104 @@ static void testSeatAssignment(void) {
     assert(room->seats[0].occupied && room->seats[0].userId == 101);
     assert(room->hostSeat == 0);
 
-    /* 2nd human joins -> seat 1 */
-    Seat seat2 = 255;
-    assert(roomsJoin(rooms, 102, "Bob", "bear", code, &seat2) == OK);
-    assert(seat2 == 1);
-    assert(room->seats[1].occupied && room->seats[1].userId == 102);
-
-    /* 3rd human joins -> seat 2 */
-    Seat seat3 = 255;
-    assert(roomsJoin(rooms, 103, "Charlie", "cat", code, &seat3) == OK);
-    assert(seat3 == 2);
-    assert(room->seats[2].occupied && room->seats[2].userId == 103);
-
-    /* 4th human joins -> seat 3 */
-    Seat seat4 = 255;
-    assert(roomsJoin(rooms, 104, "Dave", "dog", code, &seat4) == OK);
-    assert(seat4 == 3);
-    assert(room->seats[3].occupied && room->seats[3].userId == 104);
+    /* Each guest gets a random empty seat, so only the reported seat is known. */
+    for (UserId guest = 102; guest <= 104; guest++) {
+        Seat seat = 255;
+        assert(roomsJoin(rooms, guest, "Guest", "bear", code, &seat) == OK);
+        assert(seat > 0 && seat < ROOM_MAX_SEATS);
+        assert(room->seats[seat].occupied && room->seats[seat].userId == guest);
+    }
+    assert(room->seats[0].userId == 101);
 
     /* 5th human joining returns ROOM_FULL */
     Seat seat5 = 255;
     Status st5 = roomsJoin(rooms, 105, "Eve", "panda", code, &seat5);
     assert(st5 == ROOM_FULL);
+
+    roomsDestroy(rooms);
+}
+
+static void testGuestSeatIsRandom(void) {
+    enum { TRIES = 200 };
+    int picked[ROOM_MAX_SEATS] = {0};
+    for (int i = 0; i < TRIES; i++) {
+        Rooms *rooms = NULL;
+        assert(roomsInit(&rooms, NULL, NULL) == OK);
+        char code[7] = {0};
+        Seat seat = 0;
+        assert(roomsCreate(rooms, 101, "Host", "fox", CLASSIC, code) == OK);
+        assert(roomsJoin(rooms, 102, "Guest", "bear", code, &seat) == OK);
+        picked[seat]++;
+        roomsDestroy(rooms);
+    }
+    assert(picked[0] == 0);
+    for (int seat = 1; seat < ROOM_MAX_SEATS; seat++) assert(picked[seat] > 0);
+}
+
+static void testSeatSwap(void) {
+    enum { HOST = 1, GUEST = 2, THIRD = 3, NOW = 1000 };
+    Rooms *rooms = NULL;
+    assert(roomsInit(&rooms, NULL, NULL) == OK);
+    char code[7] = {0};
+    assert(roomsCreate(rooms, HOST, "Host", "fox", TWO_V_TWO, code) == OK);
+    Room *room = roomsFindByCode(rooms, code);
+    UserId target = 99;
+
+    /* An empty seat is taken at once, and hosting follows the person. */
+    uint64_t revision = room->revision;
+    assert(roomsRequestSwap(rooms, HOST, 2, NOW, &target) == OK && target == 0);
+    assert(!room->seats[0].occupied && room->seats[2].userId == HOST);
+    assert(room->hostSeat == 2 && room->revision > revision);
+    assert(roomsRequestSwap(rooms, HOST, 2, NOW, &target) == INVALID_ACTION);
+    assert(roomsRequestSwap(rooms, HOST, ROOM_MAX_SEATS, NOW, &target) == BAD_REQUEST);
+    assert(roomsRequestSwap(rooms, HOST, -1, NOW, &target) == BAD_REQUEST);
+    assert(roomsRequestSwap(rooms, GUEST, 0, NOW, &target) == NOT_FOUND);
+
+    /* A bot gives up its seat at once and is renamed after its new seat. */
+    assert(roomsSetBot(rooms, HOST, 0, HARD) == OK);
+    assert(roomsRequestSwap(rooms, HOST, 0, NOW, &target) == OK && target == 0);
+    assert(room->hostSeat == 0 && room->seats[2].isBot && room->seats[2].botLevel == HARD);
+    assert(strcmp(room->seats[2].name, "Bot 3") == 0);
+
+    /* A person must agree first, and only one request may wait. */
+    Seat guestSeat = 0, thirdSeat = 0;
+    assert(roomsJoin(rooms, GUEST, "Guest", "bear", code, &guestSeat) == OK);
+    assert(roomsJoin(rooms, THIRD, "Third", "cat", code, &thirdSeat) == OK);
+    assert(roomsRequestSwap(rooms, GUEST, 0, NOW, &target) == OK && target == HOST);
+    assert(room->seats[guestSeat].userId == GUEST);
+    assert(roomsRequestSwap(rooms, GUEST, thirdSeat, NOW, &target) == RATE_LIMITED);
+    assert(roomsAnswerSwap(rooms, THIRD, GUEST, true, NOW) == NOT_FOUND);
+
+    /* Refusing keeps the seats and blocks asking the same person again for a while. */
+    assert(roomsAnswerSwap(rooms, HOST, GUEST, false, NOW) == OK);
+    assert(room->hostSeat == 0 && room->seats[guestSeat].userId == GUEST);
+    assert(roomsAnswerSwap(rooms, HOST, GUEST, true, NOW) == NOT_FOUND);
+    /* Moving to another seat does not lift the block. */
+    assert(roomsKick(rooms, HOST, 2) == OK);
+    assert(roomsRequestSwap(rooms, GUEST, 2, NOW, &target) == OK && target == 0);
+    guestSeat = 2;
+    uint64_t later = NOW + SWAP_DECLINE_COOLDOWN_MS;
+    assert(roomsRequestSwap(rooms, GUEST, 0, later - 1, &target) == RATE_LIMITED);
+    assert(roomsRequestSwap(rooms, GUEST, 0, later, &target) == OK && target == HOST);
+
+    /* An unanswered request expires. */
+    later += SWAP_TIMEOUT_MS + 1;
+    assert(roomsAnswerSwap(rooms, HOST, GUEST, true, later) == NOT_FOUND);
+
+    /* Crossed requests swap once: the second answer must not undo the first. */
+    assert(roomsRequestSwap(rooms, GUEST, 0, later, &target) == OK);
+    assert(roomsRequestSwap(rooms, HOST, guestSeat, later, &target) == OK && target == GUEST);
+    assert(roomsAnswerSwap(rooms, HOST, GUEST, true, later) == OK);
+    assert(room->seats[0].userId == GUEST && room->seats[guestSeat].userId == HOST);
+    assert(room->hostSeat == guestSeat);
+    assert(roomsAnswerSwap(rooms, GUEST, HOST, true, later) == NOT_FOUND);
+
+    /* Leaving withdraws the request. Seats are fixed once the match starts. */
+    assert(roomsRequestSwap(rooms, THIRD, 0, later, &target) == OK && target == GUEST);
+    roomsLeave(rooms, THIRD);
+    assert(roomsAnswerSwap(rooms, GUEST, THIRD, true, later) == NOT_FOUND);
+    room->status = ROOM_STATUS_IN_MATCH;
+    assert(roomsRequestSwap(rooms, GUEST, thirdSeat, later, &target) == INVALID_ACTION);
 
     roomsDestroy(rooms);
 }
@@ -132,12 +208,13 @@ static void testHostPrivileges(void) {
     Room *room = roomsFindByCode(rooms, code);
     assert(room->mode == TWO_V_TWO);
 
-    assert(roomsSetBot(rooms, 101, 2, EASY) == OK);
-    assert(room->seats[2].occupied && room->seats[2].isBot);
+    int botSeat = s2 == 1 ? 2 : 1;
+    assert(roomsSetBot(rooms, 101, botSeat, EASY) == OK);
+    assert(room->seats[botSeat].occupied && room->seats[botSeat].isBot);
 
-    /* Host kicks guest at seat 1 -> allowed */
-    assert(roomsKick(rooms, 101, 1) == OK);
-    assert(!room->seats[1].occupied);
+    /* Host kicks guest -> allowed */
+    assert(roomsKick(rooms, 101, s2) == OK);
+    assert(!room->seats[s2].occupied);
 
     /* Host cannot kick self */
     assert(roomsKick(rooms, 101, 0) == INVALID_ACTION || roomsKick(rooms, 101, 0) == FORBIDDEN);
@@ -175,29 +252,32 @@ static void testHostMigration(void) {
 
     char code[7] = {0};
     assert(roomsCreate(rooms, 201, "User1", "fox", CLASSIC, code) == OK);
+    /* The bot takes seat 3 first, so the guests share seats 1 and 2 in either order. */
     Seat s2, s3;
+    assert(roomsSetBot(rooms, 201, 3, EASY) == OK);
     assert(roomsJoin(rooms, 202, "User2", "bear", code, &s2) == OK);
     assert(roomsJoin(rooms, 203, "User3", "cat", code, &s3) == OK);
-    assert(roomsSetBot(rooms, 201, 3, EASY) == OK);
+    UserId first = s2 == 1 ? 202 : 203;
+    UserId second = s2 == 1 ? 203 : 202;
 
     Room *room = roomsFindByCode(rooms, code);
     assert(room->hostSeat == 0);
 
     /* When host (User1) leaves before start, host migrates to the remaining human
-     * with the lowest seat number (User2, seat 1). */
+     * with the lowest seat number (seat 1). */
     roomsLeave(rooms, 201);
     assert(!room->seats[0].occupied);
     assert(room->hostSeat == 1);
-    assert(room->seats[1].occupied && room->seats[1].userId == 202);
+    assert(room->seats[1].occupied && room->seats[1].userId == first);
 
-    /* User2 leaves -> host migrates to User3 (seat 2) */
-    roomsLeave(rooms, 202);
+    /* That host leaves -> host migrates to the last human (seat 2) */
+    roomsLeave(rooms, first);
     assert(!room->seats[1].occupied);
     assert(room->hostSeat == 2);
-    assert(room->seats[2].occupied && room->seats[2].userId == 203);
+    assert(room->seats[2].occupied && room->seats[2].userId == second);
 
-    /* User3 (last human) leaves -> room is cleaned up even if bot was in seat 3 */
-    roomsLeave(rooms, 203);
+    /* The last human leaves -> room is cleaned up even if bot was in seat 3 */
+    roomsLeave(rooms, second);
     assert(roomsFindByCode(rooms, code) == NULL);
 
     roomsDestroy(rooms);
@@ -448,6 +528,8 @@ int main(void) {
     testRoomCodeGeneration();
     testRoomLimits();
     testSeatAssignment();
+    testGuestSeatIsRandom();
+    testSeatSwap();
     testHostPrivileges();
     testBotConfiguration();
     testHostMigration();

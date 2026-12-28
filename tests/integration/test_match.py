@@ -49,16 +49,19 @@ def wait_for_eof(sock, timeout):
 
 
 def start_classic_match(server):
-    """Four humans in one classic room; returns (clients, initial GAME_STATE per seat)."""
-    clients = login_many(server, SEAT_COUNT)
-    host = clients[0]
+    """Four humans in one classic room; returns (clients by seat, initial GAME_STATE per seat)."""
+    members = login_many(server, SEAT_COUNT)
+    host = members[0]
+    clients = [host] + [None] * (SEAT_COUNT - 1)
     created = host.request("ROOM_CREATE", {"mode": "classic"})
     assert created["type"] == "OK", created
     code = created["payload"]["roomId"]
     host.room_code = code
-    for client in clients[1:]:
+    for client in members[1:]:
         joined = client.request("ROOM_JOIN", {"code": code})
         assert joined["type"] == "OK", joined
+        # Guests get a random seat, so sort them by the seat the server picked.
+        clients[joined["payload"]["seat"]] = client
     started = host.request("ROOM_START", {})
     assert started["type"] == "OK", started
     states = [recv_game_state(client) for client in clients]

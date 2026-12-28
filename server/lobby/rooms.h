@@ -15,6 +15,8 @@ enum {
     PARTY_MAX_MEMBERS = 2,
     INVITE_TIMEOUT_MS = 30000,
     INVITE_DECLINE_COOLDOWN_MS = 60000,
+    SWAP_TIMEOUT_MS = 30000,
+    SWAP_DECLINE_COOLDOWN_MS = 60000,
     /* Mã hàng chờ dùng Q và năm chữ số nên số thứ tự quay vòng. */
     QUEUE_ROOM_SERIAL_LIMIT = 100000,
     /* Mã lời mời 32 ký tự hex và byte NUL, dư chỗ như MatchId. */
@@ -35,6 +37,13 @@ typedef struct {
 
 typedef Status (*OnMatchStart)(App *app, const RoomStart *roomStart, MatchId *outMatchId);
 
+/* Yêu cầu đổi chỗ gần nhất, nằm trong ghế người gửi nên tự mất khi người đó rời phòng. */
+typedef struct {
+    UserId targetId; /* 0 nếu chưa gửi yêu cầu nào. */
+    bool declined;
+    uint64_t atMs; /* Lúc gửi, hoặc lúc bị từ chối. */
+} SwapRequest;
+
 typedef struct {
     bool occupied;
     bool isBot;
@@ -42,6 +51,7 @@ typedef struct {
     char name[NAME_SIZE];
     char avatar[AVATAR_SIZE];
     BotLevel botLevel;
+    SwapRequest swap;
 } RoomSeat;
 
 typedef struct {
@@ -61,7 +71,7 @@ typedef struct {
     UserId senderId;
     UserId recipientId;
     bool isParty; /* true: mời vào party, false: mời vào phòng. */
-    char roomCode[ROOM_CODE_SIZE];
+    char roomCode[ROOM_CODE_SIZE]; /* Mã phòng hoặc mã party của người mời. */
     Mode mode; /* Mode hàng chờ, chỉ dùng cho lời mời vào party. */
     uint64_t createdAtMs;
     uint64_t declinedAtMs; /* 0 nếu chưa bị từ chối. */
@@ -74,6 +84,7 @@ typedef struct {
     UserId members[PARTY_MAX_MEMBERS];
     size_t memberCount;
     Mode mode;
+    char code[ROOM_CODE_SIZE]; /* Không trùng mã phòng, nên một ô nhập dùng cho cả hai. */
     uint64_t revision;
 } Party;
 
@@ -103,7 +114,7 @@ Status roomsInit(Rooms **outRooms, App *app, OnMatchStart onStart);
 void roomsDestroy(Rooms *rooms);
 
 /**
- * @brief Sinh mã sáu ký tự, tránh mã phòng đang dùng và vùng mã hàng chờ.
+ * @brief Sinh mã sáu ký tự, tránh mã của phòng và party đang dùng và vùng mã hàng chờ.
  */
 void roomsGenerateCode(Rooms *rooms, char outCode[ROOM_CODE_SIZE]);
 
@@ -154,6 +165,24 @@ Status roomsKick(Rooms *rooms, UserId requesterId, int seat);
 Status roomsSetMode(Rooms *rooms, UserId requesterId, Mode mode);
 
 /**
+ * @brief Chuyển sang ghế khác trong phòng chờ.
+ *
+ * Ghế trống hoặc ghế bot được đổi ngay và outTarget bằng 0. Ghế có người thì lưu yêu cầu và
+ * outTarget là người cần hỏi. Trả RATE_LIMITED nếu còn yêu cầu đang chờ hoặc vừa bị người đó từ
+ * chối.
+ */
+Status roomsRequestSwap(Rooms *rooms, UserId requesterId, int seat, uint64_t nowMs,
+                        UserId *outTarget);
+
+/**
+ * @brief Đồng ý hoặc từ chối yêu cầu đổi chỗ của requesterId.
+ *
+ * Trả NOT_FOUND nếu yêu cầu đã hết hạn hoặc không gửi cho userId.
+ */
+Status roomsAnswerSwap(Rooms *rooms, UserId userId, UserId requesterId, bool accept,
+                       uint64_t nowMs);
+
+/**
  * @brief Yêu cầu bộ điều phối mở trận đủ ghế.
  *
  * Phòng chỉ đổi trạng thái khi thành công.
@@ -190,7 +219,7 @@ void roomsDisconnect(App *app, UserId userId);
 Status roomsMakeMatch(App *app, Mode mode, const UserId users[4], MatchId *outMatchId);
 
 /**
- * @brief Xử lý lệnh ROOM_*, INVITE_* và PARTY_LEAVE của tài khoản đã xác thực.
+ * @brief Xử lý lệnh ROOM_*, SEAT_SWAP*, INVITE_* và PARTY_* của tài khoản đã xác thực.
  *
  * Luôn trả OK. Lỗi của lệnh được gửi cho client qua ERROR.
  */
@@ -226,9 +255,23 @@ void roomsUpdateIdentity(App *app, UserId userId, const char *name, const char *
 Party *partyFindByUser(Rooms *rooms, UserId userId);
 
 /**
- * @brief Giải tán party của userId và báo PARTY_STATE rỗng cho mọi thành viên.
+ * @brief Rời party và nhận PARTY_STATE rỗng.
+ *
+ * Người còn lại giữ party cùng mã và trở thành trưởng nhóm. Party đóng khi hết người.
  */
 void partyLeave(Rooms *rooms, UserId userId);
+
+/**
+ * @brief Tìm party theo mã, bỏ qua khác biệt chữ hoa và chữ thường.
+ */
+Party *partyFindByCode(Rooms *rooms, const char *code);
+
+/**
+ * @brief Tạo party một người và sinh mã cho người khác vào.
+ *
+ * Trả NULL nếu hết chỗ.
+ */
+Party *partyCreate(Rooms *rooms, UserId leaderId, Mode mode);
 
 /**
  * @brief Tìm lời mời đang hoạt động.

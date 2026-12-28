@@ -69,6 +69,40 @@ it('drops membership when the server dissolves the party or removes our seat', (
   expect(sessionReducer(before, { type: 'PARTY_STATE', payload: dissolved }).party).toBeNull();
 });
 
+it('keeps one place at a time and remembers being removed until it is read', () => {
+  const me = { userId: '1' };
+  const room = { roomId: 'room', revision: 1, seats: [me, null, null, null] };
+  const party = { partyId: 7, revision: 1, members: [me] };
+  const inParty = sessionReducer({ ...initialSession, me, room }, { type: 'PARTY_STATE', payload: party });
+  expect(inParty).toMatchObject({ room: null, party });
+  const inRoom = sessionReducer(inParty, { type: 'ROOM_STATE', payload: room });
+  expect(inRoom).toMatchObject({ room, party: null });
+  const removed = [
+    { type: 'ROOM_STATE', payload: { ...room, revision: 2, seats: [null, null, null, null] } }, { type: 'KICKED' },
+  ].reduce(sessionReducer, inRoom);
+  expect(removed).toMatchObject({ room: null, kicked: true });
+  expect(sessionReducer(removed, { type: 'KICKED_SEEN' }).kicked).toBe(false);
+});
+
+it('tracks seat swap requests until they are answered or the other player leaves', () => {
+  const room = { roomId: 'room', revision: 1, seats: [{ userId: '1' }, { userId: '2' }, { userId: '3' }] };
+  const start = { ...initialSession, me: { userId: '1' }, room };
+  const play = (...events) => events.reduce(sessionReducer, start);
+  const asked = { type: 'SEAT_SWAP_REQUEST', payload: { userId: '2' }, receivedAt: 10 };
+  const sent = { type: 'SEAT_SWAP_SENT', payload: { userId: '3' }, receivedAt: 20 };
+  expect(play(asked, sent).swaps).toEqual([
+    { userId: '2', outgoing: false, status: 'pending', receivedAt: 10 },
+    { userId: '3', outgoing: true, status: 'pending', receivedAt: 20 },
+  ]);
+  expect(play(asked, sent, { type: 'SEAT_SWAP_ANSWERED', payload: '2' }).swaps.map((swap) => swap.userId)).toEqual(['3']);
+  const declined = play(asked, sent, { type: 'SEAT_SWAP_RESULT', payload: { userId: '3', accepted: false }, receivedAt: 30 });
+  expect(declined.swaps.map((swap) => swap.userId)).toEqual(['2']);
+  expect(declined.declinedSwap).toEqual({ userId: '3', receivedAt: 30 });
+  const left = { ...room, revision: 2, seats: [{ userId: '1' }, null, { userId: '3' }] };
+  expect(play(asked, sent, { type: 'ROOM_STATE', payload: left }).swaps.map((swap) => swap.userId)).toEqual(['3']);
+  expect(play(asked, { type: 'ROOM_STATE', payload: null }).swaps).toEqual([]);
+});
+
 it('resumes session automatically after reconnect when logged in', async () => {
   const tokenRef = { current: 'tok-123' };
   const receive = vi.fn();

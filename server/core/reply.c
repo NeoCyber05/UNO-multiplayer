@@ -29,6 +29,7 @@ static const char *statusMessage(Status status) {
     case RATE_LIMITED: return "Too many requests";
     case STORAGE_ERROR: return "Storage unavailable";
     case SERVER_FULL: return "Server is full";
+    case EMAIL_TAKEN: return "Email is already registered";
     default: return "Request failed";
     }
 }

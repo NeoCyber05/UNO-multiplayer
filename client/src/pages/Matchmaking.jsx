@@ -5,6 +5,7 @@ import MenuBackground from '../components/MenuBackground.jsx';
 import { IconBack } from '../components/Icons.jsx';
 import { asPerson, useSocial } from '../context/SocialContext.jsx';
 import { useSession } from '../net/session';
+import useRoomEntry from '../hooks/useRoomEntry';
 import { MODES } from '../game/constants';
 import './pages.css';
 
@@ -14,6 +15,7 @@ export default function Matchmaking() {
   const navigate = useNavigate();
   const { me } = useSocial();
   const { queue, request, receive, connection } = useSession();
+  const { createRoom } = useRoomEntry();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const waiting = queue?.mode === cfg.key && queue.active === true;
@@ -40,6 +42,17 @@ export default function Matchmaking() {
     } catch (error) {
       setError(error.message);
     } finally {
+      setPending(false);
+    }
+  };
+
+  const playWithFriends = async () => {
+    setError('');
+    setPending(true);
+    try {
+      await createRoom(cfg.key);
+    } catch (error) {
+      setError(error.message);
       setPending(false);
     }
   };
@@ -79,6 +92,11 @@ export default function Matchmaking() {
           className={`btn btn--${waiting ? 'danger' : 'primary'}`} onClick={() => command(waiting)}>
           {waiting ? 'Huỷ tìm trận' : 'Tìm trận'}
         </button>
+        {!waiting && !cfg.teams && <>
+          <button type="button" className="btn btn--ghost" disabled={pending || connection !== 'connected'}
+            onClick={playWithFriends}>Tạo phòng có mã</button>
+          <p className="muted">Phòng có mã để chơi với bạn bè, không tính ELO</p>
+        </>}
       </div>
     </div>
   );

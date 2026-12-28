@@ -136,7 +136,7 @@ Status storeAccountCreate(Store *store, const AccountCreate *newAccount, UserId 
     /* Ghi rõ điểm khởi đầu vì file cũ vẫn giữ DEFAULT của lúc tạo bảng. */
     sqlite3_bind_int(stmt, 5, STORE_START_ELO);
     int resultCode = storeStepAndFinalize(stmt);
-    if (resultCode == SQLITE_CONSTRAINT) return storeRollback(store, BAD_REQUEST);
+    if (resultCode == SQLITE_CONSTRAINT) return storeRollback(store, EMAIL_TAKEN);
     if (resultCode != SQLITE_DONE) return storeRollback(store, STORAGE_ERROR);
 
     UserId newId = (UserId)sqlite3_last_insert_rowid(store->db);

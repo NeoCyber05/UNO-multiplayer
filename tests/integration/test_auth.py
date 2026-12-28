@@ -49,6 +49,8 @@ class TestAuth(unittest.TestCase):
                     self.assertTrue(is_error(invalid, "BAD_REQUEST"), invalid)
                 resp_reg = client.request("REGISTER", reg_payload)
                 self.assertEqual(resp_reg["type"], "OK")
+                duplicate = client.request("REGISTER", dict(reg_payload, name="Other"))
+                self.assertTrue(is_error(duplicate, "EMAIL_TAKEN"), duplicate)
 
                 # 2. Login with correct password
                 login_payload = {

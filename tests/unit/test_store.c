@@ -726,8 +726,8 @@ static void testAccountCreateIsAtomic(void) {
     assert(dbQueryInt(db, "SELECT count(*) FROM accounts;") == 1);
     assert(dbQueryInt(db, "SELECT count(*) FROM profile_stats;") == 1);
 
-    /* Duplicate email still maps to BAD_REQUEST and leaves no open transaction. */
-    assert(storeAccountCreate(store, &c, &uid) == BAD_REQUEST);
+    /* Duplicate email maps to EMAIL_TAKEN and leaves no open transaction. */
+    assert(storeAccountCreate(store, &c, &uid) == EMAIL_TAKEN);
     assert(sqlite3_get_autocommit(db) != 0);
 
     storeClose(store);

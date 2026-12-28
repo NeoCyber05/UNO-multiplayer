@@ -15,9 +15,7 @@ Status roomsStart(App *app, const char *roomId) {
     if (room->status != ROOM_STATUS_WAITING) return INVALID_ACTION;
 
     /* Sao chép người chơi sau khi đủ ghế để không tạo trận thiếu người. */
-    for (int i = 0; i < ROOM_MAX_SEATS; i++) {
-        if (!room->seats[i].occupied) return INVALID_ACTION;
-    }
+    if (!roomIsFull(room)) return INVALID_ACTION;
 
     if (!rooms->onStart) return BUSY;
 

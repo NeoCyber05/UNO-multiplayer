@@ -40,7 +40,8 @@ void roomsGenerateCode(Rooms *rooms, char outCode[ROOM_CODE_SIZE]) {
         candidate[ROOM_CODE_LENGTH] = '\0';
 
         /* Phòng đang tạo chưa active nên không tự trùng với chính nó. */
-        bool collision = isQueueRoomId(candidate) || roomsFindByCode(rooms, candidate) != NULL;
+        bool collision = isQueueRoomId(candidate) || roomsFindByCode(rooms, candidate) != NULL ||
+                         partyFindByCode(rooms, candidate) != NULL;
         if (!collision) {
             memcpy(outCode, candidate, ROOM_CODE_SIZE);
             break;
@@ -87,6 +88,13 @@ Room *roomsFindByUser(Rooms *rooms, UserId userId) {
         }
     }
     return NULL;
+}
+
+bool roomIsFull(const Room *room) {
+    for (int i = 0; i < ROOM_MAX_SEATS; i++) {
+        if (!room->seats[i].occupied) return false;
+    }
+    return true;
 }
 
 /* Đặt người thật vào ghế trống. Tên hoặc avatar NULL dùng giá trị mặc định. */
@@ -138,15 +146,16 @@ Status roomsJoin(Rooms *rooms, UserId userId, const char *name, const char *avat
     Room *room = roomsFindByCode(rooms, code);
     if (!room) return NOT_FOUND;
 
-    int emptySeat = -1;
+    int emptySeats[ROOM_MAX_SEATS];
+    int emptyCount = 0;
     for (int i = 0; i < ROOM_MAX_SEATS; i++) {
-        if (!room->seats[i].occupied) {
-            emptySeat = i;
-            break;
-        }
+        if (!room->seats[i].occupied) emptySeats[emptyCount++] = i;
     }
     /* Bỏ trận làm trống ghế trong phòng, nhưng trận đang chạy không nhận thêm người. */
-    if (emptySeat < 0 || room->status != ROOM_STATUS_WAITING) return ROOM_FULL;
+    if (emptyCount == 0 || room->status != ROOM_STATUS_WAITING) return ROOM_FULL;
+    uint8_t pick;
+    appRandomBytes(&pick, sizeof pick);
+    int emptySeat = emptySeats[pick % emptyCount];
 
     fillHumanSeat(&room->seats[emptySeat], userId, name, avatar, "Player");
     room->revision++;

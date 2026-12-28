@@ -103,21 +103,72 @@ static void broadcastByCode(App *app, const char *code) {
     if (room) roomsBroadcastState(app, room);
 }
 
-void roomReplyJoined(const RoomRequest *request, const char *code, Seat seat) {
-    json_object *payload = roomCodeJson(code);
-    json_object_object_add(payload, "seat", json_object_new_int(seat));
-    roomReplyOk(request, payload);
-    broadcastByCode(request->app, code);
-    socialPresence(request->app, request->user);
+bool roomsWithOthers(Rooms *rooms, UserId user) {
+    const Party *party = partyFindByUser(rooms, user);
+    if (party && party->memberCount > 1) return true;
+    const Room *room = roomsFindByUser(rooms, user);
+    if (!room) return false;
+    for (int i = 0; i < ROOM_MAX_SEATS; i++) {
+        const RoomSeat *seat = &room->seats[i];
+        if (seat->occupied && !seat->isBot && seat->userId != user) return true;
+    }
+    return false;
 }
 
-void roomReplyJoinError(const RoomRequest *request, Status status, const char *busyMessage) {
+bool roomLeaveAlone(const RoomRequest *request) {
+    Rooms *rooms = request->app->rooms;
+    if (roomsWithOthers(rooms, request->user)) {
+        roomReplyError(request, BUSY, "Already in a room or party");
+        return false;
+    }
+    roomsLeave(rooms, request->user);
+    partyLeave(rooms, request->user);
+    return true;
+}
+
+void roomPushKicked(App *app, UserId user) {
+    json_object *payload = json_object_new_object();
+    (void)appPush(app, user, "KICKED", payload);
+    json_object_put(payload);
+}
+
+static void replyJoinError(const RoomRequest *request, Status status) {
     switch (status) {
-        case BUSY: roomReplyError(request, status, busyMessage); break;
+        case BUSY: roomReplyError(request, status, "User already in a room"); break;
         case NOT_FOUND: roomReplyError(request, status, "Room not found"); break;
         case ROOM_FULL: roomReplyError(request, status, "Room is full"); break;
         default: roomReplyError(request, INVALID_ACTION, "Could not join room"); break;
     }
+}
+
+Status roomJoinByCode(const RoomRequest *request, const char *code) {
+    App *app = request->app;
+    /* Xét phòng đích trước, để mã sai không làm mất chỗ đang ngồi. */
+    const Room *target = roomsFindByCode(app->rooms, code);
+    Status status = OK;
+    if (!target) status = NOT_FOUND;
+    else if (target == roomsFindByUser(app->rooms, request->user)) status = BUSY;
+    else if (target->status != ROOM_STATUS_WAITING || roomIsFull(target)) status = ROOM_FULL;
+    if (status != OK) {
+        replyJoinError(request, status);
+        return status;
+    }
+    if (!roomLeaveAlone(request)) return BUSY;
+
+    Account account = roomLoadIdentity(app, request->user);
+    Seat seat = 0;
+    status = roomsJoin(app->rooms, request->user, account.name, account.avatar, code, &seat);
+    if (status != OK) {
+        replyJoinError(request, status);
+        return status;
+    }
+    /* Trạng thái đi trước phản hồi để client đã có phòng khi chuyển trang. */
+    broadcastByCode(app, code);
+    json_object *payload = roomCodeJson(code);
+    json_object_object_add(payload, "seat", json_object_new_int(seat));
+    roomReplyOk(request, payload);
+    socialPresence(app, request->user);
+    return OK;
 }
 
 static void replyHostError(const RoomRequest *request, Status status,
@@ -148,11 +199,14 @@ static void handleCreate(const RoomRequest *request) {
         return;
     }
 
+    /* Mỗi người chỉ ở một phòng hoặc một party. */
+    partyLeave(request->app->rooms, request->user);
+    /* Trạng thái đi trước phản hồi để client đã có phòng khi chuyển trang. */
+    broadcastByCode(request->app, code);
     json_object *payload = roomCodeJson(code);
     json_object_object_add(payload, "mode", json_object_new_string(roomModeName(mode)));
     json_object_object_add(payload, "seat", json_object_new_int(0));
     roomReplyOk(request, payload);
-    broadcastByCode(request->app, code);
     socialPresence(request->app, request->user);
 }
 
@@ -165,15 +219,9 @@ static void handleJoin(const RoomRequest *request) {
     if (roomRejectUnavailable(request)) return;
 
     const char *code = json_object_get_string(codeValue);
-    Account account = roomLoadIdentity(request->app, request->user);
-    Seat seat = 0;
-    Status status = roomsJoin(request->app->rooms, request->user, account.name,
-                              account.avatar, code, &seat);
-    if (status != OK) {
-        roomReplyJoinError(request, status, "User already in a room");
-        return;
-    }
-    roomReplyJoined(request, code, seat);
+    Party *party = partyFindByCode(request->app->rooms, code);
+    if (party) partyJoinByCode(request, party);
+    else (void)roomJoinByCode(request, code);
 }
 
 static void handleLeave(const RoomRequest *request) {
@@ -279,7 +327,10 @@ static void handleKick(const RoomRequest *request) {
     roomReplyOk(request, payload);
     room = roomsFindByUser(app->rooms, request->user);
     if (room) roomsBroadcastWithRemoved(app, room, kicked);
-    if (kicked) socialPresence(app, kicked);
+    if (kicked) {
+        roomPushKicked(app, kicked);
+        socialPresence(app, kicked);
+    }
 }
 
 static void handleStart(const RoomRequest *request) {
@@ -313,9 +364,13 @@ Status roomsHandle(App *app, ConnId conn, UserId user, const Envelope *envelope)
         {"ROOM_BOT", handleBot},
         {"ROOM_KICK", handleKick},
         {"ROOM_START", handleStart},
+        {"SEAT_SWAP", handleSeatSwap},
+        {"SEAT_SWAP_REPLY", handleSeatSwapReply},
         {"INVITE_SEND", handleInviteSend},
         {"INVITE_REPLY", handleInviteReply},
+        {"PARTY_CREATE", handlePartyCreate},
         {"PARTY_LEAVE", handlePartyLeave},
+        {"PARTY_KICK", handlePartyKick},
     };
     for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) {
         if (strcmp(envelope->type, commands[i].type) == 0) {

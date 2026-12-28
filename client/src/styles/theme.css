@@ -252,15 +252,15 @@ img { user-select: none; }
   100% { opacity: 0; transform: translate(-50%, -8px); }
 }
 
-/* ---------- Lời mời chơi ---------- */
-.invite-popup { width: 420px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
-.invite-popup:focus { outline: none; }
-.invite-popup p { margin: 0; }
-.invite-popup__title { margin: 0; font-size: 26px; }
-.invite-popup__text { font-size: 17px; overflow-wrap: anywhere; }
-.invite-popup__time { font-size: 13px; }
-.invite-popup__error { font-size: 13px; font-weight: 700; color: #c43d3d; }
-.invite-popup__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; margin-top: 6px; }
+/* ---------- Pop-up hỏi ý kiến ---------- */
+.confirm-popup { width: 420px; display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+.confirm-popup:focus { outline: none; }
+.confirm-popup p { margin: 0; }
+.confirm-popup__title { margin: 0; font-size: 26px; }
+.confirm-popup__text { font-size: 17px; overflow-wrap: anywhere; }
+.confirm-popup__time { font-size: 13px; }
+.confirm-popup__error { font-size: 13px; font-weight: 700; color: #c43d3d; }
+.confirm-popup__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; margin-top: 6px; }
 
 /* ---------- Menu background ---------- */
 .menu-bg {

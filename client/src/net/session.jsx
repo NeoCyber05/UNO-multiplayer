@@ -51,6 +51,7 @@ export function SessionProvider({ children }) {
       if (type === 'INVITE_REPLY' && (error.code === 'NOT_FOUND' || error.code === 'ROOM_FULL')) {
         receive('INVITE_EXPIRED', payload.inviteId);
       }
+      if (type === 'SEAT_SWAP_REPLY' && error.code === 'NOT_FOUND') receive('SEAT_SWAP_ANSWERED', payload.userId);
       throw error;
     }
     if (type === 'LOGIN') {
@@ -66,6 +67,7 @@ export function SessionProvider({ children }) {
     if (type === 'QUEUE_LEAVE') receive('QUEUE_STATE', null);
     if (type === 'MATCH_LEAVE') receive('MATCH_LEFT', response);
     if (type === 'INVITE_SEND') receive('INVITE_SENT', { ...payload, inviteId: response.inviteId });
+    if (type === 'SEAT_SWAP_REPLY') receive('SEAT_SWAP_ANSWERED', payload.userId);
     if (type === 'INVITE_REPLY') receive('INVITE_RESULT', { inviteId: payload.inviteId, accepted: payload.accept });
     if (type === 'PROFILE_UPDATE' && response?.profile) receive('PROFILE_STATE', response.profile);
     return response;

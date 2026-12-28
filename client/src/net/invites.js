@@ -1,4 +1,4 @@
-// Khớp với INVITE_TIMEOUT_MS của server.
+// Khớp với INVITE_TIMEOUT_MS và SWAP_TIMEOUT_MS của server.
 export const INVITE_TIMEOUT_MS = 30000;
 export const INVITE_HISTORY_MAX = 20;
 
@@ -15,6 +15,12 @@ export function settleInvite(invites, inviteId, status) {
 /** Server hủy mọi lời mời đang chờ khi phiên ngắt, nên lịch sử không giữ chúng ở "đang chờ". */
 export function expirePending(invites) {
   return invites.map((invite) => (invite.status === 'pending' ? { ...invite, status: 'expired' } : invite));
+}
+
+/** Mốc muộn nhất mà một lời mời còn chờ, 0 nếu không còn lời mời nào chờ. */
+export function lastDeadline(invites) {
+  return Math.max(0, ...invites.filter((invite) => invite.status === 'pending')
+    .map((invite) => invite.receivedAt + INVITE_TIMEOUT_MS));
 }
 
 /** Tính trạng thái và số giây còn lại tại thời điểm now (cùng đồng hồ performance.now với receivedAt). */

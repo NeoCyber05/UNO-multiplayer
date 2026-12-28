@@ -5,6 +5,7 @@ import MenuBackground from '../components/MenuBackground.jsx';
 import { IconCards, IconCheck, IconCrown, IconMegaphone, IconPlay, IconPlus, IconSwords, IconTrophy } from '../components/Icons.jsx';
 import { useSocial } from '../context/SocialContext.jsx';
 import { useSession } from '../net/session';
+import useRoomEntry from '../hooks/useRoomEntry';
 import { toMatchSummary } from '../net/view';
 import RankBadge from '../components/RankBadge.jsx';
 import { MODES } from '../game/constants';
@@ -16,12 +17,20 @@ export default function MatchResult() {
   const navigate = useNavigate();
   const { friendState, sendFriendRequest } = useSocial();
   const { result } = useSession();
+  const { createRoom, openTeam } = useRoomEntry();
   const m = useMemo(() => result ? toMatchSummary(result, result.viewerSeat) : null, [result]);
   const [toast, setToast] = useState(null);
   const notify = (text) => setToast({ id: Date.now(), text });
   if (!m) return <Navigate to="/lobby" replace />;
 
   const cfg = MODES[m.mode];
+  const enter = async (operation) => {
+    try {
+      await operation();
+    } catch (error) {
+      notify(error.message);
+    }
+  };
   const addFriend = async (p) => {
     try {
       await sendFriendRequest(p);
@@ -91,12 +100,12 @@ export default function MatchResult() {
         <div className="mr__actions">
           <button type="button" className="btn btn--outline" onClick={() => navigate('/lobby')}>Về sảnh</button>
           {m.ranked && m.teams && (
-            <button type="button" className="btn btn--ghost" onClick={() => navigate(`/room/${m.mode}`)}>Về phòng</button>
+            <button type="button" className="btn btn--ghost" onClick={() => enter(() => openTeam(m.mode))}>Về phòng</button>
           )}
           <button
             type="button"
             className="btn btn--primary"
-            onClick={() => navigate(m.ranked ? `/matchmaking/${m.mode}` : '/custom')}
+            onClick={() => m.ranked ? navigate(`/matchmaking/${m.mode}`) : enter(() => createRoom(m.mode))}
           >
             <IconPlay /> Chơi tiếp
           </button>

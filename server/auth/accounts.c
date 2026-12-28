@@ -86,7 +86,6 @@ static void handleRegister(App *app, ConnId conn, const Envelope *envelope) {
     }
 
     UserId newUserId = 0;
-    /* Store trả BAD_REQUEST cho email đã đăng ký. */
     Status status = storeAccountCreate(app->store, &newAccount, &newUserId);
     if (status != OK) {
         appReplyStatus(app, conn, envelope->id, status);

@@ -144,9 +144,9 @@ Status frameEncode(const Envelope *envelope, uint8_t *out, size_t capacity, size
 static const char *const STATUS_NAMES[] = {
     "OK", "BAD_REQUEST", "UNAUTHENTICATED", "FORBIDDEN", "BUSY", "NOT_FOUND",
     "ROOM_FULL", "INVALID_ACTION", "NOT_YOUR_TURN", "STALE_TURN",
-    "STALE_REQUEST", "RATE_LIMITED", "STORAGE_ERROR", "SERVER_FULL"
+    "STALE_REQUEST", "RATE_LIMITED", "STORAGE_ERROR", "SERVER_FULL", "EMAIL_TAKEN"
 };
-_Static_assert(sizeof STATUS_NAMES / sizeof STATUS_NAMES[0] == SERVER_FULL + 1,
+_Static_assert(sizeof STATUS_NAMES / sizeof STATUS_NAMES[0] == EMAIL_TAKEN + 1,
                "STATUS_NAMES must list every Status in enum order");
 
 const char *statusCode(Status status) {

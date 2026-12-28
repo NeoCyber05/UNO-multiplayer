@@ -364,6 +364,7 @@
 .pf-match__delta.is-down { color: var(--red); }
 
 .pf-ach-sum { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.pf-ach-note { margin: 0 0 14px; font-size: 12px; }
 .pf-ach-sum__text { font-size: 13px; color: var(--text-muted); }
 .pf-ach-sum__text b { font-size: 20px; color: var(--text); margin-right: 4px; }
 .pf-badges { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
