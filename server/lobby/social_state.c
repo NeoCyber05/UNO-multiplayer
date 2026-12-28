@@ -159,6 +159,7 @@ static json_object *historyJson(const Profile *profile) {
         json_object *object = json_object_new_object();
         json_object_object_add(object, "matchId", json_object_new_string(row->matchId));
         json_object_object_add(object, "mode", json_object_new_string(modeKey(row->mode)));
+        json_object_object_add(object, "ranked", json_object_new_boolean(row->ranked));
         json_object_object_add(object, "won", json_object_new_boolean(row->won));
         json_object_object_add(object, "delta", json_object_new_int(row->eloDelta));
         /* SQLite lưu giây Unix, giao thức dùng mili giây. */

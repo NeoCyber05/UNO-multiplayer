@@ -177,10 +177,11 @@
 .room-seat--top { left: 315px; top: 0; }
 .room-seat--left { left: 0; top: 200px; }
 .room-seat--right { right: 0; top: 200px; }
-.room__legend { display: flex; gap: 22px; font-size: 12px; color: var(--text-muted); }
-.room__legend span { display: flex; align-items: center; gap: 6px; }
 
-.room__side { flex-grow: 1; max-width: 460px; height: 100%; display: flex; flex-direction: column; gap: 16px; padding: 30px 0; }
+.room__side { flex-grow: 1; max-width: 460px; }
+.room__friends { min-height: 220px; max-height: 420px; overflow-y: auto; }
+.room__empty { margin: auto; padding: 0 24px; text-align: center; font-size: 14px; line-height: 1.6; }
+.room__box .room__cta { height: 56px; font-size: 16px; }
 .room__box { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 .room__box .label { margin-bottom: 0; }
 
@@ -238,7 +239,7 @@
 }
 .custom-room .rule-tab__check svg { visibility: hidden; }
 /* Ảnh thẻ mode 2:3, minh họa nằm nửa trên nên cắt lấy phần đó. */
-.custom-room .rule-tab__art { width: 100%; height: 92px; object-fit: cover; object-position: 50% 22%; border-radius: 9px; }
+.custom-room .rule-tab__art { width: 100%; height: 72px; object-fit: cover; object-position: 50% 22%; border-radius: 9px; }
 .custom-room .rule-tab:hover { border-color: var(--blue); }
 .custom-room .rule-tab.is-on { border-color: var(--yellow); background: color-mix(in srgb, var(--yellow) 18%, var(--bg-elevated)); }
 .custom-room .rule-tab.is-on .rule-tab__check { background: var(--text); border-color: var(--text); color: var(--bg-elevated); }
@@ -248,7 +249,8 @@
 .seat-chip--host { color: var(--yellow); background: rgba(255, 201, 74, 0.12); }
 .seat-chip--team { color: var(--green); background: rgba(53, 211, 153, 0.12); }
 .seat-chip--enemy { color: var(--red); background: rgba(255, 82, 98, 0.12); }
-.seat-actions { display: flex; gap: 6px; }
+.seat-chips, .seat-actions { display: flex; justify-content: center; gap: 6px; }
+.seat-chips:empty { display: none; }
 .seat-level {
   --c: var(--line);
   height: 30px;
@@ -317,7 +319,6 @@
 .mm > .btn { min-width: 210px; height: 54px; font-size: 16px; }
 
 /* ---------- Phòng tổ đội (2 vs 2 / Side) ---------- */
-.team-friends { max-height: 420px; overflow-y: auto; }
 .btn.is-waiting { color: var(--yellow); border-color: var(--yellow); animation: wait-pulse 1.2s ease-in-out infinite; }
 
 /* ---------- Tổng kết trận ---------- */

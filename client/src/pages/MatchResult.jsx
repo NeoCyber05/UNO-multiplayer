@@ -6,7 +6,7 @@ import { IconCards, IconCheck, IconCrown, IconMegaphone, IconPlay, IconPlus, Ico
 import { useSocial } from '../context/SocialContext.jsx';
 import { useSession } from '../net/session';
 import useRoomEntry from '../hooks/useRoomEntry';
-import { toMatchSummary } from '../net/view';
+import { signed, toMatchSummary } from '../net/view';
 import RankBadge from '../components/RankBadge.jsx';
 import { MODES } from '../game/constants';
 import './pages.css';
@@ -56,7 +56,7 @@ export default function MatchResult() {
         <div className="mr__head">
           <div className="mr__title display">{m.won ? 'CHIẾN THẮNG!' : 'THUA RỒI!'}</div>
           <div className="mr__sub">
-            {m.teams ? (m.won ? 'Đội bạn thắng' : 'Đội đối thủ thắng') : m.won ? 'Bạn về nhất' : `${winnerName(m)} về nhất`}
+            {m.walkover ? 'Đối thủ đã rời hết' : m.teams ? (m.won ? 'Đội bạn thắng' : 'Đội đối thủ thắng') : m.won ? 'Bạn về nhất' : `${winnerName(m)} về nhất`}
             <span className="mr__sep" />
             <span className="dot" style={{ background: cfg.accent }} /> {cfg.label}
             <span className="mr__sep" />
@@ -71,7 +71,7 @@ export default function MatchResult() {
             <span className="muted">→</span>
             <span className="display mr__elo-num">{eloAfter.toLocaleString('vi-VN')}</span>
             <span className={`display mr__delta ${m.eloDelta >= 0 ? 'is-up' : 'is-down'}`}>
-              {m.eloDelta >= 0 ? `+${m.eloDelta}` : m.eloDelta}
+              {signed(m.eloDelta)}
             </span>
             <RankBadge elo={eloAfter} size={40} label />
           </div>
@@ -132,7 +132,7 @@ function PlayerRow({ p, rank, relation, onAdd }) {
         <div className="mr-row__name">
           {p.isHuman ? `${p.name} (Bạn)` : p.name}
           {p.left && <span className="chip">Đã rời trận</span>}
-          {p.isWinner && <span className="mr-row__crown" title="Hết bài trước"><IconCrown size={16} /></span>}
+          {p.isWinner && <span className="mr-row__crown" title="Thắng trận"><IconCrown size={16} /></span>}
         </div>
         <div className="mr-row__stats">
           <span><IconCards size={14} /> {played} lá đã đánh</span>
@@ -141,8 +141,10 @@ function PlayerRow({ p, rank, relation, onAdd }) {
         </div>
       </div>
       <div className="mr-row__score">
-        <b className="display">{p.cardsLeft ? `-${p.points}` : '+0'}</b>
-        <span>{p.cardsLeft} lá còn lại</span>
+        {p.eloDelta == null
+          ? <b className="display">{p.cardsLeft} lá</b>
+          : <b className={`display ${p.eloDelta >= 0 ? 'is-up' : 'is-down'}`}>{signed(p.eloDelta)} ELO</b>}
+        <span>{p.eloDelta == null ? 'còn lại' : `${p.cardsLeft} lá còn lại`}</span>
       </div>
       <div className="mr-row__friend">
         {relation === 'friend' && <span className="chip mr-row__tag">Bạn bè</span>}

@@ -435,8 +435,26 @@ Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_
     return OK;
 }
 
+/* Trả về ghế thắng khi mọi đối thủ đã bỏ trận, -1 nếu trận còn tiếp tục. Người mất mạng và bot xếp
+ * từ phòng chờ không phải người bỏ trận, nên vẫn là đối thủ. */
+static int lastOpponentLeft(const Match *match) {
+    const PlayerResult *players = match->result.players;
+    const int *team = match->game.team;
+    for (int seat = 0; seat < SEAT_COUNT; seat++) {
+        if (!players[seat].userId || players[seat].left) continue;
+        bool alone = true;
+        for (int other = 0; other < SEAT_COUNT; other++) {
+            bool teammate = team[seat] >= 0 && team[other] == team[seat];
+            if (other != seat && !teammate && !players[other].left) alone = false;
+        }
+        if (alone) return seat;
+    }
+    return -1;
+}
+
 /* Người chơi chủ động rời trận: bị xử thua ngay, khác với mất mạng vẫn được giữ ghế để vào lại.
- * Tài khoản được giải phóng để chơi trận khác, còn bot đánh nốt để ba người kia không dở ván. */
+ * Tài khoản được giải phóng để chơi trận khác. Bot đánh nốt để những người còn lại không dở ván,
+ * trừ khi đối thủ đã rời hết thì bên ở lại thắng luôn. */
 static Status leaveMatch(Matches *matches, Match *match, Seat seat, uint64_t nowMs) {
     MatchEvent event = {.seq = match->game.eventSeq + 1,
                         .revision = match->game.revision + 1,
@@ -458,6 +476,17 @@ static Status leaveMatch(Matches *matches, Match *match, Seat seat, uint64_t now
     match->game.revision = event.revision;
     match->game.players[seat].isBot = true;
     match->game.players[seat].botLevel = NORMAL;
+
+    int winner = lastOpponentLeft(match);
+    if (winner >= 0) {
+        match->connected[seat] = false;
+        match->game.phase = FINISHED;
+        match->game.winnerSeat = winner;
+        match->game.winnerTeam = match->game.team[winner];
+        /* Phần thua của người rời đã lưu xong. Lưu kết quả lỗi thì tickMatch tự làm lại. */
+        endMatch(matches, match, MATCH_FINALIZED, nowMs);
+        return OK;
+    }
     if (seat == match->game.turn) match->botAt = nowMs + botTurnDelay(&match->game);
     updatePresence(matches, match, seat, false, nowMs);
     return OK;

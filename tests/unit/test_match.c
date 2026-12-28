@@ -342,6 +342,86 @@ static void testBotDelayByLevel(Matches *matches, RoomStart room, Capture *messa
     assert(seen[EASY] && seen[NORMAL] && seen[HARD] && sawFollowUp);
 }
 
+static void leaveSeat(Matches *matches, const RoomStart *room, Seat seat, const MatchId *matchId,
+                      uint64_t nowMs) {
+    UserId userId = room->players[seat].userId;
+    assert(send(matches, userId, "MATCH_LEAVE", matchId, 1, nowMs) == OK);
+    assert(!matchesContains(matches, userId));
+}
+
+/* Đối thủ rời hết thì người ở lại thắng ngay, kể cả khi đang mất mạng. */
+static void testLastPlayerWins(Matches *matches, Store *store, RoomStart room, Capture *messages) {
+    sqlite3 *db = storeGetDb(store);
+    room.mode = CLASSIC;
+    room.ranked = true;
+    for (int online = 0; online < 2; online++) {
+        assert(sqlite3_exec(db, "UPDATE accounts SET elo = 1000", NULL, NULL, NULL) == SQLITE_OK);
+        MatchId matchId;
+        uint64_t nowMs = 3000000;
+        assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
+        int results = messages->results;
+        int finished = messages->finished;
+        leaveSeat(matches, &room, 1, (const MatchId *)&matchId, nowMs);
+        leaveSeat(matches, &room, 2, (const MatchId *)&matchId, nowMs);
+        assert(messages->finished == finished);
+        UserId last = room.players[0].userId;
+        if (!online) assert(matchesConnected(matches, last, false, nowMs) == OK);
+        leaveSeat(matches, &room, 3, (const MatchId *)&matchId, nowMs);
+        assert(messages->finished == finished + 1);
+        assert(messages->results == results + online);
+        assert(!matchesContains(matches, last));
+
+        Profile profile;
+        assert(storeProfileGet(store, last, &profile) == OK);
+        assert(!strcmp(profile.history[0].matchId, matchId));
+        assert(profile.history[0].won && profile.history[0].ranked);
+        assert(profile.history[0].eloDelta == RANKED_WIN_ELO - RANKED_START_ELO);
+        assert(profile.elo == RANKED_WIN_ELO);
+    }
+}
+
+/* Trận đội xong khi cả hai đối thủ rời. Đồng đội rời trước đó vẫn thua. */
+static void testLastTeamWins(Matches *matches, Store *store, RoomStart room, Capture *messages) {
+    room.mode = TWO_V_TWO;
+    room.ranked = false;
+    MatchId matchId;
+    uint64_t nowMs = 4000000;
+    assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
+    int finished = messages->finished;
+    leaveSeat(matches, &room, 2, (const MatchId *)&matchId, nowMs);
+    leaveSeat(matches, &room, 1, (const MatchId *)&matchId, nowMs);
+    assert(messages->finished == finished);
+    leaveSeat(matches, &room, 3, (const MatchId *)&matchId, nowMs);
+    assert(messages->finished == finished + 1);
+
+    for (Seat seat = 0; seat < 4; seat++) {
+        Profile profile;
+        assert(storeProfileGet(store, room.players[seat].userId, &profile) == OK);
+        assert(!strcmp(profile.history[0].matchId, matchId));
+        assert(profile.history[0].won == (seat == 0) && !profile.history[0].ranked);
+        assert(profile.history[0].eloDelta == 0);
+    }
+}
+
+/* Bot xếp từ phòng chờ vẫn là đối thủ, nên trận tiếp tục khi người kia rời. */
+static void testLobbyBotKeepsMatchGoing(Matches *matches, RoomStart room, Capture *messages) {
+    room.mode = CLASSIC;
+    room.ranked = false;
+    for (Seat seat = 2; seat < 4; seat++) {
+        room.players[seat].userId = 0;
+        room.players[seat].isBot = true;
+        room.players[seat].botLevel = NORMAL;
+    }
+    MatchId matchId;
+    uint64_t nowMs = 5000000;
+    assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
+    int results = messages->results;
+    leaveSeat(matches, &room, 1, (const MatchId *)&matchId, nowMs);
+    assert(matchesContains(matches, room.players[0].userId));
+    leaveSeat(matches, &room, 0, (const MatchId *)&matchId, nowMs);
+    assert(messages->results == results);
+}
+
 int main(void) {
     Store *store = NULL;
     assert(storeOpen(&store, ":memory:") == OK);
@@ -423,6 +503,9 @@ int main(void) {
     testRankedRoomWithBotRejected(matches, db, room);
     testRankedFinishAppliesElo(matches, store, room, &messages);
     testBotDelayByLevel(matches, room, &messages);
+    testLastPlayerWins(matches, store, room, &messages);
+    testLastTeamWins(matches, store, room, &messages);
+    testLobbyBotKeepsMatchGoing(matches, room, &messages);
 
     for (UserId userId = 1; userId <= 4; userId++)
         json_object_put(messages.views[userId]);

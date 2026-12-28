@@ -74,7 +74,7 @@ function Room({ mode, party }) {
   const friendButton = (friend) => {
     if (!friend.online) return null;
     if (teammate?.id === friend.id) {
-      return <button type="button" className="btn btn--sm btn--outline" disabled>Trong phòng</button>;
+      return <span className="chip seat-chip seat-chip--team">Trong phòng</span>;
     }
     return <button type="button" className="btn btn--sm btn--ghost"
       disabled={!!teammate || !connected || pending || isInvited(friend.id)}
@@ -128,17 +128,13 @@ function Room({ mode, party }) {
               );
             })}
           </div>
-
-          <div className="room__legend">
-            <span><i className="dot" style={{ background: 'var(--green)' }} /> Đội của bạn</span>
-            <span><i className="dot" style={{ background: 'var(--red)' }} /> Đội đối thủ</span>
-          </div>
         </div>
 
         <div className="room__side">
           <div className="panel room__box">
             <div className="section-title">BẠN BÈ · {onlineCount} ONLINE</div>
-            <div className="friend-list team-friends">
+            <div className="friend-list room__friends">
+              {!list.length && <p className="muted room__empty">Chưa có bạn bè. Gửi mã phòng để mời đồng đội.</p>}
               {list.map((f) => (
                 <div key={f.id} className={`friend ${f.online ? '' : 'is-offline'}`}>
                   <div className="friend__avatar">
@@ -153,21 +149,15 @@ function Room({ mode, party }) {
                 </div>
               ))}
             </div>
+            <button
+              type="button"
+              className="btn btn--primary btn--block room__cta"
+              disabled={!isLeader || pending || !connected}
+              onClick={() => command('QUEUE_JOIN', { mode })}
+            >
+              {isLeader ? <><IconPlay /> Tìm trận</> : 'Chờ chủ phòng tìm trận'}
+            </button>
           </div>
-
-          <div style={{ flexGrow: 1 }} />
-
-          <div className="muted" style={{ fontSize: 13, textAlign: 'center' }}>
-            {teammate ? `Đi cùng ${teammate.name} · ghép trận tìm 2 đối thủ` : 'Chưa có đồng đội · ghép trận sẽ tìm ngẫu nhiên'}
-          </div>
-          <button
-            type="button"
-            className="btn btn--primary btn--block"
-            disabled={!isLeader || pending || !connected}
-            onClick={() => command('QUEUE_JOIN', { mode })}
-          >
-            <IconPlay /> Tìm trận
-          </button>
         </div>
       </div>
 

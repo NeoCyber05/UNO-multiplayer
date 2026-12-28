@@ -19,6 +19,7 @@ import {
 import { RANKS, rankOf } from '../../data/ranks';
 import { BADGES } from '../../data/mockData';
 import { MODES } from '../../game/constants';
+import { signed } from '../../net/view';
 import { useSession } from '../../net/session';
 import RankBadge from '../RankBadge.jsx';
 import { AVATARS } from '../../data/avatars.jsx';
@@ -83,21 +84,27 @@ function Overview({ profile }) {
   );
 }
 
-function History({ matches }) {
+const matchTime = new Intl.DateTimeFormat('vi-VN', {
+  hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric',
+});
+
+export function History({ matches }) {
   if (!matches.length) return <p className="muted">Chưa có lịch sử trận.</p>;
   return (
     <ol className="pf-history">
       {matches.map((m) => (
         <li key={m.matchId} className={`pf-match ${m.won ? 'is-win' : ''}`}>
-          <span className="pf-match__place display">{m.won ? '#1' : '—'}</span>
-          <span className="pf-match__info">
-            <b>{MODES[m.mode]?.label ?? m.mode}</b>
-            <small>{m.players} người · {m.when}</small>
-          </span>
           <span className="pf-match__result">{m.won ? 'THẮNG' : 'THUA'}</span>
-          <span className={`pf-match__delta display ${m.delta > 0 ? 'is-up' : m.delta < 0 ? 'is-down' : ''}`}>
-            {m.delta == null ? '—' : `${m.delta > 0 ? '+' : ''}${m.delta}`}
+          <span className="pf-match__info">
+            <b>
+              {MODES[m.mode]?.label ?? m.mode}
+              <span className={`chip pf-match__type ${m.ranked ? 'is-ranked' : ''}`}>{m.ranked ? 'Xếp hạng' : 'Phòng Custom'}</span>
+            </b>
+            <small>{matchTime.format(m.when)}</small>
           </span>
+          {m.ranked
+            ? <span className={`pf-match__delta display ${m.delta > 0 ? 'is-up' : m.delta < 0 ? 'is-down' : ''}`}>{signed(m.delta)} ELO</span>
+            : <span className="pf-match__delta">Không tính ELO</span>}
         </li>
       ))}
     </ol>

@@ -10,7 +10,8 @@ export default function MatchMenu({ open, onClose, onLeave }) {
       </div>
       <div className="settings__rules">
         Rời trận là <b>thua ngay</b> và không vào lại được, trận xếp hạng còn bị trừ ELO. Bot sẽ đánh
-        thay bạn. Nếu chỉ mất mạng, bạn vẫn giữ ghế và được vào lại.
+        thay bạn, còn nếu mọi đối thủ đều rời thì người ở lại thắng luôn. Nếu chỉ mất mạng, bạn vẫn
+        giữ ghế và được vào lại.
       </div>
       <div className="settings__rules">
         <b>Luật nhanh:</b> đánh lá cùng màu hoặc cùng số/ký hiệu. Không có lá phù hợp thì rút 1 lá.

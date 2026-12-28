@@ -62,6 +62,7 @@ class TestFullFlow(unittest.TestCase):
         row = profile["history"][0]
         self.assertEqual(row["matchId"], result["matchId"])
         self.assertEqual(row["mode"], TEAM_MODE)
+        self.assertIs(row["ranked"], True)
         self.assertIs(row["won"], winner)
         self.assertEqual(row["delta"], player["eloAfter"] - player["eloBefore"])
         self.assertEqual(profile["badges"], ["first-win"] if winner else [])

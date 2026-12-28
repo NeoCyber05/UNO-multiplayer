@@ -128,7 +128,9 @@ Status storeFriendReply(Store *store, UserId me, UserId requester, bool accept);
 Status storeFriendList(Store *store, UserId me, FriendRow out[STORE_FRIEND_MAX], size_t *count);
 
 /* endedAt tính bằng giây Unix, cùng đồng hồ với thời điểm tạo trận. */
-typedef struct { char matchId[MATCH_ID_SIZE]; Mode mode; bool won; int eloDelta; int64_t endedAt; } HistoryRow;
+typedef struct {
+    char matchId[MATCH_ID_SIZE]; Mode mode; bool ranked, won; int eloDelta; int64_t endedAt;
+} HistoryRow;
 
 /* Hồ sơ công khai, có thể gửi cho mọi người xem. */
 typedef struct {

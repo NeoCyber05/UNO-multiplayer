@@ -1229,6 +1229,7 @@ static void testProfileGetAfterMatches(void) {
     assert(profile.history[0].mode == TWO_V_TWO);
     assert(!profile.history[0].won);
     assert(profile.history[0].eloDelta == 0);
+    assert(!profile.history[0].ranked && profile.history[1].ranked);
     assert(strcmp(profile.history[1].matchId, rankedId) == 0);
     assert(profile.history[1].mode == CLASSIC);
     assert(profile.history[1].won);

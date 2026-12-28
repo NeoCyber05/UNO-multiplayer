@@ -40,7 +40,7 @@ function GameScreen() {
     const left = state.players.filter((p) => p.left);
     const fresh = left.filter((p) => seenLeft.current && !seenLeft.current.includes(p.seat));
     seenLeft.current = left.map((p) => p.seat);
-    if (fresh.length) setLeaveNotice(`${fresh.map((p) => p.name).join(', ')} đã rời trận và bị xử thua · Bot chơi thay`);
+    if (fresh.length) setLeaveNotice(`${fresh.map((p) => p.name).join(', ')} đã rời trận và bị xử thua · ${state.winner ? 'Không còn đối thủ, bạn thắng' : 'Bot chơi thay'}`);
   }, [leftSeats]);
 
   useEffect(() => {

@@ -154,7 +154,7 @@ static Status readProfileHistory(Store *store, UserId id, Profile *out) {
     /* Dùng rowid để sắp thứ tự các trận kết thúc cùng một giây. */
     sqlite3_stmt *stmt = prepareProfileQuery(store,
         "SELECT m.match_id, m.mode, " PROFILE_WON_SQL ", mp.elo_after - mp.elo_before, "
-        PROFILE_ENDED_SQL " AS ended" PROFILE_MATCHES_SQL " ORDER BY ended DESC, m.rowid DESC LIMIT ?5;", id);
+        PROFILE_ENDED_SQL " AS ended, m.ranked" PROFILE_MATCHES_SQL " ORDER BY ended DESC, m.rowid DESC LIMIT ?5;", id);
     sqlite3_bind_int(stmt, 5, STORE_HISTORY_MAX);
     int resultCode;
     while ((resultCode = sqlite3_step(stmt)) == SQLITE_ROW && out->historyCount < STORE_HISTORY_MAX) {
@@ -164,6 +164,7 @@ static Status readProfileHistory(Store *store, UserId id, Profile *out) {
         row->won = sqlite3_column_int(stmt, 2) != 0;
         row->eloDelta = sqlite3_column_int(stmt, 3);
         row->endedAt = (int64_t)sqlite3_column_int64(stmt, 4);
+        row->ranked = sqlite3_column_int(stmt, 5) != 0;
     }
     sqlite3_finalize(stmt);
     return resultCode == SQLITE_DONE ? OK : STORAGE_ERROR;

@@ -304,6 +304,22 @@ class TestMatch(unittest.TestCase):
             finally:
                 close_all(clients)
 
+    def test_last_player_wins_when_everyone_leaves(self):
+        with ServerProcess() as server:
+            clients, states = start_classic_match(server)
+            try:
+                match_id = states[0]["matchId"]
+                for client in clients[1:]:
+                    left = client.request("MATCH_LEAVE", {"matchId": match_id})
+                    self.assertEqual(left["type"], "OK", left)
+                result = clients[0].recv_event("MATCH_RESULT")["payload"]
+                self.assertEqual(result["matchId"], match_id)
+                self.assertEqual(result["winnerSeat"], 0)
+                created = clients[0].request("ROOM_CREATE", {"mode": "classic"})
+                self.assertEqual(created["type"], "OK", created)
+            finally:
+                close_all(clients)
+
 
 if __name__ == "__main__":
     unittest.main()

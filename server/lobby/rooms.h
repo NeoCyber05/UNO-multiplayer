@@ -145,7 +145,7 @@ Status roomsJoin(Rooms *rooms, UserId userId, const char *name, const char *avat
 /**
  * @brief Rời ghế.
  *
- * Phòng đóng khi hết người thật, chuyển chủ phòng nếu cần.
+ * Phòng đóng khi hết người thật. Chủ phòng rời thì một người còn lại được chọn ngẫu nhiên.
  */
 void roomsLeave(Rooms *rooms, UserId userId);
 

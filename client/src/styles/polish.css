@@ -115,7 +115,10 @@ button svg { flex-shrink:0; }
 .page-head .muted,.mr__sub { color:#eef6ff; text-shadow:0 1px 3px #24568755; }
 .section-title { color:#8295a2; font-size:11px; letter-spacing:.08em; }
 .room-seat { background:var(--surface); border-color:#fff; box-shadow:var(--shadow); }.room-seat.is-empty { background:#fffdf7d9; border-color:#d0dfe8; }.avatar--empty { background:#e9f1f6; color:#7f9aae; border-color:#b3ccdf; }
-.room__legend { color:white; }.room__box { padding:22px; }.rule-tabs { background:#eaf1f6; border-radius:16px; padding:5px; }.rule-tab { background:none; border-color:transparent; border-radius:11px; }.rule-tab.is-on { background:#fff3ce; border-color:#e7cf90; }
+/* Nút bị khoá: xám nhạt thay cho màu vàng bị làm tối. */
+.room .btn:disabled,.mr .btn:disabled { filter:none; background:#e8eef2; color:#6f8494; border-color:transparent; box-shadow:none; }
+.custom-room .room-seat { gap:7px; padding:12px 10px; }.custom-room .room-table__felt { height:210px; }
+.room__box { padding:22px; }.rule-tabs { background:#eaf1f6; border-radius:16px; padding:5px; }.rule-tab { background:none; border-color:transparent; border-radius:11px; }.rule-tab.is-on { background:#fff3ce; border-color:#e7cf90; }
 .friend { background:#f3f7f9; border:1px solid #e6edf2; }.friend:hover { transform:none; background:#edf4f8; }.friend.is-offline { opacity:.7; }.friend__status.is-on { box-shadow:none; }
 .mm__title,.mm>.muted { color:white; }
 .mr__head { color:white; }.mr__title { -webkit-text-stroke:0; font-size:64px; text-shadow:0 4px 0 #b37731; }.mr__solo,.mr__team { border-radius:23px; padding:20px; }.mr-row { background:#f1f6f9; border-radius:14px; }.mr__unranked { background:var(--surface); }
@@ -185,8 +188,8 @@ button:active:not(:disabled) { scale:.98; }
 .mr-row__name { font-size:16px; }
 .mr-row__stats { gap:6px; margin-top:6px; }
 .mr-row__stats span { padding:3px 8px; border-radius:99px; background:#fffc; color:#617a8c; }
-.mr-row__score b { font-size:24px; line-height:1; color:#d4554a; }
-.mr-row.is-winner .mr-row__score b { color:#1fa64a; }
+.mr-row__score b { font-size:22px; line-height:1; color:var(--text); white-space:nowrap; }
+.mr-row__score b.is-up { color:#1c8a40; }.mr-row__score b.is-down { color:#c8443a; }
 .mr-row__score span { margin-top:3px; }
 .mr__actions .btn { min-width:190px; height:54px; font-size:16px; }
 @media (hover:hover) and (pointer:fine) { .mr-row:hover { transform:translateX(3px); } }

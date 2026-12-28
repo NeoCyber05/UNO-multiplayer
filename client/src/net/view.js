@@ -40,6 +40,8 @@ export function turnPayload(snapshot, payload = {}) {
   return { matchId: snapshot.matchId, turnNo: snapshot.turnNo, ...payload };
 }
 
+export const signed = (delta) => (delta >= 0 ? `+${delta}` : `${delta}`);
+
 export function toMatchSummary(result, viewerSeat) {
   const teams = result.mode === '2v2' || result.mode === 'side';
   const players = result.players.map((player) => ({
@@ -47,6 +49,7 @@ export function toMatchSummary(result, viewerSeat) {
     id: player.isBot ? `bot-${player.seat}` : player.userId,
     isHuman: player.seat === viewerSeat,
     left: hasLeft(player),
+    eloDelta: result.ranked ? player.eloAfter - player.eloBefore : null,
     isWinner: !hasLeft(player) && (teams ? player.team === result.winnerTeam : player.seat === result.winnerSeat),
   }));
   const me = players.find((player) => player.isHuman);
@@ -56,9 +59,11 @@ export function toMatchSummary(result, viewerSeat) {
     teams,
     myTeam: me.team,
     won: me.isWinner,
+    // Thắng vì đối thủ bỏ trận hết chứ không phải vì hết bài.
+    walkover: me.isWinner && players.every((player) => player.left || player === me || (teams && player.team === me.team)),
     winnerId: players.find((player) => player.seat === result.winnerSeat)?.id,
     durationSec: Math.floor(result.durationMs / 1000),
     eloBefore: me.eloBefore,
-    eloDelta: result.ranked ? me.eloAfter - me.eloBefore : null,
+    eloDelta: me.eloDelta,
   };
 }

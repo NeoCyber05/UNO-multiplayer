@@ -67,7 +67,7 @@ Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_
  * @brief Xử lý lệnh trận đấu của người chơi đã xác thực.
  *
  * Lượt đã hết hạn được xử lý trước, nên lệnh cũ nhận STALE_TURN. MATCH_LEAVE xử thua người gửi
- * ngay rồi để bot đánh nốt.
+ * ngay rồi để bot đánh nốt. Mọi đối thủ đã rời thì bên ở lại thắng luôn.
  *
  * @param[in,out] matches Bộ điều phối.
  * @param[in]     userId  Tài khoản lấy từ phiên, không lấy từ payload.

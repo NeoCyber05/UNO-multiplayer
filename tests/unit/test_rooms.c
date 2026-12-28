@@ -257,29 +257,53 @@ static void testHostMigration(void) {
     assert(roomsSetBot(rooms, 201, 3, EASY) == OK);
     assert(roomsJoin(rooms, 202, "User2", "bear", code, &s2) == OK);
     assert(roomsJoin(rooms, 203, "User3", "cat", code, &s3) == OK);
-    UserId first = s2 == 1 ? 202 : 203;
-    UserId second = s2 == 1 ? 203 : 202;
 
     Room *room = roomsFindByCode(rooms, code);
     assert(room->hostSeat == 0);
 
-    /* When host (User1) leaves before start, host migrates to the remaining human
-     * with the lowest seat number (seat 1). */
+    /* When host (User1) leaves before start, a random remaining human becomes host, never the bot. */
     roomsLeave(rooms, 201);
     assert(!room->seats[0].occupied);
-    assert(room->hostSeat == 1);
-    assert(room->seats[1].occupied && room->seats[1].userId == first);
+    assert(room->hostSeat == s2 || room->hostSeat == s3);
+    UserId first = room->hostSeat == s2 ? 202 : 203;
+    UserId second = first == 202 ? 203 : 202;
 
-    /* That host leaves -> host migrates to the last human (seat 2) */
+    /* That host leaves -> host migrates to the last human */
     roomsLeave(rooms, first);
-    assert(!room->seats[1].occupied);
-    assert(room->hostSeat == 2);
-    assert(room->seats[2].occupied && room->seats[2].userId == second);
+    assert(room->hostSeat == (first == 202 ? s3 : s2));
+    assert(room->seats[room->hostSeat].userId == second);
 
     /* The last human leaves -> room is cleaned up even if bot was in seat 3 */
     roomsLeave(rooms, second);
     assert(roomsFindByCode(rooms, code) == NULL);
 
+    roomsDestroy(rooms);
+}
+
+/* Mọi người còn lại đều có thể thành chủ phòng. Khách rời thì chủ phòng giữ nguyên. */
+static void testRandomHost(void) {
+    enum { TRIALS = 200 };
+    Rooms *rooms = NULL;
+    assert(roomsInit(&rooms, NULL, NULL) == OK);
+    bool seen[ROOM_MAX_SEATS] = {false};
+    for (int trial = 0; trial < TRIALS; trial++) {
+        char code[7] = {0};
+        assert(roomsCreate(rooms, 201, "User1", "fox", CLASSIC, code) == OK);
+        for (UserId guest = 202; guest <= 204; guest++) {
+            assert(roomsJoin(rooms, guest, "Guest", "bear", code, NULL) == OK);
+        }
+        Room *room = roomsFindByCode(rooms, code);
+        roomsLeave(rooms, 201);
+        Seat host = room->hostSeat;
+        assert(room->seats[host].occupied);
+        seen[host] = true;
+
+        UserId hostId = room->seats[host].userId;
+        roomsLeave(rooms, hostId == 202 ? 203 : 202);
+        assert(room->hostSeat == host);
+        for (UserId guest = 202; guest <= 204; guest++) roomsLeave(rooms, guest);
+    }
+    assert(!seen[0] && seen[1] && seen[2] && seen[3]);
     roomsDestroy(rooms);
 }
 
@@ -533,6 +557,7 @@ int main(void) {
     testHostPrivileges();
     testBotConfiguration();
     testHostMigration();
+    testRandomHost();
     testRoomStart();
     testUserInRoomCannotCreateOrJoinAnother();
     testRoomStartInvariants();

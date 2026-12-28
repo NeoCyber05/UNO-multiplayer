@@ -139,28 +139,30 @@ function Room({ room }) {
                   <div className="room-seat__name">
                     {!occ ? 'Ô trống' : isMe ? `${person.name} (Bạn)` : person.name}
                   </div>
-                  {occ && i === room.hostSeat && <span className="chip seat-chip seat-chip--host">Chủ phòng</span>}
-                  {occ && !isMe && team && (
-                    <span className={`chip seat-chip ${mine ? 'seat-chip--team' : 'seat-chip--enemy'}`}>
-                      {mine ? 'Đồng đội' : 'Đối thủ'}
-                    </span>
-                  )}
-                  {occ?.isBot && (
-                    <select
-                      className="seat-level"
-                      style={{ '--c': levelOf(occ.botLevel).tint }}
-                      value={occ.botLevel}
-                      disabled={!isHost || !available}
-                      onChange={(e) => command('ROOM_BOT', { seat: i, level: e.target.value })}
-                      aria-label={`Độ khó ${occ.name}`}
-                    >
-                      {BOT_LEVELS.map((l) => (
-                        <option key={l.key} value={l.key}>{l.label}</option>
-                      ))}
-                    </select>
-                  )}
+                  <div className="seat-chips">
+                    {occ && i === room.hostSeat && <span className="chip seat-chip seat-chip--host">Chủ phòng</span>}
+                    {occ && !isMe && team && (
+                      <span className={`chip seat-chip ${mine ? 'seat-chip--team' : 'seat-chip--enemy'}`}>
+                        {mine ? 'Đồng đội' : 'Đối thủ'}
+                      </span>
+                    )}
+                  </div>
                   {!isMe && (
                     <div className="seat-actions">
+                      {occ?.isBot && (
+                        <select
+                          className="seat-level"
+                          style={{ '--c': levelOf(occ.botLevel).tint }}
+                          value={occ.botLevel}
+                          disabled={!isHost || !available}
+                          onChange={(e) => command('ROOM_BOT', { seat: i, level: e.target.value })}
+                          aria-label={`Độ khó ${occ.name}`}
+                        >
+                          {BOT_LEVELS.map((l) => (
+                            <option key={l.key} value={l.key}>{l.label}</option>
+                          ))}
+                        </select>
+                      )}
                       <button type="button" className="btn btn--sm btn--ghost"
                         disabled={!available || (occ && !occ.isBot && !!sentSwap)} onClick={() => swapSeat(i, occ)}>
                         {!occ ? 'Ngồi đây' : sentSwap && sentSwap.userId === occ.userId ? `Đang chờ ${sentSwap.secondsLeft}s` : 'Đổi chỗ'}
@@ -173,19 +175,13 @@ function Room({ room }) {
               );
             })}
           </div>
-
-          {rule.teams && (
-            <div className="room__legend">
-              <span><i className="dot" style={{ background: 'var(--green)' }} /> Đội của bạn</span>
-              <span><i className="dot" style={{ background: 'var(--red)' }} /> Đội đối thủ</span>
-            </div>
-          )}
         </div>
 
         <div className="room__side">
           <div className="panel room__box">
             <div className="section-title">BẠN BÈ · {friendList.filter((f) => f.online).length} ONLINE</div>
-            <div className="friend-list">
+            <div className="friend-list room__friends">
+              {!friendList.length && <p className="muted room__empty">Chưa có bạn bè. Gửi mã phòng để mời người chơi.</p>}
               {friendList.map((f) => {
                 const here = inRoom(f);
                 return (
@@ -198,31 +194,28 @@ function Room({ room }) {
                       <div style={{ fontWeight: 700, fontSize: 14 }}>{f.name}</div>
                       <div className="muted friend__sub">{f.status}</div>
                     </div>
-                    <button
+                    {here && <span className="chip seat-chip seat-chip--team">Trong phòng</span>}
+                    {!here && f.online && <button
                       type="button"
-                      className={`btn btn--sm ${here ? 'btn--outline' : 'btn--ghost'}`}
-                      disabled={!available || !f.online || here || filled === 4 || isInvited(f.id)}
+                      className="btn btn--sm btn--ghost"
+                      disabled={!available || filled === 4 || isInvited(f.id)}
                       onClick={() => invite(f)}
                     >
-                      {here ? 'Trong phòng' : isInvited(f.id) ? 'Đã mời' : 'Mời'}
-                    </button>
+                      {isInvited(f.id) ? 'Đã mời' : 'Mời'}
+                    </button>}
                   </div>
                 );
               })}
             </div>
+            <button
+              type="button"
+              className="btn btn--primary btn--block room__cta"
+              disabled={!isHost || !available || filled < 4}
+              onClick={() => command('ROOM_START')}
+            >
+              {filled < 4 ? `Cần đủ 4 ghế (${filled}/4)` : isHost ? 'Bắt đầu' : 'Chờ chủ phòng bắt đầu'}
+            </button>
           </div>
-
-          <div style={{ flexGrow: 1 }} />
-
-          {isHost && <button
-            type="button"
-            className="btn btn--primary btn--block"
-            disabled={!available || filled < 4}
-            onClick={() => command('ROOM_START')}
-            title={filled < 4 ? 'Cần đủ 4 ghế' : undefined}
-          >
-            {filled < 4 ? `Bắt đầu (${filled}/4)` : 'Bắt đầu'}
-          </button>}
         </div>
       </div>
 

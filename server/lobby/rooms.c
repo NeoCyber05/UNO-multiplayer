@@ -180,13 +180,10 @@ void roomsLeave(Rooms *rooms, UserId userId) {
     memset(&room->seats[seatIndex], 0, sizeof(room->seats[seatIndex]));
     room->revision++;
 
+    int humanSeats[ROOM_MAX_SEATS];
     int humanCount = 0;
-    int lowestHumanSeat = -1;
     for (int i = 0; i < ROOM_MAX_SEATS; i++) {
-        if (room->seats[i].occupied && !room->seats[i].isBot) {
-            humanCount++;
-            if (lowestHumanSeat < 0) lowestHumanSeat = i;
-        }
+        if (room->seats[i].occupied && !room->seats[i].isBot) humanSeats[humanCount++] = i;
     }
 
     if (humanCount == 0) {
@@ -195,9 +192,11 @@ void roomsLeave(Rooms *rooms, UserId userId) {
         return;
     }
 
-    /* Chủ phòng mới là người thật còn lại có số ghế nhỏ nhất. */
+    /* Chủ phòng rời đi thì chọn ngẫu nhiên một người thật còn lại. */
     if (seatIndex == room->hostSeat) {
-        room->hostSeat = (Seat)lowestHumanSeat;
+        uint8_t pick;
+        appRandomBytes(&pick, sizeof pick);
+        room->hostSeat = (Seat)humanSeats[pick % humanCount];
     }
 }
 

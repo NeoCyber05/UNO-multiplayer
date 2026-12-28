@@ -45,7 +45,23 @@ describe('wire table view', () => {
       })),
     };
     const summary = toMatchSummary(result, 2);
-    expect(summary).toMatchObject({ won: true, eloDelta: 17, winnerId: '10', durationSec: 57 });
+    expect(summary).toMatchObject({ won: true, walkover: false, eloDelta: 17, winnerId: '10', durationSec: 57 });
+    expect(summary.players.map((player) => player.eloDelta)).toEqual([17, -17, 17, -17]);
+    expect(toMatchSummary({ ...result, ranked: false }, 2).players[0].eloDelta).toBeNull();
     expect(summary.players.filter((player) => player.isHuman).map((player) => player.seat)).toEqual([2]);
+  });
+
+  it('reports a walkover only when every opponent left', () => {
+    const summaryWith = (mode, bots) => toMatchSummary({
+      mode, winnerSeat: 0, winnerTeam: mode === '2v2' ? 0 : -1, durationMs: 0, ranked: true,
+      players: [0, 1, 2, 3].map((seat) => ({
+        seat, userId: String(seat + 10), team: mode === '2v2' ? seat % 2 : -1, isBot: bots.includes(seat),
+        cardsLeft: 5, eloBefore: 1000, eloAfter: 1000,
+      })),
+    }, 0);
+    expect(summaryWith('classic', [1, 2, 3])).toMatchObject({ won: true, walkover: true });
+    expect(summaryWith('classic', [1, 2]).walkover).toBe(false);
+    expect(summaryWith('2v2', [1, 3]).walkover).toBe(true);
+    expect(summaryWith('2v2', [1, 2]).walkover).toBe(false);
   });
 });
