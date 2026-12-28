@@ -1,3 +1,27 @@
+/*
+ * Điều phối trận đấu. Luật chơi nằm ở game.c, file này lo phần xung quanh ván bài:
+ * ai ngồi ghế nào, còn bao nhiêu giờ, khi nào lưu và gửi gì cho ai.
+ *
+ * Bốn cửa vào chính, đều do vòng lặp poll gọi lần lượt nên không cần khóa:
+ *
+ *   matchesStart      phòng chờ hoặc hàng chờ mở trận mới
+ *   matchesHandle     người chơi gửi lệnh (đánh, rút, chat, rời trận...)
+ *   matchesTick       đồng hồ: hết giờ lượt, tới lúc bot đi
+ *   matchesConnected  người chơi mất mạng hoặc vào lại
+ *
+ * Nước đi của người chơi, của bot và khi hết giờ đều đi chung một đường:
+ *
+ *   matchesHandle ─┐
+ *                  ├─> chép ván ra bản nháp ─> game.c áp dụng luật ─> applyEvents
+ *   matchesTick ───┘                                                      │
+ *                            lưu SQLite ─> thay ván cũ ─> gửi GAME_STATE <┘
+ *                                               │
+ *                                    ván kết thúc: endMatch ─> saveResult
+ *
+ * Khi SQLite lỗi: nước đi chỉ được công bố sau khi lưu xong, nên lưu lỗi thì ván giữ nguyên
+ * và người gửi nhận STORAGE_ERROR. Việc do đồng hồ gây ra (hết giờ, bot đi, lưu kết quả)
+ * vẫn đến hạn, nên tickMatch tự làm lại ở vòng poll kế tiếp.
+ */
 #include "match.h"
 #include "match_internal.h"
 
@@ -12,6 +36,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* ===== 1. Dữ liệu trận, tìm trận của người chơi ===== */
+
 enum {
     MAX_MATCHES = 16,
     TURN_MS = 20000,
@@ -22,30 +48,25 @@ enum {
  * nên mọi mức đều chờ lâu hơn để hiệu ứng của lượt trước kịp kết thúc. */
 static const uint64_t BOT_TURN_MS[] = {[EASY] = 3500, [NORMAL] = 3000, [HARD] = 2500};
 
-/*
- * Khi SQLite lỗi: nước đi chỉ được công bố sau khi lưu xong, nên lưu lỗi thì ván giữ nguyên
- * và người gửi nhận STORAGE_ERROR. Việc do đồng hồ gây ra (hết giờ, bot đi, lưu kết quả)
- * vẫn đến hạn, nên tickMatch tự làm lại ở vòng poll kế tiếp.
- */
 typedef struct {
-    Game game;
-    MatchResult result;
+    Game game;                  /* Ván bài: bài trên tay, lượt, chiều đánh. Do game.c thay đổi. */
+    MatchResult result;         /* Mã trận, tài khoản ở từng ghế, điểm và ELO khi kết thúc. */
     char roomId[ROOM_CODE_SIZE];
-    bool connected[SEAT_COUNT];
-    bool active;
-    bool played;    /* Đã qua giai đoạn chọn bài, bắt đầu tính thời lượng trận. */
-    bool finishing; /* Kết quả đã chốt, đang chờ lưu xong. */
+    bool connected[SEAT_COUNT]; /* Ghế có người thật đang kết nối. Ghế bot luôn là false. */
+    bool active;                /* false: ô trống, dùng được cho trận mới. */
+    bool played;                /* Đã qua giai đoạn chọn bài, bắt đầu tính thời lượng trận. */
+    bool finishing;             /* Kết quả đã chốt, đang chờ lưu xong. */
     uint64_t playStartedAt;
-    uint64_t deadline;       /* Hết giờ lượt hiện tại. */
-    uint64_t botAt;          /* Thời điểm bot được đi. */
+    uint64_t deadline;          /* Hết giờ lượt hiện tại. */
+    uint64_t botAt;             /* Thời điểm bot được đi. */
     uint64_t botRng;
-    uint64_t finishRevision; /* Revision lúc chốt kết quả, dùng lại khi lưu lại. */
+    uint64_t finishRevision;    /* Revision lúc chốt kết quả, dùng lại khi lưu lại. */
 } Match;
 
 struct Matches {
     Store *store;
-    MatchPush push;
-    MatchEnded ended;
+    MatchPush push;     /* Gửi một tin cho một người chơi. */
+    MatchEnded ended;   /* Báo cho phòng chờ biết trận đã xong. */
     void *context;
     uint64_t seedState; /* 0: seed từ getrandom(); khác 0: kiểm thử cần ván lặp lại được */
     Match slots[MAX_MATCHES];
@@ -71,7 +92,9 @@ void matchesDestroy(Matches *matches) {
     free(matches);
 }
 
+/* Trả về số ghế của tài khoản, -1 nếu không ngồi trong trận này. */
 static int seatOf(const Match *match, UserId userId) {
+    /* Ghế bot có userId bằng 0, nên không được tìm theo số 0. */
     if (userId) {
         for (int seat = 0; seat < SEAT_COUNT; seat++) {
             if (match->result.players[seat].userId == userId) return seat;
@@ -93,10 +116,13 @@ bool matchesContains(const Matches *matches, UserId userId) {
     return matches && findByUser((Matches *)matches, userId) != NULL;
 }
 
+/* ===== 2. Gửi trạng thái cho client ===== */
+
 static uint64_t durationAt(const Match *match, uint64_t nowMs) {
     return match->played ? nowMs - match->playStartedAt : 0;
 }
 
+/* Gửi GAME_STATE cho một ghế. viewBuild giấu bài của người khác, nên mỗi ghế nhận một bản riêng. */
 static void sendView(Matches *matches, const Match *match, Seat seat, uint64_t nowMs) {
     GameView view;
     json_object *payload = NULL;
@@ -122,6 +148,7 @@ static void broadcastView(Matches *matches, const Match *match, uint64_t nowMs) 
     }
 }
 
+/* Gửi cùng một nội dung cho cả bàn, dùng cho chat và kết quả trận. */
 static void broadcast(Matches *matches, const Match *match, const char *type,
                       json_object *payload) {
     for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
@@ -131,10 +158,13 @@ static void broadcast(Matches *matches, const Match *match, const char *type,
     }
 }
 
+/* ===== 3. Bắt đầu trận ===== */
+
 static uint64_t botTurnDelay(const Game *game) {
     return game->phase == DRAFTING ? BOT_STEP_MS : BOT_TURN_MS[game->players[game->turn].botLevel];
 }
 
+/* Đặt lại đồng hồ khi sang lượt mới. */
 static void scheduleTurn(Match *match, uint64_t nowMs) {
     match->deadline = nowMs + TURN_MS;
     match->botAt = nowMs + botTurnDelay(&match->game);
@@ -145,11 +175,10 @@ static void scheduleTurn(Match *match, uint64_t nowMs) {
     }
 }
 
-/* Mã trận: 16 byte ngẫu nhiên dạng hex (32 ký tự). */
-static void generateId(MatchId *out) {
-    appRandomHex(*out, 16);
-}
-
+/**
+ * @brief Xếp người chơi vào ghế và lấy ELO hiện tại của họ từ database.
+ * @return OK, BUSY nếu có người đang ở trận khác, BAD_REQUEST nếu ghế không hợp lệ.
+ */
 static Status prepareSeats(Matches *matches, Match *next, const RoomStart *room) {
     bool hasHuman = false;
     for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
@@ -184,6 +213,7 @@ Status matchesStart(Matches *matches, const RoomStart *room, uint64_t nowMs, Mat
     }
     if (!slot) return SERVER_FULL;
 
+    /* Dựng trận ở biến tạm. Bước nào lỗi thì trả về luôn, ô trống không bị ghi dở. */
     Match next = {.active = true};
     uint64_t seed;
     if (matches->seedState) {
@@ -201,9 +231,10 @@ Status matchesStart(Matches *matches, const RoomStart *room, uint64_t nowMs, Mat
     next.result.ranked = room->ranked;
     next.result.status = MATCH_ACTIVE;
     memcpy(next.roomId, room->roomId, sizeof next.roomId);
-    generateId(&next.result.matchId);
+    appRandomHex(next.result.matchId, 16); /* Mã trận: 16 byte ngẫu nhiên, 32 ký tự hex. */
+
     status = storeMatchStart(matches->store, (const MatchId *)&next.result.matchId, room->players,
-                               room->mode, room->ranked);
+                             room->mode, room->ranked);
     if (status != OK) return status;
     scheduleTurn(&next, nowMs);
     *slot = next;
@@ -212,22 +243,7 @@ Status matchesStart(Matches *matches, const RoomStart *room, uint64_t nowMs, Mat
     return OK;
 }
 
-static void beginFinish(Match *match, MatchStatus status, uint64_t nowMs) {
-    /* Chốt kết quả và revision một lần để lần lưu lại dùng cùng dữ liệu. */
-    match->finishing = true;
-    match->finishRevision = match->game.revision;
-    matchBuildResult(&match->game, status, durationAt(match, nowMs), &match->result);
-}
-
-static Status persistMatchAbort(Store *store, const Match *match) {
-    MatchEvent event = {.seq = match->game.eventSeq + 1,
-                        .revision = match->finishRevision,
-                        .actor = -1,
-                        .type = "MATCH_ABORTED",
-                        .payload = "{}"};
-    return storeAbort(store, (const MatchId *)&match->result.matchId, &event,
-                       match->result.durationMs);
-}
+/* ===== 4. Kết thúc trận ===== */
 
 static void logResult(const Match *match, const ProfileDelta deltas[PROFILE_SEAT_COUNT]) {
     logLine("MATCH", "kết thúc %s, ghế thắng %d", match->result.matchId, match->result.winnerSeat);
@@ -245,24 +261,28 @@ static void logResult(const Match *match, const ProfileDelta deltas[PROFILE_SEAT
 }
 
 /**
- * @brief Lưu kết quả trận rồi báo cho người chơi.
+ * @brief Lưu kết quả đã chốt, báo cho người chơi rồi trả ô trận về trạng thái trống.
  * @return OK, hoặc lỗi lưu. Khi lỗi, trận vẫn ở trạng thái finishing để tickMatch lưu lại.
  */
-static Status finishMatch(Matches *matches, Match *match, uint64_t nowMs) {
-    bool aborted = match->result.status == MATCH_ABORTED;
-    Status status;
-    if (aborted) {
-        status = persistMatchAbort(matches->store, match);
+static Status saveResult(Matches *matches, Match *match, uint64_t nowMs) {
+    if (match->result.status == MATCH_ABORTED) {
+        /* Trận hủy vì không còn ai ở lại, nên chỉ lưu, không tính ELO và không gửi kết quả. */
+        MatchEvent event = {.seq = match->game.eventSeq + 1,
+                            .revision = match->finishRevision,
+                            .actor = -1,
+                            .type = "MATCH_ABORTED",
+                            .payload = "{}"};
+        Status status = storeAbort(matches->store, (const MatchId *)&match->result.matchId, &event,
+                                   match->result.durationMs);
+        if (status != OK) return status;
     } else {
         /* Vòng lặp poll xử lý tuần tự nên không xen cập nhật hồ sơ giữa hai bước này. */
         ProfileDelta deltas[PROFILE_SEAT_COUNT];
-        status = profileCompute(matches->store, &match->result, deltas);
+        Status status = profileCompute(matches->store, &match->result, deltas);
         if (status == OK) status = storeFinalize(matches->store, &match->result, deltas);
-        if (status == OK) logResult(match, deltas);
-    }
-    if (status != OK) return status;
+        if (status != OK) return status;
+        logResult(match, deltas);
 
-    if (!aborted) {
         broadcastView(matches, match, nowMs);
         json_object *payload = matchResultJson(&match->game, &match->result);
         broadcast(matches, match, "MATCH_RESULT", payload);
@@ -273,6 +293,33 @@ static Status finishMatch(Matches *matches, Match *match, uint64_t nowMs) {
     return OK;
 }
 
+/**
+ * @brief Chốt kết quả trận rồi lưu.
+ *
+ * Tách khỏi saveResult vì chỉ được chốt một lần, còn lưu có thể phải thử lại nhiều lần
+ * với đúng dữ liệu đã chốt.
+ *
+ * @param[in] status MATCH_FINALIZED khi có người thắng, MATCH_ABORTED khi mọi người đã rời đi.
+ * @return Kết quả của saveResult.
+ */
+static Status endMatch(Matches *matches, Match *match, MatchStatus status, uint64_t nowMs) {
+    match->finishing = true;
+    match->finishRevision = match->game.revision;
+    matchBuildResult(&match->game, status, durationAt(match, nowMs), &match->result);
+    return saveResult(matches, match, nowMs);
+}
+
+/* ===== 5. Áp dụng một nước đi ===== */
+
+/**
+ * @brief Lưu nước đi, thay ván cũ bằng ván mới rồi gửi cho mọi người.
+ *
+ * Người chơi, bot và hết giờ đều đi qua đây.
+ *
+ * @param[in] candidate Bản nháp của ván, game.c đã áp dụng nước đi lên đó.
+ * @param[in] events    Các sự kiện mà nước đi sinh ra.
+ * @return OK, hoặc STORAGE_ERROR. Nếu nước đi chưa lưu được thì ván giữ nguyên.
+ */
 static Status applyEvents(Matches *matches, Match *match, const Game *candidate,
                           const EventBatch *events, uint64_t nowMs) {
     /* Chỉ công bố nước đi sau khi lưu sự kiện để bộ nhớ và nhật ký khớp nhau. */
@@ -283,40 +330,40 @@ static Status applyEvents(Matches *matches, Match *match, const Game *candidate,
                        candidate->phase != match->game.phase ||
                        candidate->draft.turn != match->game.draft.turn;
     match->game = *candidate;
-    if (candidate->phase == FINISHED) {
-        beginFinish(match, MATCH_FINALIZED, nowMs);
-        return finishMatch(matches, match, nowMs);
-    }
+    if (candidate->phase == FINISHED) return endMatch(matches, match, MATCH_FINALIZED, nowMs);
     if (turnChanged) scheduleTurn(match, nowMs);
     broadcastView(matches, match, nowMs);
     return OK;
 }
 
-static bool hasConnectedHuman(const Match *match) {
-    for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
-        if (match->connected[seat]) return true;
-    }
-    return false;
-}
+/* ===== 6. Đồng hồ: hết giờ lượt và bot ===== */
 
 /**
- * @brief Cho ghế đang tới lượt hết giờ, hoặc cho bot đi một nước.
+ * @brief Làm việc đã đến hạn của một trận, mỗi lần gọi nhiều nhất một việc.
  *
- * Chạy trên bản sao ván. Chỉ ghi vào trận khi applyEvents lưu được sự kiện.
- *
- * @param[in] expired true để xử lý hết giờ, false để bot đi.
+ * Theo thứ tự ưu tiên: lưu lại kết quả đang chờ, xử lý hết giờ, cho bot đi một nước.
  */
-static void runDueAction(Matches *matches, Match *match, bool expired, uint64_t nowMs) {
+static void tickMatch(Matches *matches, Match *match, uint64_t nowMs) {
+    if (match->finishing) {
+        saveResult(matches, match, nowMs);
+        return;
+    }
+    bool expired = nowMs >= match->deadline;
+    bool botReady = match->game.players[match->game.turn].isBot && nowMs >= match->botAt;
+    if (!expired && !botReady) return;
+
+    /* Đi thử trên bản nháp. Ván thật chỉ đổi khi applyEvents lưu xong. */
     Game candidate = match->game;
     Seat turn = candidate.turn;
+    uint64_t botRng = match->botRng;
     EventBatch events;
     Status status;
-    uint64_t botRng = match->botRng;
     if (expired && candidate.phase == DRAFTING) {
         status = gameDraftTimeout(&candidate, candidate.draft.turn, &events);
     } else if (expired) {
         status = gameTimeout(&candidate, candidate.turnNo, &events);
     } else {
+        /* Bot chỉ được đưa GameView, tức là thấy đúng những gì người ngồi ghế đó thấy. */
         GameView view;
         Intent intent;
         status = viewBuild(&candidate, turn, &view);
@@ -326,7 +373,9 @@ static void runDueAction(Matches *matches, Match *match, bool expired, uint64_t 
         if (status == OK) status = gameApply(&candidate, turn, &intent, &events);
     }
     if (status != OK) return;
-    /* Nếu nước đi làm đổi lượt, scheduleTurn trong applyEvents sẽ đặt lại botAt. */
+
+    /* Hẹn sẵn bước kế tiếp cho trường hợp bot còn giữ lượt, ví dụ vừa rút được lá đánh được.
+     * Nếu nước đi làm đổi lượt, scheduleTurn trong applyEvents sẽ đặt lại botAt. */
     uint64_t previousBotAt = match->botAt;
     match->botAt = nowMs + BOT_STEP_MS;
     if (applyEvents(matches, match, &candidate, &events, nowMs) == OK) {
@@ -337,17 +386,6 @@ static void runDueAction(Matches *matches, Match *match, bool expired, uint64_t 
     }
 }
 
-static void tickMatch(Matches *matches, Match *match, uint64_t nowMs) {
-    /* Kết quả chưa lưu được thì thử lại ở mỗi vòng poll. */
-    if (match->finishing) {
-        finishMatch(matches, match, nowMs);
-        return;
-    }
-    bool expired = nowMs >= match->deadline;
-    bool botReady = match->game.players[match->game.turn].isBot && nowMs >= match->botAt;
-    if (expired || botReady) runDueAction(matches, match, expired, nowMs);
-}
-
 void matchesTick(Matches *matches, uint64_t nowMs) {
     if (!matches) return;
     for (int index = 0; index < MAX_MATCHES; index++) {
@@ -356,15 +394,24 @@ void matchesTick(Matches *matches, uint64_t nowMs) {
     }
 }
 
+/* ===== 7. Mất mạng, vào lại, rời trận ===== */
+
+/* Ghi nhận ghế có mặt hay vắng mặt. Không còn người thật nào kết nối thì hủy trận. */
 static void updatePresence(Matches *matches, Match *match, Seat seat, bool connected,
                            uint64_t nowMs) {
     match->connected[seat] = connected;
     match->game.revision++;
-    if (!match->finishing && !hasConnectedHuman(match)) {
-        beginFinish(match, MATCH_ABORTED, nowMs);
-        finishMatch(matches, match, nowMs);
-    } else if (!match->finishing) {
+    /* Kết quả đã chốt thì để tickMatch lưu nốt, không chốt lại. */
+    if (match->finishing) return;
+
+    bool anyoneConnected = false;
+    for (Seat index = 0; index < SEAT_COUNT; index++) {
+        if (match->connected[index]) anyoneConnected = true;
+    }
+    if (anyoneConnected) {
         broadcastView(matches, match, nowMs);
+    } else {
+        endMatch(matches, match, MATCH_ABORTED, nowMs);
     }
 }
 
@@ -374,6 +421,7 @@ Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_
     if (!match) return NOT_FOUND;
     Seat seat = (Seat)seatOf(match, userId);
     if (match->result.players[seat].left) return FORBIDDEN;
+    /* Xử lý việc đến hạn trước, để người vào lại nhận ngay trạng thái mới nhất. */
     if (connected && !match->finishing) tickMatch(matches, match, nowMs);
     if (!match->active) return NOT_FOUND;
     if (connected == match->connected[seat]) {
@@ -384,6 +432,8 @@ Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_
     return OK;
 }
 
+/* Người chơi chủ động rời trận: giao ghế cho bot đánh tiếp để ba người còn lại không bị dở ván.
+ * Tài khoản vẫn gắn với ghế để tính ELO: thua vẫn bị trừ, thắng cũng không được cộng. */
 static Status leaveMatch(Matches *matches, Match *match, Seat seat, uint64_t nowMs) {
     Game candidate = match->game;
     EventBatch events = {.count = 1};
@@ -404,17 +454,22 @@ static Status leaveMatch(Matches *matches, Match *match, Seat seat, uint64_t now
     return OK;
 }
 
+/* ===== 8. Lệnh của người chơi ===== */
+
 Status matchesHandle(Matches *matches, UserId userId, const Envelope *request, uint64_t nowMs) {
     if (!matches || !request || !request->type || !request->payload) return BAD_REQUEST;
     Intent intent;
     if (!matchReadIntent(request, &intent)) return BAD_REQUEST;
 
+    /* Ghế lấy từ tài khoản đã đăng nhập, không tin số ghế do client gửi. */
     Match *match = findByUser(matches, userId);
     if (!match || strcmp(intent.matchId, match->result.matchId)) return NOT_FOUND;
     Seat seat = (Seat)seatOf(match, userId);
     if (!match->connected[seat]) return FORBIDDEN;
+    /* Lượt đã hết giờ thì xử lý hết giờ trước, để lệnh gửi trễ không được chấp nhận. */
     tickMatch(matches, match, nowMs);
     if (!match->active || match->finishing) return INVALID_ACTION;
+
     if (intent.kind == LEAVE) return leaveMatch(matches, match, seat, nowMs);
     if (intent.kind == CHAT) {
         json_object *payload = json_object_new_object();
@@ -425,6 +480,8 @@ Status matchesHandle(Matches *matches, UserId userId, const Envelope *request, u
         json_object_put(payload);
         return OK;
     }
+
+    /* Còn lại là nước đi: thử trên bản nháp, đúng luật thì mới lưu và công bố. */
     Game candidate = match->game;
     EventBatch events;
     Status status = gameApply(&candidate, seat, &intent, &events);
