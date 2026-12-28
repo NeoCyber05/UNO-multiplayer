@@ -10,7 +10,7 @@ vi.mock('../net/session', () => ({ useSession: vi.fn() }));
 function renderRoom(room) {
   useSession.mockReturnValue({
     me: { userId: '1', name: 'Bách' },
-    friends: [], room, connection: 'connected',
+    friends: [], invites: [], room, connection: 'connected',
   });
   return renderToStaticMarkup(
     <StaticRouter location="/custom"><CustomRoom /></StaticRouter>,

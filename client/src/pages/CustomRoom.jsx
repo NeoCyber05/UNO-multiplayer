@@ -6,6 +6,7 @@ import MenuBackground from '../components/MenuBackground.jsx';
 import { IconBack, IconBot, IconCheck, IconClose, IconCopy } from '../components/Icons.jsx';
 import { useSession } from '../net/session';
 import { asPerson, useSocial } from '../context/SocialContext.jsx';
+import useInvites from '../hooks/useInvites';
 import { BOT_LEVELS } from '../data/mockData';
 import { LOBBY_MODES } from '../data/lobbyModes';
 import './pages.css';
@@ -25,6 +26,7 @@ export default function CustomRoom() {
   const navigate = useNavigate();
   const { me, friends } = useSocial();
   const { room: roomSnapshot, request, connection } = useSession();
+  const { isInvited } = useInvites();
   const friendList = friends.filter((friend) => !friend.pending);
   const [draftMode, setDraftMode] = useState('classic');
   const [pickSeat, setPickSeat] = useState(null);
@@ -216,10 +218,10 @@ export default function CustomRoom() {
                     <button
                       type="button"
                       className={`btn btn--sm ${here ? 'btn--outline' : 'btn--ghost'}`}
-                      disabled={!room || !available || !f.online || here || filled === 4}
+                      disabled={!room || !available || !f.online || here || filled === 4 || isInvited(f.id)}
                       onClick={() => invite(f)}
                     >
-                      {here ? 'Trong phòng' : 'Mời'}
+                      {here ? 'Trong phòng' : isInvited(f.id) ? 'Đã mời' : 'Mời'}
                     </button>
                   </div>
                 );

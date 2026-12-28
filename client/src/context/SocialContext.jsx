@@ -18,6 +18,13 @@ export function useSocial() {
   const friends = session.friends.map((friend) => {
     const status = friend.presence ?? friend.status ?? 'offline';
     const online = session.connection === 'connected' && (friend.online ?? status !== 'offline');
+    // Chưa chấp nhận kết bạn thì chưa được biết trạng thái, nên chỉ nêu lời mời.
+    if (friend.pending) {
+      return {
+        ...asPerson(friend), online: false,
+        status: friend.incoming ? 'Muốn kết bạn với bạn' : 'Đã gửi lời mời kết bạn',
+      };
+    }
     return { ...asPerson(friend), online, status: online ? presence[status] ?? status : 'Offline' };
   });
   const friendState = (id) => {

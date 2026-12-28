@@ -14,6 +14,7 @@ enum {
     MAX_PARTIES = 32,
     PARTY_MAX_MEMBERS = 2,
     INVITE_TIMEOUT_MS = 30000,
+    INVITE_DECLINE_COOLDOWN_MS = 60000,
     /* Mã hàng chờ dùng Q và năm chữ số nên số thứ tự quay vòng. */
     QUEUE_ROOM_SERIAL_LIMIT = 100000,
     /* Mã lời mời 32 ký tự hex và byte NUL, dư chỗ như MatchId. */
@@ -63,6 +64,7 @@ typedef struct {
     char roomCode[ROOM_CODE_SIZE];
     Mode mode; /* Mode hàng chờ, chỉ dùng cho lời mời vào party. */
     uint64_t createdAtMs;
+    uint64_t declinedAtMs; /* 0 nếu chưa bị từ chối. */
 } Invite;
 
 typedef struct {
@@ -161,10 +163,19 @@ Status roomsStart(App *app, const char *roomId);
 /**
  * @brief Cấp chỗ cho lời mời mới, có thể dùng lại chỗ đã hết hạn.
  *
+ * Chỗ vừa bị từ chối được giữ đến hết thời gian chờ để roomsInviteBlocked còn tra được.
  * Trả NULL khi hết chỗ.
  */
 Invite *roomsInviteCreate(Rooms *rooms, UserId senderId, UserId recipientId, bool isParty,
                           Mode mode, const char *roomCode);
+
+/**
+ * @brief Kiểm tra người gửi có đang bị chặn mời lại người nhận này không.
+ *
+ * Chặn khi lời mời trước còn chờ trả lời, hoặc vừa bị từ chối chưa đủ
+ * INVITE_DECLINE_COOLDOWN_MS.
+ */
+bool roomsInviteBlocked(const Rooms *rooms, UserId senderId, UserId recipientId, uint64_t nowMs);
 
 /**
  * @brief Hủy lời mời, rời party và ghế ở phòng chờ.

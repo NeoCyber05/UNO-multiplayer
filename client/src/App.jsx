@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Stage from './components/Stage.jsx';
+import InvitePopup from './components/InvitePopup.jsx';
 import Login from './pages/Login.jsx';
 import Lobby from './pages/Lobby.jsx';
 import CustomRoom from './pages/CustomRoom.jsx';
@@ -54,6 +55,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
+      <InvitePopup />
     </Stage>
   );
 }

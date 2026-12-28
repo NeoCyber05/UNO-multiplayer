@@ -23,7 +23,7 @@ export default function ModeCarousel({ modes, active, onChange, onSelect, keyboa
   useEffect(() => {
     if (!keyboard) return undefined;
     const onKey = (e) => {
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         e.preventDefault();
         const next = (active + (e.key === 'ArrowLeft' ? -1 : 1) + n) % n;

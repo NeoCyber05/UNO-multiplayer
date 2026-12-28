@@ -169,6 +169,13 @@
 .lb-row.is-top-3 .lb-row__rank { color: #ff9a52; }
 .lb-row.is-me { background: rgba(255, 201, 74, 0.14); box-shadow: inset 0 0 0 1.5px var(--yellow); }
 
+.friends-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.friends-tabs .rule-tab { align-items: center; }
+.invite-history__empty { margin: 24px 0; text-align: center; font-size: 13px; }
+.invite-status { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--text-muted); }
+.invite-status.is-accepted { color: #1f8f5f; }
+.invite-status.is-declined { color: #c43d3d; }
+
 .friends-add { display: flex; gap: 10px; }
 .friends-add .input { flex-grow: 1; }
 .friends-add .btn { flex-shrink: 0; }

@@ -417,6 +417,65 @@ def close_all(clients):
         client.close()
 
 
+def invite_room(sender, recipient):
+    return sender.request("INVITE_SEND", {"userId": recipient.me["userId"], "kind": "room"})
+
+
+class TestInviteLimits(unittest.TestCase):
+    def test_repeat_invite_is_limited(self):
+        with ServerProcess() as server:
+            host, guest, other = login_many(server, 3)
+            try:
+                host.request("ROOM_CREATE", {"mode": "classic"})
+                sent = invite_room(host, guest)
+                self.assertEqual(sent["type"], "OK", sent)
+                invite_id = sent["payload"]["inviteId"]
+                again = invite_room(host, guest)
+                self.assertTrue(is_error(again, "RATE_LIMITED"), again)
+                # The limit is per pair, so another friend can still be invited.
+                self.assertEqual(invite_room(host, other)["type"], "OK")
+
+                declined = guest.request("INVITE_REPLY", {"inviteId": invite_id, "accept": False})
+                self.assertEqual(declined["type"], "OK", declined)
+                result = host.recv_event("INVITE_RESULT", timeout=PUSH_TIMEOUT_S)["payload"]
+                self.assertEqual(result, {"inviteId": invite_id, "accepted": False})
+                after_decline = invite_room(host, guest)
+                self.assertTrue(is_error(after_decline, "RATE_LIMITED"), after_decline)
+            finally:
+                close_all([host, guest, other])
+
+    def test_accept_notifies_sender_and_allows_new_invite(self):
+        with ServerProcess() as server:
+            host, guest = login_many(server, 2)
+            try:
+                host.request("ROOM_CREATE", {"mode": "classic"})
+                invite_id = invite_room(host, guest)["payload"]["inviteId"]
+                accepted = guest.request("INVITE_REPLY", {"inviteId": invite_id, "accept": True})
+                self.assertEqual(accepted["type"], "OK", accepted)
+                result = host.recv_event("INVITE_RESULT", timeout=PUSH_TIMEOUT_S)["payload"]
+                self.assertEqual(result, {"inviteId": invite_id, "accepted": True})
+                self.assertEqual(guest.request("ROOM_LEAVE", {})["type"], "OK")
+                self.assertEqual(invite_room(host, guest)["type"], "OK")
+            finally:
+                close_all([host, guest])
+
+    def test_busy_users_cannot_be_invited(self):
+        with ServerProcess() as server:
+            host, queued, hosting = login_many(server, 3)
+            try:
+                host.request("ROOM_CREATE", {"mode": "classic"})
+                self.assertEqual(queued.request("QUEUE_JOIN", {"mode": "classic"})["type"], "OK")
+                busy = invite_room(host, queued)
+                self.assertTrue(is_error(busy, "BUSY"), busy)
+                # A party invite must not pull someone out of the room they are sitting in.
+                hosting.request("ROOM_CREATE", {"mode": "classic"})
+                busy = queued.request("INVITE_SEND", {
+                    "userId": hosting.me["userId"], "kind": "party", "mode": "2v2"})
+                self.assertTrue(is_error(busy, "BUSY"), busy)
+            finally:
+                close_all([host, queued, hosting])
+
+
 class TestSessionLeave(unittest.TestCase):
     """Spec §5: a user who leaves (LOGOUT or another account on the socket)
     outside a match drops queue, invites and room/party membership at once."""

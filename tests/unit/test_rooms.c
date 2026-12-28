@@ -353,6 +353,36 @@ static void testInvite30sSlotReclamation(void) {
     roomsDestroy(rooms);
 }
 
+static void testInviteCooldown(void) {
+    enum { SENDER = 10, RECIPIENT = 20, OTHER = 30 };
+    Rooms *rooms = NULL;
+    assert(roomsInit(&rooms, NULL, NULL) == OK);
+    uint64_t now = appNowMs();
+
+    Invite *first = roomsInviteCreate(rooms, SENDER, RECIPIENT, false, CLASSIC, "ROOM01");
+    assert(first != NULL);
+    now = first->createdAtMs;
+    /* A pending invite only blocks the same sender and recipient. */
+    assert(roomsInviteBlocked(rooms, SENDER, RECIPIENT, now));
+    assert(!roomsInviteBlocked(rooms, SENDER, OTHER, now));
+    assert(!roomsInviteBlocked(rooms, RECIPIENT, SENDER, now));
+    /* An ignored invite stops blocking once it expires. */
+    assert(roomsInviteBlocked(rooms, SENDER, RECIPIENT, now + INVITE_TIMEOUT_MS));
+    assert(!roomsInviteBlocked(rooms, SENDER, RECIPIENT, now + INVITE_TIMEOUT_MS + 1));
+
+    /* A declined invite blocks for the full cooldown, then frees the pair. */
+    first->active = false;
+    first->declinedAtMs = now;
+    assert(roomsInviteBlocked(rooms, SENDER, RECIPIENT, now + INVITE_DECLINE_COOLDOWN_MS - 1));
+    assert(!roomsInviteBlocked(rooms, SENDER, RECIPIENT, now + INVITE_DECLINE_COOLDOWN_MS));
+
+    /* New invites must not reuse the slot that remembers the refusal. */
+    assert(roomsInviteCreate(rooms, SENDER, OTHER, false, CLASSIC, "ROOM01") != first);
+    assert(roomsInviteBlocked(rooms, SENDER, RECIPIENT, now));
+
+    roomsDestroy(rooms);
+}
+
 static void testSeatBoundsValidation(void) {
     Rooms *rooms = NULL;
     assert(roomsInit(&rooms, NULL, NULL) == OK);
@@ -425,6 +455,7 @@ int main(void) {
     testUserInRoomCannotCreateOrJoinAnother();
     testRoomStartInvariants();
     testInvite30sSlotReclamation();
+    testInviteCooldown();
     testSeatBoundsValidation();
     testMatchEndedFreesMembers();
 

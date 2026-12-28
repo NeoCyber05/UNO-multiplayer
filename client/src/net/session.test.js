@@ -43,12 +43,12 @@ it('clears stale membership and game state before applying RESUME snapshots', ()
   const before = {
     ...initialSession, me, connection: 'connected', game, receivedAt: 500,
     room: { roomId: 'room' }, party: { partyId: 'party' },
-    queue: { mode: 'classic', active: true }, invites: [{ inviteId: 'invite' }], chat: {},
+    queue: { mode: 'classic', active: true }, invites: [{ inviteId: 'invite', status: 'pending' }], chat: {},
   };
   const offline = sessionReducer(before, { type: 'CONNECTION_STATE', payload: { status: 'reconnecting' } });
   expect(offline).toMatchObject({
     me, connection: 'reconnecting', room: null, party: null, queue: null,
-    game: null, invites: [], chat: null,
+    game: null, invites: [{ inviteId: 'invite', status: 'expired' }], chat: null,
   });
   const resumed = [
     { type: 'AUTH_OK', payload: me },

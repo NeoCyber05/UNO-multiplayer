@@ -21,7 +21,7 @@ const START_INDEX = Math.max(0, LOBBY_MODES.findIndex((m) => m.key === DEFAULT_M
 export default function Lobby() {
   const navigate = useNavigate();
   const { me } = useSocial();
-  const { request, receive, invites, room, connection } = useSession();
+  const { request, receive, room, connection } = useSession();
   const [active, setActive] = useState(START_INDEX);
   const [modal, setModal] = useState(null); // 'rank' | 'rules' | 'profile' | 'settings' | null
   const { settings, set: setSetting, reset: resetSettings } = useSettings();
@@ -53,9 +53,14 @@ export default function Lobby() {
   };
   const invite = (friend) => command(async () => {
     if (!room) await request('ROOM_CREATE', { mode: 'classic' });
-    await request('INVITE_SEND', { userId: friend.id, kind: 'room' });
+    try {
+      await request('INVITE_SEND', { userId: friend.id, kind: 'room' });
+    } catch (error) {
+      // Không giữ lại phòng trống vừa tạo khi lời mời bị server chặn.
+      if (!room) await request('ROOM_LEAVE');
+      throw error;
+    }
     navigate('/custom');
-    notify(`Đã gửi lời mời tới ${friend.name}`);
   });
 
   return (
@@ -133,17 +138,6 @@ export default function Lobby() {
         onLogout={() => command(async () => { await request('LOGOUT'); navigate('/'); })}
       />
 
-      {invites.length > 0 && <aside className="panel menu-toast" aria-label="Lời mời chơi">
-        {invites.map((invite) => <div key={invite.inviteId}>
-          <b>{invite.senderName}</b> {invite.kind === 'room' ? 'mời vào phòng' : 'mời tổ đội'}
-          {[true, false].map((accept) => <button key={String(accept)} type="button"
-            className="btn btn--sm btn--ghost" disabled={connection !== 'connected'}
-            onClick={() => command(async () => {
-              await request('INVITE_REPLY', { inviteId: invite.inviteId, accept });
-              if (accept) navigate(invite.kind === 'room' ? '/custom' : `/room/${invite.mode ?? '2v2'}`);
-            })}>{accept ? 'Chấp nhận' : 'Từ chối'}</button>)}
-        </div>)}
-      </aside>}
       {toast && <div key={toast.id} className="menu-toast">{toast.text}</div>}
     </div>
   );

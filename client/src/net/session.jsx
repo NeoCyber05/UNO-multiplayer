@@ -47,8 +47,9 @@ export function SessionProvider({ children }) {
     try {
       response = await bridge.request(type, payload);
     } catch (error) {
-      if (type === 'INVITE_REPLY' && error.code === 'NOT_FOUND') {
-        receive('INVITE_DONE', payload.inviteId);
+      // Server đã bỏ lời mời khi phòng mất, phòng đầy hoặc quá hạn. Các lỗi khác vẫn cho thử lại.
+      if (type === 'INVITE_REPLY' && (error.code === 'NOT_FOUND' || error.code === 'ROOM_FULL')) {
+        receive('INVITE_EXPIRED', payload.inviteId);
       }
       throw error;
     }
@@ -67,7 +68,8 @@ export function SessionProvider({ children }) {
       receive('ROOM_STATE', null);
       receive('GAME_STATE', null);
     }
-    if (type === 'INVITE_REPLY') receive('INVITE_DONE', payload.inviteId);
+    if (type === 'INVITE_SEND') receive('INVITE_SENT', { ...payload, inviteId: response.inviteId });
+    if (type === 'INVITE_REPLY') receive('INVITE_RESULT', { inviteId: payload.inviteId, accepted: payload.accept });
     if (type === 'PROFILE_UPDATE' && response?.profile) receive('PROFILE_STATE', response.profile);
     return response;
   }, [bridge, receive]);

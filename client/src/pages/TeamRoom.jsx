@@ -5,6 +5,7 @@ import MenuBackground from '../components/MenuBackground.jsx';
 import { IconBack, IconClose, IconPlay } from '../components/Icons.jsx';
 import { useSession } from '../net/session';
 import { asPerson, useSocial } from '../context/SocialContext.jsx';
+import useInvites from '../hooks/useInvites';
 import { MODES, SEATS } from '../game/constants';
 import './pages.css';
 
@@ -26,6 +27,7 @@ function Room({ mode }) {
   const navigate = useNavigate();
   const { me, friends } = useSocial();
   const { party, request, receive, connection } = useSession();
+  const { isInvited } = useInvites();
   const [pending, setPending] = useState(false);
   const [toast, setToast] = useState(null);
   const teammateId = party?.members.find((member) => (member.userId ?? member) !== me.id);
@@ -76,8 +78,10 @@ function Room({ mode }) {
       return <button type="button" className="btn btn--sm btn--outline" disabled>Trong phòng</button>;
     }
     return <button type="button" className="btn btn--sm btn--ghost"
-      disabled={!!teammate || !connected || pending}
-      onClick={() => command('INVITE_SEND', { userId: friend.id, kind: 'party', mode })}>Mời</button>;
+      disabled={!!teammate || !connected || pending || isInvited(friend.id)}
+      onClick={() => command('INVITE_SEND', { userId: friend.id, kind: 'party', mode })}>
+      {isInvited(friend.id) ? 'Đã mời' : 'Mời'}
+    </button>;
   };
 
   return (

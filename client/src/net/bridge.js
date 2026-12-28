@@ -5,6 +5,7 @@ const errorLabels = {
   FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
   NOT_FOUND: 'Không tìm thấy phòng hoặc người chơi.',
   ROOM_FULL: 'Phòng đã đủ người.',
+  RATE_LIMITED: 'Bạn vừa mời người này. Hãy đợi một chút rồi mời lại.',
   STALE_TURN: 'Lượt đã thay đổi.',
   STORAGE_ERROR: 'Máy chủ chưa lưu được thay đổi.',
 };

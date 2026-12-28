@@ -4,20 +4,39 @@
 #include "server/lobby/social.h"
 #include "server/auth/accounts.h"
 #include "server/core/util.h"
+#include "server/game/match.h"
 #include "server/lobby/queue.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
+static bool invitePending(const Invite *invite, uint64_t nowMs) {
+    bool expired = nowMs > invite->createdAtMs &&
+                   nowMs - invite->createdAtMs > INVITE_TIMEOUT_MS;
+    return invite->active && !expired;
+}
+
+static bool inviteCoolingDown(const Invite *invite, uint64_t nowMs) {
+    return invite->declinedAtMs != 0 &&
+           nowMs - invite->declinedAtMs < INVITE_DECLINE_COOLDOWN_MS;
+}
+
 static Invite *availableInviteSlot(Rooms *rooms, uint64_t nowMs) {
     for (size_t i = 0; i < MAX_INVITES; i++) {
         Invite *invite = &rooms->invites[i];
-        bool expired = nowMs > invite->createdAtMs &&
-                       nowMs - invite->createdAtMs > INVITE_TIMEOUT_MS;
-        if (!invite->active || expired) return invite;
+        if (!invitePending(invite, nowMs) && !inviteCoolingDown(invite, nowMs)) return invite;
     }
     return NULL;
+}
+
+bool roomsInviteBlocked(const Rooms *rooms, UserId senderId, UserId recipientId, uint64_t nowMs) {
+    for (size_t i = 0; i < MAX_INVITES; i++) {
+        const Invite *invite = &rooms->invites[i];
+        if (invite->senderId != senderId || invite->recipientId != recipientId) continue;
+        if (invitePending(invite, nowMs) || inviteCoolingDown(invite, nowMs)) return true;
+    }
+    return false;
 }
 
 Invite *roomsInviteCreate(Rooms *rooms, UserId senderId, UserId recipientId, bool isParty,
@@ -79,15 +98,16 @@ typedef struct {
     char roomCode[ROOM_CODE_SIZE];
 } InviteTarget;
 
-static bool checkInviteParty(const RoomRequest *request, UserId target) {
+/* Mỗi người chỉ ở một phòng hoặc một party, nên nhận lời mời mới sẽ làm lệch chỗ đang ngồi. */
+static bool inRoomOrParty(Rooms *rooms, UserId user) {
+    return roomsFindByUser(rooms, user) || partyFindByUser(rooms, user);
+}
+
+static bool checkInviteParty(const RoomRequest *request) {
     Rooms *rooms = request->app->rooms;
     Party *party = partyFindByUser(rooms, request->user);
     if (party && party->memberCount >= PARTY_MAX_MEMBERS) {
         roomReplyError(request, BUSY, "Party is full");
-        return false;
-    }
-    if (partyFindByUser(rooms, target)) {
-        roomReplyError(request, BUSY, "Target user is already in a party");
         return false;
     }
     return true;
@@ -106,10 +126,6 @@ static bool checkInviteRoom(const RoomRequest *request, InviteTarget *target) {
     }
     if (occupiedSeats >= ROOM_MAX_SEATS) {
         roomReplyError(request, ROOM_FULL, "Room is full");
-        return false;
-    }
-    if (roomsFindByUser(rooms, target->user)) {
-        roomReplyError(request, BUSY, "Target user is already in a room");
         return false;
     }
     strcpy(target->roomCode, room->code);
@@ -144,8 +160,20 @@ static bool readInviteTarget(const RoomRequest *request, InviteTarget *target) {
         roomReplyError(request, NOT_FOUND, "User is offline");
         return false;
     }
-    return target->isParty ? checkInviteParty(request, target->user)
-                           : checkInviteRoom(request, target);
+    App *app = request->app;
+    if (matchesContains(app->matches, target->user) || queueContains(app->queue, target->user)) {
+        roomReplyError(request, BUSY, "Target user is in a match or matchmaking");
+        return false;
+    }
+    if (inRoomOrParty(app->rooms, target->user)) {
+        roomReplyError(request, BUSY, "Target user is already in a room or party");
+        return false;
+    }
+    if (roomsInviteBlocked(app->rooms, request->user, target->user, appNowMs())) {
+        roomReplyError(request, RATE_LIMITED, "This user was invited recently");
+        return false;
+    }
+    return target->isParty ? checkInviteParty(request) : checkInviteRoom(request, target);
 }
 
 static void pushInvite(const RoomRequest *request, const InviteTarget *target,
@@ -164,6 +192,15 @@ static void pushInvite(const RoomRequest *request, const InviteTarget *target,
     }
     Envelope push = {0, "INVITE", payload};
     appSendRoomFrame(request->app, target->conn, &push);
+    json_object_put(payload);
+}
+
+/* Người mời đã ngắt kết nối thì không cần báo, nên bỏ qua lỗi gửi. */
+static void pushInviteResult(App *app, const Invite *invite, bool accepted) {
+    json_object *payload = json_object_new_object();
+    json_object_object_add(payload, "inviteId", json_object_new_string(invite->inviteId));
+    json_object_object_add(payload, "accepted", json_object_new_boolean(accepted));
+    (void)appPush(app, invite->senderId, "INVITE_RESULT", payload);
     json_object_put(payload);
 }
 
@@ -186,8 +223,8 @@ void handleInviteSend(const RoomRequest *request) {
 
 static void acceptRoomInvite(const RoomRequest *request, Invite *invite) {
     App *app = request->app;
-    if (roomsFindByUser(app->rooms, request->user)) {
-        roomReplyError(request, BUSY, "Already in a room");
+    if (inRoomOrParty(app->rooms, request->user)) {
+        roomReplyError(request, BUSY, "Already in a room or party");
         return;
     }
 
@@ -202,12 +239,13 @@ static void acceptRoomInvite(const RoomRequest *request, Invite *invite) {
         return;
     }
     roomReplyJoined(request, invite->roomCode, seat);
+    pushInviteResult(app, invite, true);
 }
 
 static void acceptPartyInvite(const RoomRequest *request, Invite *invite) {
     App *app = request->app;
-    if (partyFindByUser(app->rooms, request->user)) {
-        roomReplyError(request, BUSY, "Already in a party");
+    if (inRoomOrParty(app->rooms, request->user)) {
+        roomReplyError(request, BUSY, "Already in a room or party");
         return;
     }
     const Party *existing = partyFindByUser(app->rooms, invite->senderId);
@@ -218,6 +256,7 @@ static void acceptPartyInvite(const RoomRequest *request, Invite *invite) {
     }
     Party *party = partyAcceptInvite(app->rooms, invite, request->user);
     roomReplyOk(request, NULL);
+    pushInviteResult(app, invite, true);
     partyBroadcastState(app, party);
     socialPresence(app, invite->senderId);
     socialPresence(app, request->user);
@@ -244,7 +283,9 @@ void handleInviteReply(const RoomRequest *request) {
     }
     if (!json_object_get_boolean(acceptValue)) {
         invite->active = false;
+        invite->declinedAtMs = appNowMs();
         roomReplyOk(request, NULL);
+        pushInviteResult(app, invite, false);
         return;
     }
 
