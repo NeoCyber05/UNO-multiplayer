@@ -44,7 +44,7 @@ Status matchesStart(Matches *matches, const RoomStart *room, uint64_t nowMs, Mat
 /**
  * @brief Kiểm tra tài khoản còn giữ ghế trong một trận đang chạy.
  *
- * Tính cả người đã bỏ trận hoặc trận đang chờ lưu kết quả.
+ * Tính cả trận đang chờ lưu kết quả. Người đã bỏ trận không còn ghế.
  *
  * @return true nếu tài khoản còn ghế.
  */
@@ -59,14 +59,15 @@ bool matchesContains(const Matches *matches, UserId userId);
  * @param[in]     userId    Tài khoản.
  * @param[in]     connected true khi có socket mới, false khi mất socket.
  * @param[in]     nowMs     Thời điểm theo đồng hồ đơn điệu.
- * @return OK, NOT_FOUND nếu không ở trận nào, FORBIDDEN nếu đã gửi MATCH_LEAVE.
+ * @return OK, NOT_FOUND nếu không ở trận nào hoặc đã gửi MATCH_LEAVE.
  */
 Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_t nowMs);
 
 /**
  * @brief Xử lý lệnh trận đấu của người chơi đã xác thực.
  *
- * Lượt đã hết hạn được xử lý trước, nên lệnh cũ nhận STALE_TURN.
+ * Lượt đã hết hạn được xử lý trước, nên lệnh cũ nhận STALE_TURN. MATCH_LEAVE xử thua người gửi
+ * ngay rồi để bot đánh nốt.
  *
  * @param[in,out] matches Bộ điều phối.
  * @param[in]     userId  Tài khoản lấy từ phiên, không lấy từ payload.

@@ -73,6 +73,30 @@ static int soloDelta(const MatchResult *result, int seat) {
     return total;
 }
 
+static int clampElo(int elo) {
+    return elo < RATING_ELO_FLOOR ? RATING_ELO_FLOOR : elo;
+}
+
+int ratingForfeit(const MatchResult *result, int seat) {
+    const PlayerResult *leaver = &result->players[seat];
+    if (!result->ranked) return leaver->eloBefore;
+    bool teamMode = isTeamMode(result->mode);
+    int ownTotal = 0, ownCount = 0, rivalTotal = 0, rivalCount = 0;
+    for (int other = 0; other < RATING_SEAT_COUNT; other++) {
+        const PlayerResult *player = &result->players[other];
+        if (other == seat || (teamMode && player->team == leaver->team)) {
+            ownTotal += player->eloBefore;
+            ownCount++;
+        } else {
+            rivalTotal += player->eloBefore;
+            rivalCount++;
+        }
+    }
+    int points = ratingPoints(rivalCount ? rivalTotal / rivalCount : 0, ownTotal / ownCount);
+    if (teamMode) points *= RATING_TEAM_OPPONENTS;
+    return clampElo(leaver->eloBefore - points);
+}
+
 void ratingApply(MatchResult *result, const bool isBot[4]) {
     if (result == NULL) {
         return;
@@ -81,14 +105,13 @@ void ratingApply(MatchResult *result, const bool isBot[4]) {
     /* Dùng eloBefore để thứ tự cập nhật các ghế không ảnh hưởng kết quả. */
     for (int seat = 0; seat < RATING_SEAT_COUNT; seat++) {
         PlayerResult *player = &result->players[seat];
+        if (player->left) continue;
         bool isBotSeat = isBot != NULL && isBot[seat];
         if (!changes || isBotSeat) {
             player->eloAfter = player->eloBefore;
             continue;
         }
         int delta = isTeamMode(result->mode) ? teamDelta(result, seat) : soloDelta(result, seat);
-        if (player->left && delta > 0) delta = 0;
-        int eloAfter = player->eloBefore + delta;
-        player->eloAfter = eloAfter < RATING_ELO_FLOOR ? RATING_ELO_FLOOR : eloAfter;
+        player->eloAfter = clampElo(player->eloBefore + delta);
     }
 }

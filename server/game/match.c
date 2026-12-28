@@ -92,12 +92,13 @@ void matchesDestroy(Matches *matches) {
     free(matches);
 }
 
-/* Trả về số ghế của tài khoản, -1 nếu không ngồi trong trận này. */
+/* Trả về số ghế của tài khoản, -1 nếu không ngồi trong trận này hoặc đã bỏ trận. */
 static int seatOf(const Match *match, UserId userId) {
     /* Ghế bot có userId bằng 0, nên không được tìm theo số 0. */
     if (userId) {
         for (int seat = 0; seat < SEAT_COUNT; seat++) {
-            if (match->result.players[seat].userId == userId) return seat;
+            const PlayerResult *player = &match->result.players[seat];
+            if (player->userId == userId && !player->left) return seat;
         }
     }
     return -1;
@@ -245,18 +246,21 @@ Status matchesStart(Matches *matches, const RoomStart *room, uint64_t nowMs, Mat
 
 /* ===== 4. Kết thúc trận ===== */
 
+static void logPlayer(const PlayerResult *player, const ProfileDelta *delta) {
+    logLine("ELO", "UNO#%" PRIu64 " %d -> %d", player->userId, player->eloBefore,
+            player->eloAfter);
+    if (!delta->unlocked) return;
+    json_object *badges = socialBadgesJson(delta->unlocked);
+    logLine("BADGE", "UNO#%" PRIu64 " mở khóa %s", player->userId,
+            json_object_to_json_string(badges));
+    json_object_put(badges);
+}
+
 static void logResult(const Match *match, const ProfileDelta deltas[PROFILE_SEAT_COUNT]) {
     logLine("MATCH", "kết thúc %s, ghế thắng %d", match->result.matchId, match->result.winnerSeat);
     for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
         const PlayerResult *player = &match->result.players[seat];
-        if (!player->userId) continue;
-        logLine("ELO", "UNO#%" PRIu64 " %d -> %d", player->userId, player->eloBefore,
-                player->eloAfter);
-        if (!deltas[seat].unlocked) continue;
-        json_object *badges = socialBadgesJson(deltas[seat].unlocked);
-        logLine("BADGE", "UNO#%" PRIu64 " mở khóa %s", player->userId,
-                json_object_to_json_string(badges));
-        json_object_put(badges);
+        if (player->userId && !player->left) logPlayer(player, &deltas[seat]);
     }
 }
 
@@ -420,7 +424,6 @@ Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_
     Match *match = findByUser(matches, userId);
     if (!match) return NOT_FOUND;
     Seat seat = (Seat)seatOf(match, userId);
-    if (match->result.players[seat].left) return FORBIDDEN;
     /* Xử lý việc đến hạn trước, để người vào lại nhận ngay trạng thái mới nhất. */
     if (connected && !match->finishing) tickMatch(matches, match, nowMs);
     if (!match->active) return NOT_FOUND;
@@ -432,24 +435,30 @@ Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_
     return OK;
 }
 
-/* Người chơi chủ động rời trận: giao ghế cho bot đánh tiếp để ba người còn lại không bị dở ván.
- * Tài khoản vẫn gắn với ghế để tính ELO: thua vẫn bị trừ, thắng cũng không được cộng. */
+/* Người chơi chủ động rời trận: bị xử thua ngay, khác với mất mạng vẫn được giữ ghế để vào lại.
+ * Tài khoản được giải phóng để chơi trận khác, còn bot đánh nốt để ba người kia không dở ván. */
 static Status leaveMatch(Matches *matches, Match *match, Seat seat, uint64_t nowMs) {
-    Game candidate = match->game;
-    EventBatch events = {.count = 1};
-    events.events[0] = (MatchEvent){.seq = ++candidate.eventSeq,
-                                    .revision = ++candidate.revision,
-                                    .actor = seat,
-                                    .type = "MATCH_LEAVE",
-                                    .payload = "{}"};
-    if (storeEvents(matches->store, (const MatchId *)&match->result.matchId, &events) != OK) {
-        return STORAGE_ERROR;
-    }
-    candidate.players[seat].isBot = true;
-    candidate.players[seat].botLevel = NORMAL;
-    match->game = candidate;
-    match->result.players[seat].left = true;
-    if (seat == candidate.turn) match->botAt = nowMs + botTurnDelay(&match->game);
+    MatchEvent event = {.seq = match->game.eventSeq + 1,
+                        .revision = match->game.revision + 1,
+                        .actor = seat,
+                        .type = "MATCH_LEAVE",
+                        .payload = "{}"};
+    MatchResult result = match->result;
+    ProfileDelta delta;
+    matchBuildForfeit(&match->game, seat, &result);
+    Status status = profileForfeit(matches->store, &result, seat, &delta);
+    if (status == OK) status = storeForfeit(matches->store, &result, seat, &event, &delta);
+    if (status != OK) return status;
+
+    logLine("MATCH", "UNO#%" PRIu64 " bỏ trận %s, xử thua", result.players[seat].userId,
+            result.matchId);
+    logPlayer(&result.players[seat], &delta);
+    match->result = result;
+    match->game.eventSeq = event.seq;
+    match->game.revision = event.revision;
+    match->game.players[seat].isBot = true;
+    match->game.players[seat].botLevel = NORMAL;
+    if (seat == match->game.turn) match->botAt = nowMs + botTurnDelay(&match->game);
     updatePresence(matches, match, seat, false, nowMs);
     return OK;
 }

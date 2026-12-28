@@ -40,8 +40,11 @@ int main(void) {
     assert(storeProfileStats(store, userId, &after) == OK && after.wins == 99);
 
     result.players[0].left = true;
-    assert(profileCompute(store, &result, deltas) == OK);
-    assert(deltas[0].streak == -1 && deltas[0].add.wins == 0);
+    ProfileDelta forfeit;
+    assert(profileForfeit(store, &result, 0, &forfeit) == OK);
+    assert(forfeit.streak == -1 && forfeit.add.wins == 0 && forfeit.add.matches == 1);
+    assert(profileForfeit(store, &result, 1, &forfeit) == BAD_REQUEST);
+    assert(profileCompute(store, &result, deltas) == OK && deltas[0].add.matches == 0);
 
     // The 500th match still earns the participation badge when a bot seat is present.
     result.players[0].left = false;

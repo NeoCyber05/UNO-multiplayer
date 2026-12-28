@@ -61,10 +61,19 @@ Status storeEvents(Store *store, const MatchId *matchId, const EventBatch *batch
 /**
  * @brief Chốt kết quả, ghế, ELO và hồ sơ trong một giao dịch.
  *
- * Điền eloAfter trước khi gọi. deltas có thể là NULL. Trận chưa tồn tại trả NOT_FOUND, trận đã xử
+ * Điền eloAfter trước khi gọi. deltas có thể là NULL. Bỏ qua người đã được storeForfeit xử thua,
+ * vì họ có thể đang chơi trận khác với ELO mới. Trận chưa tồn tại trả NOT_FOUND, trận đã xử
  * lý trả INVALID_ACTION.
  */
 Status storeFinalize(Store *store, const MatchResult *result, const ProfileDelta deltas[4]);
+
+/**
+ * @brief Xử thua người bỏ trận: ghi sự kiện, ghế, ELO và hồ sơ trong một giao dịch.
+ *
+ * Trận vẫn ACTIVE cho những người còn lại. Trận không còn ACTIVE trả INVALID_ACTION.
+ */
+Status storeForfeit(Store *store, const MatchResult *result, int seat, const MatchEvent *event,
+                    const ProfileDelta *delta);
 
 /**
  * @brief Đánh dấu ABORTED và ghi sự kiện hủy trong một giao dịch.
@@ -130,7 +139,7 @@ typedef struct {
 } Profile;
 
 /**
- * @brief Đọc hồ sơ và lịch sử các trận đã chốt.
+ * @brief Đọc hồ sơ và lịch sử các trận đã chốt, gồm cả trận mà người này đã bỏ.
  *
  * Người bỏ trận không được tính thắng. Tài khoản lạ trả NOT_FOUND. SQLite lỗi có thể chỉ điền một
  * phần out.

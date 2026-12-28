@@ -145,7 +145,8 @@ Status roomsJoin(Rooms *rooms, UserId userId, const char *name, const char *avat
             break;
         }
     }
-    if (emptySeat < 0) return ROOM_FULL;
+    /* Bỏ trận làm trống ghế trong phòng, nhưng trận đang chạy không nhận thêm người. */
+    if (emptySeat < 0 || room->status != ROOM_STATUS_WAITING) return ROOM_FULL;
 
     fillHumanSeat(&room->seats[emptySeat], userId, name, avatar, "Player");
     room->revision++;

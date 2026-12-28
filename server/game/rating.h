@@ -48,12 +48,24 @@ const char *ratingRankKey(Rank rank);
  * @brief Điền eloAfter cho trận xếp hạng đã chốt.
  *
  * Mỗi người thua trả điểm cho từng người thắng theo ratingPoints, nên tổng điểm được giữ nguyên.
- * Trận đội dùng trung bình của đội, đồng đội nhận cùng mức thay đổi. Người đã rời trận không
- * được cộng điểm dù bot thắng thay. ELO không xuống dưới 0.
+ * Trận đội dùng trung bình của đội, đồng đội nhận cùng mức thay đổi. Ghế đã rời trận được giữ
+ * nguyên eloAfter mà ratingForfeit đã tính. ELO không xuống dưới 0.
  *
  * @param[in,out] result Kết quả trận, đã có eloBefore.
  * @param[in]     isBot  Ghế nào là bot, hoặc NULL nếu cả bốn ghế là người chơi.
  */
 void ratingApply(MatchResult *result, const bool isBot[4]);
+
+/**
+ * @brief Tính ELO của người bỏ trận, coi như thua ngay lúc rời.
+ *
+ * Lúc này chưa biết ai thắng nên đối thủ được tính theo ELO trung bình: ba người còn lại, hoặc
+ * đội bên kia ở trận đội. Trận không xếp hạng giữ nguyên ELO.
+ *
+ * @param[in] result Trận đang chạy, đã có eloBefore và team của bốn ghế.
+ * @param[in] seat   Ghế rời trận.
+ * @return ELO mới, không dưới 0.
+ */
+int ratingForfeit(const MatchResult *result, int seat);
 
 #endif

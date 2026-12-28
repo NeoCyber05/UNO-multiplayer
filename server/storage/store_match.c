@@ -146,6 +146,41 @@ static Status updateElo(Store *store, UserId userId, int elo) {
     return storeStepAndFinalize(stmt) == SQLITE_DONE ? OK : STORAGE_ERROR;
 }
 
+static sqlite3_stmt *prepareSeatUpdate(Store *store) {
+    return storePrepare(store,
+        "UPDATE match_players SET team = ?, points = ?, elo_before = ?, elo_after = ?, "
+        "player_left = ?, played = ?, attacks = ?, uno_calls = ?, penalties = ?, plus4 = ? "
+        "WHERE match_id = ? AND seat = ?;");
+}
+
+Status storeForfeit(Store *store, const MatchResult *result, int seat, const MatchEvent *event,
+                    const ProfileDelta *delta) {
+    if (!store || !result || !event || !delta || seat < 0 || seat >= 4) return BAD_REQUEST;
+    const PlayerResult *player = &result->players[seat];
+    const char *id = (const char *)result->matchId;
+
+    if (storeBegin(store) != OK) return STORAGE_ERROR;
+    MatchStatus current = MATCH_ACTIVE;
+    Status status = readMatchStatus(store, id, &current);
+    if (status != OK) return storeRollback(store, status);
+    if (current != MATCH_ACTIVE) return storeRollback(store, INVALID_ACTION);
+
+    sqlite3_stmt *stmt = prepareEventInsert(store);
+    int resultCode = insertEvent(stmt, id, event);
+    sqlite3_finalize(stmt);
+    if (resultCode != SQLITE_DONE) return storeRollback(store, STORAGE_ERROR);
+
+    stmt = prepareSeatUpdate(store);
+    resultCode = updateSeat(stmt, id, seat, player);
+    sqlite3_finalize(stmt);
+    if (resultCode != SQLITE_DONE) return storeRollback(store, STORAGE_ERROR);
+
+    if (result->ranked) status = updateElo(store, player->userId, player->eloAfter);
+    if (status == OK) status = applyProfileDelta(store, player->userId, id, delta);
+    if (status != OK) return storeRollback(store, status);
+    return storeCommit(store);
+}
+
 Status storeFinalize(Store *store, const MatchResult *result, const ProfileDelta deltas[4]) {
     if (!store || !result) return BAD_REQUEST;
     const char *id = (const char *)result->matchId;
@@ -168,12 +203,10 @@ Status storeFinalize(Store *store, const MatchResult *result, const ProfileDelta
     sqlite3_bind_text(stmt, 6, id, -1, SQLITE_STATIC);
     if (storeStepAndFinalize(stmt) != SQLITE_DONE) return storeRollback(store, STORAGE_ERROR);
 
-    stmt = storePrepare(store,
-        "UPDATE match_players SET team = ?, points = ?, elo_before = ?, elo_after = ?, "
-        "player_left = ?, played = ?, attacks = ?, uno_calls = ?, penalties = ?, plus4 = ? "
-        "WHERE match_id = ? AND seat = ?;");
+    stmt = prepareSeatUpdate(store);
     for (int seat = 0; seat < 4 && status == OK; seat++) {
         const PlayerResult *player = &result->players[seat];
+        if (player->left) continue; /* storeForfeit đã ghi lúc rời trận. */
         if (updateSeat(stmt, id, seat, player) != SQLITE_DONE) status = STORAGE_ERROR;
         if (player->userId == 0) continue;
         if (status == OK && result->ranked) status = updateElo(store, player->userId, player->eloAfter);

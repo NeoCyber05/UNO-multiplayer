@@ -248,10 +248,19 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
     assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
     assert(queryInt(db, "SELECT ranked FROM matches ORDER BY rowid DESC LIMIT 1", 0) == 1);
 
-    // The leaver's seat is played by a bot but must still be rated as a human.
+    // Leaving loses on the spot while a bot plays the seat out for the other three.
     UserId leaver = room.players[LEAVER_SEAT].userId;
     int turnNo = number(messages->views[1], "turnNo");
     assert(send(matches, leaver, "MATCH_LEAVE", (const MatchId *)&matchId, turnNo, nowMs) == OK);
+
+    assert(queryInt(db, "SELECT elo FROM accounts WHERE id = ?", (int64_t)leaver) == RANKED_LOSS_ELO);
+    Profile profile;
+    assert(storeProfileGet(store, leaver, &profile) == OK);
+    assert(!strcmp(profile.history[0].matchId, matchId) && !profile.history[0].won);
+    assert(profile.history[0].eloDelta == RANKED_LOSS_ELO - RANKED_START_ELO);
+    assert(!matchesContains(matches, leaver));
+    assert(send(matches, leaver, "MATCH_LEAVE", (const MatchId *)&matchId, turnNo, nowMs) ==
+           NOT_FOUND);
 
     int resultsBefore = messages->results;
     int finishedBefore = messages->finished;
@@ -270,8 +279,8 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
     assert(winnerSeat >= 0 && winnerSeat < 4);
     for (Seat seat = 0; seat < PROFILE_SEAT_COUNT; seat++) {
         UserId userId = room.players[seat].userId;
-        int expected = seat == winnerSeat ? RANKED_WIN_ELO : RANKED_LOSS_ELO;
-        if (seat == winnerSeat && seat == LEAVER_SEAT) expected = RANKED_START_ELO;
+        bool won = seat == winnerSeat && seat != LEAVER_SEAT;
+        int expected = won ? RANKED_WIN_ELO : RANKED_LOSS_ELO;
         assert(queryInt(db, "SELECT elo FROM accounts WHERE id = ?", (int64_t)userId) == expected);
         assert(queryInt(db,
                         "SELECT elo_before FROM match_players WHERE seat = ? AND "
@@ -279,7 +288,6 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
                         seat) == RANKED_START_ELO);
         ProfileStats after;
         assert(storeProfileStats(store, userId, &after) == OK);
-        bool won = seat == winnerSeat && seat != LEAVER_SEAT;
         assert(after.matches == before[seat].matches + 1);
         assert(after.wins == before[seat].wins + won);
         int streak = before[seat].streak;
@@ -390,8 +398,8 @@ int main(void) {
     assert(send(matches, 1, "UNO_PENALTY", (const MatchId *)&matchId, turnNo, 621102) ==
            BAD_REQUEST);
     assert(send(matches, 1, "MATCH_LEAVE", (const MatchId *)&matchId, turnNo, 621102) == OK);
-    assert(matchesContains(matches, 1));
-    assert(matchesConnected(matches, 1, true, 621103) == FORBIDDEN);
+    assert(!matchesContains(matches, 1));
+    assert(matchesConnected(matches, 1, true, 621103) == NOT_FOUND);
     for (UserId userId = 2; userId <= 4; userId++) {
         assert(matchesConnected(matches, userId, false, 621104) == OK);
     }

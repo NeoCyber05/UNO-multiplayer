@@ -53,42 +53,53 @@ static void updateCompetitiveStats(ProfileStats *stats, const PlayerResult *play
     if (player->eloAfter > stats->peakElo) stats->peakElo = player->eloAfter;
 }
 
+static Status computeSeat(Store *store, const MatchResult *result, Seat seat, ProfileDelta *out) {
+    const PlayerResult *player = &result->players[seat];
+    /* Ghế bot ban đầu có userId bằng 0. Người rời trận vẫn giữ userId. */
+    bool vsBots = false;
+    for (Seat other = 0; other < PROFILE_SEAT_COUNT; other++) {
+        if (!result->players[other].userId) vsBots = true;
+    }
+    ProfileStats before;
+    Status status = storeProfileStats(store, player->userId, &before);
+    if (status != OK) return status;
+
+    ProfileStats after = before;
+    after.matches = addCount(before.matches, 1);
+    /* Các mốc này được ghi theo giá trị tuyệt đối, nên trận có bot giữ số liệu cũ. */
+    if (!vsBots) {
+        bool teamMode = result->mode == TWO_V_TWO || result->mode == SIDE;
+        bool won = !player->left && (teamMode ? player->team == result->winnerTeam
+                                              : seat == result->winnerSeat);
+        updateCompetitiveStats(&after, player, won, teamMode);
+    }
+    *out = (ProfileDelta){.add = {.matches = after.matches - before.matches,
+                                  .wins = after.wins - before.wins,
+                                  .teamWins = after.teamWins - before.teamWins,
+                                  .plus4 = after.plus4 - before.plus4,
+                                  .unoCalls = after.unoCalls - before.unoCalls},
+                          .streak = after.streak,
+                          .bestStreak = after.bestStreak,
+                          .peakElo = after.peakElo,
+                          .unlocked = earnedBadges(&after) & ~earnedBadges(&before)};
+    return OK;
+}
+
+Status profileForfeit(Store *store, const MatchResult *result, Seat seat, ProfileDelta *out) {
+    if (!store || !result || !out || seat >= PROFILE_SEAT_COUNT) return BAD_REQUEST;
+    if (!result->players[seat].left) return BAD_REQUEST;
+    return computeSeat(store, result, seat, out);
+}
+
 Status profileCompute(Store *store, const MatchResult *result,
                       ProfileDelta out[PROFILE_SEAT_COUNT]) {
     if (!store || !result || !out || result->status == MATCH_ACTIVE) return BAD_REQUEST;
     ProfileDelta deltas[PROFILE_SEAT_COUNT] = {0};
-    bool teamMode = result->mode == TWO_V_TWO || result->mode == SIDE;
-    /* Ghế bot ban đầu có userId bằng 0. Người rời trận vẫn giữ userId để tính kết quả. */
-    bool vsBots = false;
-    for (Seat seat = 0; seat < PROFILE_SEAT_COUNT; seat++) {
-        if (!result->players[seat].userId) vsBots = true;
-    }
     if (result->status == MATCH_FINALIZED) {
         for (Seat seat = 0; seat < PROFILE_SEAT_COUNT; seat++) {
-            const PlayerResult *player = &result->players[seat];
-            if (!player->userId) continue;
-            ProfileStats before;
-            Status status = storeProfileStats(store, player->userId, &before);
+            if (!result->players[seat].userId || result->players[seat].left) continue;
+            Status status = computeSeat(store, result, seat, &deltas[seat]);
             if (status != OK) return status;
-
-            ProfileStats after = before;
-            after.matches = addCount(before.matches, 1);
-            /* Các mốc này được ghi theo giá trị tuyệt đối, nên trận có bot giữ số liệu cũ. */
-            if (!vsBots) {
-                bool won = !player->left && (teamMode ? player->team == result->winnerTeam
-                                                      : seat == result->winnerSeat);
-                updateCompetitiveStats(&after, player, won, teamMode);
-            }
-            deltas[seat] =
-                (ProfileDelta){.add = {.matches = after.matches - before.matches,
-                                       .wins = after.wins - before.wins,
-                                       .teamWins = after.teamWins - before.teamWins,
-                                       .plus4 = after.plus4 - before.plus4,
-                                       .unoCalls = after.unoCalls - before.unoCalls},
-                               .streak = after.streak,
-                               .bestStreak = after.bestStreak,
-                               .peakElo = after.peakElo,
-                               .unlocked = earnedBadges(&after) & ~earnedBadges(&before)};
         }
     }
     memcpy(out, deltas, sizeof deltas);

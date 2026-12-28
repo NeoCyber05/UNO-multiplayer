@@ -55,6 +55,7 @@ def start_classic_match(server):
     created = host.request("ROOM_CREATE", {"mode": "classic"})
     assert created["type"] == "OK", created
     code = created["payload"]["roomId"]
+    host.room_code = code
     for client in clients[1:]:
         joined = client.request("ROOM_JOIN", {"code": code})
         assert joined["type"] == "OK", joined
@@ -280,14 +281,23 @@ class TestMatch(unittest.TestCase):
                 resp = chatty.request("PING", {})
                 self.assertEqual(resp["type"], "OK", resp)
 
-    def test_leave_then_busy(self):
+    def test_leave_forfeits_and_frees_player(self):
         with ServerProcess() as server:
             clients, states = start_classic_match(server)
             try:
                 left = clients[0].request("MATCH_LEAVE", {"matchId": states[0]["matchId"]})
                 self.assertEqual(left["type"], "OK", left)
+                self.assertEqual(left["payload"]["elo"], clients[0].me["elo"], left)
+                # The others see a bot holding the account's seat.
+                recv_game_state(clients[1], lambda state: state["players"][0]["isBot"]
+                                and state["players"][0]["userId"] == clients[0].me["userId"])
+                again = clients[0].request("MATCH_LEAVE", {"matchId": states[0]["matchId"]})
+                self.assertEqual(error_code(again), "NOT_FOUND", again)
+                # The vacated seat must not let anyone into a room that is mid-match.
+                rejoined = clients[0].request("ROOM_JOIN", {"code": clients[0].room_code})
+                self.assertEqual(error_code(rejoined), "ROOM_FULL", rejoined)
                 created = clients[0].request("ROOM_CREATE", {"mode": "classic"})
-                self.assertEqual(error_code(created), "BUSY", created)
+                self.assertEqual(created["type"], "OK", created)
             finally:
                 close_all(clients)
 

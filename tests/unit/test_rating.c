@@ -126,26 +126,37 @@ static void testSoloKeepsTotal(void) {
     assert(1500 - upset.players[3].eloAfter > 1300 - upset.players[1].eloAfter);
 }
 
-/* A bot may win for someone who left, but leaving never earns ELO. */
-static void testLeaverNeverGains(void) {
+/* Leaving is settled on the spot, so the final result must not touch that seat again. */
+static void testLeaverKeepsForfeit(void) {
     const int elos[4] = {1500, 1500, 1500, 1500};
     const int teams[4] = {0, 1, 0, 1};
     MatchResult won = makeResult(TWO_V_TWO, elos, teams);
     won.winnerTeam = 0;
     won.players[0].left = true;
+    won.players[0].eloAfter = ratingForfeit(&won, 0);
     ratingApply(&won, NULL);
-    assert(won.players[0].eloAfter == 1500 && won.players[2].eloAfter == 1520);
+    assert(won.players[0].eloAfter == 1480 && won.players[2].eloAfter == 1520);
 
     MatchResult lost = makeResult(TWO_V_TWO, elos, teams);
     lost.winnerTeam = 1;
     lost.players[0].left = true;
+    lost.players[0].eloAfter = ratingForfeit(&lost, 0);
     ratingApply(&lost, NULL);
     assert(lost.players[0].eloAfter == 1480);
+
+    const int solo[4] = {1500, 1000, 1000, 1000};
+    MatchResult classic = makeResult(CLASSIC, solo, teams);
+    assert(ratingForfeit(&classic, 0) == 1500 - RATING_MAX_POINTS);
+    assert(ratingForfeit(&classic, 1) == 1000 - (RATING_BASE_POINTS - 166 / RATING_GAP_PER_POINT));
+    classic.players[1].eloBefore = 3;
+    assert(ratingForfeit(&classic, 1) == 0);
+    classic.ranked = false;
+    assert(ratingForfeit(&classic, 0) == 1500);
 }
 
 int main(void) {
     testSoloKeepsTotal();
-    testLeaverNeverGains();
+    testLeaverKeepsForfeit();
     testDeltaAndRanks();
     testSolo();
     testTeam();

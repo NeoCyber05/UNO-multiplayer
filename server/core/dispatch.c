@@ -13,6 +13,7 @@
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
 #include "server/lobby/social.h"
+#include "server/storage/store.h"
 #include <string.h>
 
 /* Mọi hàm xử lý có chung dạng này để đặt được vào bảng. user bằng 0 nếu không cần đăng nhập. */
@@ -39,6 +40,25 @@ static Status handleMatch(App *app, ConnId conn, UserId user, const Envelope *en
     /* matchesHandle có thể phát GAME_STATE trước phản hồi mang id yêu cầu. */
     Status result = matchesHandle(app->matches, user, envelope, appNowMs());
     appReplyStatus(app, conn, envelope->id, result);
+    return OK;
+}
+
+static Status handleMatchLeave(App *app, ConnId conn, UserId user, const Envelope *envelope) {
+    Status result = matchesHandle(app->matches, user, envelope, appNowMs());
+    if (result != OK) {
+        appReplyStatus(app, conn, envelope->id, result);
+        return OK;
+    }
+    /* Đã thua thì rời luôn phòng của trận để tạo hoặc vào phòng khác được ngay. */
+    roomsLeave(app->rooms, user);
+    json_object *payload = json_object_new_object();
+    Account account;
+    if (storeAccountGetById(app->store, user, &account) == OK) {
+        json_object_object_add(payload, "elo", json_object_new_int(account.elo));
+    }
+    appReplyOk(app, conn, envelope->id, payload);
+    json_object_put(payload);
+    socialPresence(app, user);
     return OK;
 }
 
@@ -76,7 +96,7 @@ static const Command COMMANDS[] = {
     {"PASS", true, handleMatch},
     {"SAY_UNO", true, handleMatch},
     {"DRAFT_PICK", true, handleMatch},
-    {"MATCH_LEAVE", true, handleMatch},
+    {"MATCH_LEAVE", true, handleMatchLeave},
     {"CHAT", true, handleMatch},
 };
 

@@ -18,6 +18,22 @@ static int handPoints(const Pile *hand) {
     return points;
 }
 
+static void fillPlayer(const Game *game, Seat seat, PlayerResult *player) {
+    player->team = game->team[seat];
+    player->points = handPoints(&game->hands[seat]);
+    player->stats = game->stats[seat];
+}
+
+void matchBuildForfeit(const Game *game, Seat seat, MatchResult *result) {
+    /* ELO trận đội cần biết ai cùng đội, mà trường team bình thường tới cuối trận mới có. */
+    for (Seat other = 0; other < SEAT_COUNT; other++) {
+        result->players[other].team = game->team[other];
+    }
+    fillPlayer(game, seat, &result->players[seat]);
+    result->players[seat].left = true;
+    result->players[seat].eloAfter = ratingForfeit(result, seat);
+}
+
 void matchBuildResult(const Game *game, MatchStatus status, uint64_t durationMs,
                       MatchResult *result) {
     result->status = status;
@@ -25,13 +41,10 @@ void matchBuildResult(const Game *game, MatchStatus status, uint64_t durationMs,
     result->winnerSeat = game->winnerSeat;
     result->winnerTeam = game->winnerTeam;
     for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
-        PlayerResult *player = &result->players[seat];
-        player->team = game->team[seat];
-        player->points = handPoints(&game->hands[seat]);
-        player->stats = game->stats[seat];
+        /* Người bỏ trận đã được chốt lúc rời, không tính các nước bot đánh thay. */
+        if (!result->players[seat].left) fillPlayer(game, seat, &result->players[seat]);
     }
     if (status == MATCH_FINALIZED) {
-        /* MATCH_LEAVE giao ghế cho bot, còn tài khoản đã rời vẫn được tính ELO. */
         bool isBot[SEAT_COUNT];
         for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
             isBot[seat] = result->players[seat].userId == 0;

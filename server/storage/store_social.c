@@ -13,10 +13,13 @@ enum { FRIEND_STATUS_PENDING = 0, FRIEND_STATUS_ACCEPTED = 1 };
     "THEN m.winner_team >= 0 AND mp.team = m.winner_team " \
     "ELSE m.winner_seat >= 0 AND mp.seat = m.winner_seat END)"
 
-/* Hồ sơ chỉ thống kê các trận đã chốt. */
+/* Hồ sơ chỉ thống kê các trận đã chốt. Người bỏ trận thua ngay, không đợi cả bàn chơi xong. */
 #define PROFILE_MATCHES_SQL \
     " FROM match_players mp JOIN matches m ON m.match_id = mp.match_id " \
-    "WHERE mp.user_id = ?1 AND m.status = ?2"
+    "WHERE mp.user_id = ?1 AND (m.status = ?2 OR mp.player_left = 1)"
+
+/* Trận đang chạy hoặc bị hủy có ended_at bằng 0. */
+#define PROFILE_ENDED_SQL "CASE WHEN m.ended_at > 0 THEN m.ended_at ELSE m.created_at END"
 
 Status storeLeaderboard(Store *store, LeaderboardEntry out[STORE_LEADERBOARD_MAX], size_t *count) {
     if (!store || !out || !count) return BAD_REQUEST;
@@ -150,8 +153,8 @@ static Status readProfileModes(Store *store, UserId id, Profile *out) {
 static Status readProfileHistory(Store *store, UserId id, Profile *out) {
     /* Dùng rowid để sắp thứ tự các trận kết thúc cùng một giây. */
     sqlite3_stmt *stmt = prepareProfileQuery(store,
-        "SELECT m.match_id, m.mode, " PROFILE_WON_SQL ", mp.elo_after - mp.elo_before, m.ended_at"
-        PROFILE_MATCHES_SQL " ORDER BY m.ended_at DESC, m.rowid DESC LIMIT ?5;", id);
+        "SELECT m.match_id, m.mode, " PROFILE_WON_SQL ", mp.elo_after - mp.elo_before, "
+        PROFILE_ENDED_SQL " AS ended" PROFILE_MATCHES_SQL " ORDER BY ended DESC, m.rowid DESC LIMIT ?5;", id);
     sqlite3_bind_int(stmt, 5, STORE_HISTORY_MAX);
     int resultCode;
     while ((resultCode = sqlite3_step(stmt)) == SQLITE_ROW && out->historyCount < STORE_HISTORY_MAX) {
