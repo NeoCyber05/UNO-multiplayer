@@ -1,9 +1,26 @@
+import { useState } from 'react';
 import Avatar from '../Avatar.jsx';
 import { IconCards } from '../Icons.jsx';
 import { TURN_SECONDS } from '../../game/constants';
 
 export function SpeechBubble({ text, side = 'right' }) {
   return <div className={`bubble bubble--${side}`}>{text}</div>;
+}
+
+/** Vòng giờ của một lượt. Phải đặt key theo lượt để mỗi lượt có vòng mới. */
+function TurnTimer({ deadline }) {
+  // Chỉ tính một lần: đổi delay khi animation đang chạy sẽ cộng thời gian đã trôi thêm lần nữa.
+  const [delay] = useState(() => {
+    const remaining = deadline == null
+      ? TURN_SECONDS
+      : Math.max(0, Math.min(TURN_SECONDS, (deadline - performance.now()) / 1000));
+    return remaining - TURN_SECONDS;
+  });
+  return (
+    <span className="pbadge__timer" style={{ '--turn-dur': `${TURN_SECONDS}s`, '--turn-delay': `${delay}s` }}>
+      <i /><i />
+    </span>
+  );
 }
 
 /**
@@ -25,16 +42,10 @@ export default function PlayerBadge({
   turnDeadline,
 }) {
   const count = player.cardCount ?? player.hand.length;
-  const remaining = turnDeadline == null
-    ? TURN_SECONDS
-    : Math.max(0, Math.min(TURN_SECONDS, (turnDeadline - performance.now()) / 1000));
   return (
     <div className={`pbadge ${isTurn ? 'is-turn' : ''}`}>
       <div className="pbadge__avatar" style={{ width: size, height: size }}>
-        {isTurn && !drafting && <span key={turnKey} className="pbadge__timer" style={{
-          '--turn-dur': `${TURN_SECONDS}s`,
-          '--turn-delay': `${remaining - TURN_SECONDS}s`,
-        }}><i /><i /></span>}
+        {isTurn && !drafting && <TurnTimer key={turnKey} deadline={turnDeadline} />}
         {isTurn && (
           <span className={`turn-arrow turn-arrow--${arrowSide}`} aria-hidden="true">
             <span className="turn-arrow__tag">{drafting ? 'CHỌN' : 'LƯỢT'}</span>

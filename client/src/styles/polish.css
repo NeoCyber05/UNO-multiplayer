@@ -159,7 +159,7 @@ button:active:not(:disabled) { scale:.98; }
   *,*::before,*::after { animation-duration:1ms !important; animation-iteration-count:1 !important; transition-duration:1ms !important; }
   .modal,.modal__box { transition-duration:140ms !important; }.carousel__item { transition:opacity 140ms ease-out,filter 140ms ease-out !important; }
   .login__card,.radar__wave,.radar__sweep { animation:none !important; }.radar__wave,.radar__sweep { display:none; }
-  .menu-toast { animation:reduced-toast 2.4s ease-out forwards !important; }.toast { transform:translateX(-50%); animation:reduced-toast 2.8s ease-out forwards !important; }.bubble { animation:reduced-toast 3s ease-out forwards !important; }.pbadge__timer { animation-duration:var(--turn-dur) !important; }
+  .menu-toast { animation:reduced-toast 2.4s ease-out forwards !important; }.toast { transform:translateX(-50%); animation:reduced-toast 2.8s ease-out forwards !important; }.bubble { animation:reduced-toast 3s ease-out forwards !important; }.pbadge__timer,.pbadge__timer i::before { animation-duration:var(--turn-dur) !important; }
   button:active:not(:disabled) { scale:1; }
   @keyframes reduced-toast { 0%,100% { opacity:0; } 10%,85% { opacity:1; } }
 }
