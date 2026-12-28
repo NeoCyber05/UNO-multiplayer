@@ -1,7 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "accounts_internal.h"
-#include "server/core/json_util.h"
-#include "server/core/log.h"
+#include "server/core/util.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
 #include "server/lobby/rooms.h"

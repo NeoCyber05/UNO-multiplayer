@@ -3,7 +3,7 @@
 #include "server/app.h"
 #include "server/lobby/social.h"
 #include "server/auth/accounts.h"
-#include "server/core/json_util.h"
+#include "server/core/util.h"
 #include "server/lobby/queue.h"
 #include <stdio.h>
 #include <stdlib.h>

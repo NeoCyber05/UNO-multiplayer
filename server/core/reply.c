@@ -1,9 +1,19 @@
-#include "app_internal.h"
-#include "json_util.h"
-#include "log.h"
-#include <string.h>
-#include "server/auth/accounts.h"
+/*
+ * Gửi tin từ server về client.
+ *
+ *   appReplyOk / appReplyStatus / appReplyError   trả lời một yêu cầu, mang id của yêu cầu đó
+ *   appPush                                       thông báo chủ động cho một tài khoản, id 0
+ *   appSendRoomFrame                              gửi một envelope đã dựng sẵn
+ *
+ * Tất cả đều đi qua sendEnvelope: xếp vào bộ đệm rồi gửi ngay phần gửi được.
+ */
 
+#include "server/app.h"
+#include "server/auth/accounts.h"
+#include "server/core/util.h"
+#include <string.h>
+
+/* Câu báo lỗi mặc định khi nơi gọi không có câu riêng. */
 static const char *statusMessage(Status status) {
     switch (status) {
     case BAD_REQUEST: return "Malformed or unsupported request";
@@ -21,13 +31,6 @@ static const char *statusMessage(Status status) {
     case SERVER_FULL: return "Server is full";
     default: return "Request failed";
     }
-}
-
-AppConnSlot *appLiveSlot(App *app, ConnId conn) {
-    if (!app || conn.slot >= APP_MAX_CONNS) return NULL;
-    AppConnSlot *slot = &app->slots[conn.slot];
-    if (!slot->active || slot->generation != conn.generation) return NULL;
-    return slot;
 }
 
 /* Giữ phần gửi thiếu trong bộ đệm đến POLLOUT. Lỗi I/O đánh dấu kết nối
@@ -56,45 +59,34 @@ Status appPush(App *app, UserId user, const char *type, json_object *payload) {
     return sendEnvelope(slot, &push);
 }
 
-static Status replyWithStatus(App *app, ConnId conn, int32_t id, Status status,
-                              const char *message) {
-    AppConnSlot *slot = appLiveSlot(app, conn);
-    if (!slot) return NOT_FOUND;
-    json_object *payload = json_object_new_object();
-    if (!payload) return BUSY;
-    if (status != OK) {
-        json_object_object_add(payload, "code", json_object_new_string(statusCode(status)));
-        json_object_object_add(payload, "message", json_object_new_string(message));
-    }
-    Envelope reply = {id, status == OK ? "OK" : "ERROR", payload};
-    Status sent = sendEnvelope(slot, &reply);
-    json_object_put(payload);
-    return sent;
-}
-
-void appReplyStatus(App *app, ConnId conn, int32_t id, Status status) {
-    /* Vòng lặp mạng thu hồi socket nếu hàm gửi đặt cờ closing. */
-    (void)replyWithStatus(app, conn, id, status, statusMessage(status));
-}
-
-void appReplyError(App *app, ConnId conn, int32_t id, Status status, const char *message) {
-    (void)replyWithStatus(app, conn, id, status, message);
-}
-
-Status appSendOk(App *app, ConnId conn, int32_t id, json_object *payload) {
-    if (!payload) return replyWithStatus(app, conn, id, OK, NULL);
-    AppConnSlot *slot = appLiveSlot(app, conn);
-    if (!slot) return NOT_FOUND;
-    Envelope reply = {id, "OK", payload};
-    return sendEnvelope(slot, &reply);
-}
-
-void appReplyOk(App *app, ConnId conn, int32_t id, json_object *payload) {
-    if (payload) (void)appSendOk(app, conn, id, payload);
-}
-
 void appSendRoomFrame(App *app, ConnId conn, const Envelope *envelope) {
     AppConnSlot *slot = appLiveSlot(app, conn);
     /* Lỗi gửi đã bật cờ closing, vòng poll sẽ đóng socket. */
     if (slot) (void)sendEnvelope(slot, envelope);
+}
+
+void appReplyOk(App *app, ConnId conn, int32_t id, json_object *payload) {
+    if (!payload) return;
+    Envelope reply = {id, "OK", payload};
+    appSendRoomFrame(app, conn, &reply);
+}
+
+void appReplyError(App *app, ConnId conn, int32_t id, Status status, const char *message) {
+    json_object *payload = json_object_new_object();
+    if (!payload) return;
+    json_object_object_add(payload, "code", json_object_new_string(statusCode(status)));
+    json_object_object_add(payload, "message", json_object_new_string(message));
+    Envelope reply = {id, "ERROR", payload};
+    appSendRoomFrame(app, conn, &reply);
+    json_object_put(payload);
+}
+
+void appReplyStatus(App *app, ConnId conn, int32_t id, Status status) {
+    if (status != OK) {
+        appReplyError(app, conn, id, status, statusMessage(status));
+        return;
+    }
+    json_object *payload = json_object_new_object();
+    appReplyOk(app, conn, id, payload);
+    json_object_put(payload);
 }

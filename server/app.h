@@ -1,6 +1,17 @@
 #ifndef UNO_APP_H
 #define UNO_APP_H
 
+/*
+ * App giữ toàn bộ trạng thái của server và được truyền cho mọi module.
+ *
+ * Phần cài đặt nằm trong server/core/:
+ *   app.c       khởi động, dọn dẹp, nối các module
+ *   app_loop.c  socket và vòng lặp poll
+ *   dispatch.c  chuyển lệnh của client tới module xử lý
+ *   reply.c     gửi tin về client
+ *   util.c      thời gian, số ngẫu nhiên, JSON, nhật ký (khai báo ở util.h)
+ */
+
 #include "server/lobby/rooms.h"
 #include "shared/contracts.h"
 #include "shared/net.h"
@@ -8,21 +19,10 @@
 enum {
     APP_MAX_CONNS = 64,
     /* Client gửi PING mỗi 5 giây. Sau 15 giây không nhận frame mới, máy chủ đóng kết nối. */
-    APP_DEFAULT_HEARTBEAT_MS = 15000,
-    /* Dự phòng nhiều bản ghi hơn giới hạn 16 trận chạy đồng thời. */
-    APP_MATCH_RECORDS = 32,
-    APP_BIND_IP_SIZE = 64,   /* Chuỗi IPv4 dạng số, dư chỗ. */
-    APP_DB_PATH_SIZE = 256
+    APP_DEFAULT_HEARTBEAT_MS = 15000
 };
 
-/* Callback kết thúc chỉ mang mã phòng. Giữ danh sách tài khoản ở đây để
- * biết cần cập nhật trạng thái hiện diện của ai sau trận. */
-typedef struct {
-    bool active;
-    char roomId[ROOM_CODE_SIZE];
-    UserId users[ROOM_MAX_SEATS]; /* Ghế bot có mã tài khoản bằng 0. */
-} AppMatchRecord;
-
+/* Một ô kết nối. Số ô cố định, mỗi client đang kết nối chiếm một ô. */
 typedef struct {
     Conn conn;
     bool active;
@@ -36,8 +36,7 @@ typedef struct Sessions Sessions;
 struct App {
     int listenFd;
     uint16_t boundPort;
-    char bindIp[APP_BIND_IP_SIZE];
-    char dbPath[APP_DB_PATH_SIZE];
+    /* false khi chưa khởi động xong hoặc đang tắt, để không gửi cập nhật hiện diện lúc đó. */
     bool running;
     Store *store;
     AppConnSlot slots[APP_MAX_CONNS];
@@ -46,22 +45,26 @@ struct App {
     Queue *queue;
     Matches *matches;
     int heartbeatMs;
-    AppMatchRecord matchRecords[APP_MATCH_RECORDS];
     /* Chỉ có giá trị khi appUserLeave chạy để callback hủy trận bỏ qua
      * thông báo trùng cho tài khoản sắp ngắt phiên. */
     UserId leavingUser;
 };
 
+/* Dữ liệu kèm theo mỗi frame. conn có generation nên frame của socket cũ đã nhường ô sẽ bị loại. */
+typedef struct {
+    App *app;
+    ConnId conn;
+} AppFrameContext;
+
 /**
- * @brief Khởi tạo phiên, phòng, hàng chờ và mở socket lắng nghe.
- *
- * Thứ tự socket(): tạo socket TCP, đặt SO_REUSEADDR và O_NONBLOCK, bind() rồi listen().
+ * @brief Khởi tạo mọi module, mở cổng lắng nghe và mở kho dữ liệu.
  *
  * @param[out] app    Máy chủ cần khởi tạo. Gọi appCleanup để thu hồi, kể cả khi lỗi.
  * @param[in]  bindIp Địa chỉ IPv4 dạng số, NULL nghĩa là "0.0.0.0".
  * @param[in]  port   Cổng lắng nghe. 0 để hệ điều hành chọn cổng trống.
  * @param[in]  dbPath Đường dẫn SQLite, NULL nghĩa là "uno.db".
- * @return OK, BAD_REQUEST nếu bindIp sai, BUSY nếu socket/bind/listen lỗi.
+ * @return OK, BAD_REQUEST nếu bindIp sai, BUSY nếu socket/bind/listen lỗi hay thiếu bộ nhớ,
+ *         hoặc lỗi mở kho dữ liệu.
  */
 Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath);
 
@@ -78,11 +81,29 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath);
  */
 int appRun(const char *bindIp, uint16_t port, const char *dbPath, int heartbeatMs);
 
+/** @brief Cho biết đã nhận SIGINT hoặc SIGTERM hay chưa. */
+bool appStopRequested(void);
+
 /**
- * @brief Yêu cầu vòng lặp dừng ở lượt kiểm tra tiếp theo.
- * @param[in,out] app Máy chủ, có thể là NULL.
+ * @brief Mở cổng: socket(), đặt SO_REUSEADDR và O_NONBLOCK, bind() rồi listen().
+ *
+ * Lưu socket vào app->listenFd và cổng thật vào app->boundPort. Tham số và mã lỗi xem appInit.
  */
-void appStop(App *app);
+Status appListen(App *app, const char *bindIp, uint16_t port);
+
+/**
+ * @brief Phục vụ mọi client cho đến khi appStopRequested() trả true.
+ * @param[in,out] app Máy chủ đã qua appInit.
+ */
+void appPollLoop(App *app);
+
+/**
+ * @brief Nhận một frame đầy đủ từ connRead và chuyển tới module xử lý.
+ * @param[in] envelope Frame đã giải mã, chỉ hợp lệ trong lúc hàm chạy.
+ * @param[in] context  AppFrameContext của socket đang đọc.
+ * @return OK để đọc tiếp. Mã khác OK khiến vòng lặp đóng kết nối.
+ */
+Status appOnFrame(const Envelope *envelope, void *context);
 
 /**
  * @brief Ngắt mọi phiên rồi giải phóng phòng, hàng chờ, trận và kho dữ liệu.
@@ -119,32 +140,6 @@ Status appRejectConnection(int connectionSocket);
  * @param[in]     user Tài khoản của phiên.
  */
 void appUserLeave(App *app, ConnId conn, UserId user);
-
-/**
- * @brief Đọc byte ngẫu nhiên từ /dev/urandom.
- *
- * Token và mã phòng cần khó đoán, nên dừng máy chủ nếu nguồn ngẫu nhiên lỗi.
- *
- * @param[out] buffer Bộ đệm nhận dữ liệu.
- * @param[in]  length Số byte cần đọc.
- */
-void appRandomBytes(void *buffer, size_t length);
-
-/**
- * @brief Tạo chuỗi hex ngẫu nhiên.
- * @param[out] out       Bộ đệm cần ít nhất 2 * byteCount + 1 byte.
- * @param[in]  byteCount Số byte ngẫu nhiên, tối đa 64.
- */
-void appRandomHex(char *out, size_t byteCount);
-
-/**
- * @brief Lấy thời gian đơn điệu theo mili giây.
- *
- * Dùng CLOCK_MONOTONIC nên việc chỉnh giờ hệ thống không làm sai timeout.
- *
- * @return Số mili giây tính từ một mốc cố định của hệ điều hành.
- */
-uint64_t appNowMs(void);
 
 /**
  * @brief Tìm ô của một kết nối còn sống.

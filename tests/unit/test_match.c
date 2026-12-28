@@ -12,9 +12,10 @@ typedef struct {
     int results, chats, finished;
 } Capture;
 
-static void ended(void *context, const char *roomId) {
+static void ended(void *context, const char *roomId, const MatchResult *result) {
     Capture *messages = context;
     assert(!strcmp(roomId, "ABC123"));
+    assert(result->status != MATCH_ACTIVE);
     messages->finished++;
 }
 

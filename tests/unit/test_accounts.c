@@ -108,6 +108,18 @@ static void testTagGeneration(void) {
     assert(strcmp(tag, "UNO#100500") == 0);
 }
 
+/* Tokens must come from the OS, so replaying the rand() seed must not reproduce one. */
+static void testTokenIgnoresRandSeed(void) {
+    char first[SESSION_TOKEN_SIZE];
+    char second[SESSION_TOKEN_SIZE];
+    srand(1);
+    accountsGenerateToken(first);
+    srand(1);
+    accountsGenerateToken(second);
+    assert(strlen(first) == SESSION_TOKEN_SIZE - 1);
+    assert(strcmp(first, second) != 0);
+}
+
 static void testSessionLifecycle(void) {
     App *app = calloc(1, sizeof(App));
     assert(app != NULL);
@@ -184,6 +196,7 @@ int main(void) {
     testAvatarValidation();
     testTokenGeneration();
     testTagGeneration();
+    testTokenIgnoresRandSeed();
     testSessionLifecycle();
 
     puts("accounts: OK");

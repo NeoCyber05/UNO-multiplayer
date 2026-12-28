@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "rooms_internal.h"
 #include "server/app.h"
+#include "server/core/util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -1,6 +1,6 @@
 #include "rooms_internal.h"
 #include "server/app.h"
-#include "server/core/json_util.h"
+#include "server/core/util.h"
 #include <stdio.h>
 
 static json_object *roomSeatJson(const RoomSeat *seat, int index) {

@@ -1,6 +1,6 @@
 #include "social_internal.h"
 #include "server/auth/accounts.h"
-#include "server/core/json_util.h"
+#include "server/core/util.h"
 #include "server/lobby/rooms.h"
 #include "server/storage/store.h"
 #include <stdint.h>

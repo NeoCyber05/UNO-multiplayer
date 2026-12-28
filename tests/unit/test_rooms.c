@@ -1,6 +1,7 @@
 #include "server/lobby/rooms.h"
 #include "server/app.h"
 #include "server/auth/accounts.h"
+#include "server/core/util.h"
 #include "shared/contracts.h"
 #include <assert.h>
 #include <ctype.h>

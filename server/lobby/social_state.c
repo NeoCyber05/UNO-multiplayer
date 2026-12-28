@@ -1,6 +1,6 @@
 #include "social_internal.h"
 #include "server/auth/accounts.h"
-#include "server/core/json_util.h"
+#include "server/core/util.h"
 #include "server/game/match.h"
 #include "server/game/rating.h"
 #include "server/lobby/queue.h"

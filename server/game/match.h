@@ -5,13 +5,13 @@
 
 /* Callback mượn đối số trong lúc được gọi và tránh sửa trạng thái bộ điều phối. */
 typedef void (*MatchPush)(void *context, UserId userId, const char *type, json_object *payload);
-typedef void (*MatchEnded)(void *context, const char *roomId);
+typedef void (*MatchEnded)(void *context, const char *roomId, const MatchResult *result);
 
 /**
  * @brief Tạo bộ điều phối trận cho vòng lặp poll.
  * @param[in] store   Kho dữ liệu, phải tồn tại lâu hơn bộ điều phối.
  * @param[in] push    Callback gửi GAME_STATE, GAME_CHAT, MATCH_RESULT cho người chơi.
- * @param[in] ended   Callback khi trận kết thúc, có thể là NULL.
+ * @param[in] ended   Callback khi trận kết thúc hoặc bị hủy, có thể là NULL.
  * @param[in] context Đối số truyền lại cho hai callback.
  * @return Bộ điều phối mới, giải phóng bằng matchesDestroy. NULL nếu thiếu đối số hay bộ nhớ.
  */
@@ -26,7 +26,7 @@ void matchesDestroy(Matches *matches);
 /**
  * @brief Dùng seed cố định cho bài và bot để kiểm thử tái lập được.
  * @param[in,out] matches Bộ điều phối.
- * @param[in]     state   Seed. Giá trị 0 quay lại dùng /dev/urandom.
+ * @param[in]     state   Seed. Giá trị 0 quay lại dùng getrandom().
  */
 void matchesSetSeed(Matches *matches, uint64_t state);
 

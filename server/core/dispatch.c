@@ -1,115 +1,118 @@
-#include "app_internal.h"
-#include "log.h"
+/*
+ * Nhận từng lệnh của client và chuyển tới module xử lý.
+ *
+ *   app_loop.c đọc đủ một frame -> appOnFrame -> tra bảng COMMANDS -> kiểm tra đăng nhập
+ *     -> accounts / rooms / queue / social / matches
+ *
+ * Thêm lệnh mới: thêm một dòng vào COMMANDS, rồi xử lý lệnh đó trong module tương ứng.
+ */
+
+#include "server/app.h"
 #include "server/auth/accounts.h"
+#include "server/core/util.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
 #include "server/lobby/social.h"
 #include <string.h>
 
-typedef enum {
-    COMMAND_UNKNOWN, COMMAND_PING, COMMAND_ACCOUNT, COMMAND_ROOM,
-    COMMAND_QUEUE, COMMAND_SOCIAL, COMMAND_MATCH
-} CommandGroup;
+/* Mọi hàm xử lý có chung dạng này để đặt được vào bảng. user bằng 0 nếu không cần đăng nhập. */
+typedef Status (*CommandHandler)(App *app, ConnId conn, UserId user, const Envelope *envelope);
 
-static CommandGroup commandGroup(const char *type) {
-    static const struct {
-        const char *name;
-        CommandGroup group;
-    } commands[] = {
-        {"PING", COMMAND_PING},
-        {"REGISTER", COMMAND_ACCOUNT}, {"LOGIN", COMMAND_ACCOUNT},
-        {"RESUME", COMMAND_ACCOUNT}, {"LOGOUT", COMMAND_ACCOUNT},
-        {"ROOM_CREATE", COMMAND_ROOM}, {"ROOM_JOIN", COMMAND_ROOM},
-        {"ROOM_LEAVE", COMMAND_ROOM}, {"ROOM_BOT", COMMAND_ROOM},
-        {"ROOM_KICK", COMMAND_ROOM}, {"ROOM_MODE", COMMAND_ROOM},
-        {"ROOM_START", COMMAND_ROOM}, {"INVITE_SEND", COMMAND_ROOM},
-        {"INVITE_REPLY", COMMAND_ROOM}, {"PARTY_LEAVE", COMMAND_ROOM},
-        {"QUEUE_JOIN", COMMAND_QUEUE}, {"QUEUE_LEAVE", COMMAND_QUEUE},
-        {"FRIEND_LIST", COMMAND_SOCIAL}, {"FRIEND_REQUEST", COMMAND_SOCIAL},
-        {"FRIEND_REPLY", COMMAND_SOCIAL}, {"PROFILE_GET", COMMAND_SOCIAL},
-        {"PROFILE_UPDATE", COMMAND_SOCIAL}, {"LEADERBOARD_GET", COMMAND_SOCIAL},
-        {"PLAY", COMMAND_MATCH}, {"DRAW", COMMAND_MATCH}, {"PASS", COMMAND_MATCH},
-        {"SAY_UNO", COMMAND_MATCH}, {"DRAFT_PICK", COMMAND_MATCH},
-        {"MATCH_LEAVE", COMMAND_MATCH}, {"CHAT", COMMAND_MATCH}
-    };
-    for (size_t i = 0; i < sizeof commands / sizeof commands[0]; i++) {
-        if (strcmp(type, commands[i].name) == 0) return commands[i].group;
-    }
-    return COMMAND_UNKNOWN;
+typedef struct {
+    const char *type;
+    bool needsLogin;
+    CommandHandler handle;
+} Command;
+
+static Status handlePing(App *app, ConnId conn, UserId user, const Envelope *envelope) {
+    (void)user;
+    appReplyStatus(app, conn, envelope->id, OK);
+    return OK;
 }
 
-void appUserLeave(App *app, ConnId conn, UserId user) {
-    if (!app || user == 0) return;
-    /* Báo mất kết nối cho trận khi phiên còn gắn. Ghế trong trận đang chạy
-     * được giữ để người chơi vào lại qua RESUME hoặc LOGIN. */
-    app->leavingUser = user;
-    (void)matchesConnected(app->matches, user, false, appNowMs());
-    /* Rút cả nhóm khỏi hàng chờ khi còn tra được thành viên, trước khi giải tán. */
-    queueUserGone(app, user);
-    roomsDisconnect(app, user);
-    sessionsDisconnect(app, conn);
-    app->leavingUser = 0;
-    /* Đợi ngắt phiên để trạng thái gửi cho bạn bè phản ánh việc mất kết nối. */
-    if (app->running) socialPresence(app, user);
+static Status handleAccount(App *app, ConnId conn, UserId user, const Envelope *envelope) {
+    (void)user;
+    return accountsHandle(app, conn, envelope);
 }
 
-static Status dispatchMatch(App *app, ConnId conn, UserId user, const Envelope *envelope,
-                            uint64_t nowMs) {
+static Status handleMatch(App *app, ConnId conn, UserId user, const Envelope *envelope) {
     /* matchesHandle có thể phát GAME_STATE trước phản hồi mang id yêu cầu. */
-    Status result = matchesHandle(app->matches, user, envelope, nowMs);
+    Status result = matchesHandle(app->matches, user, envelope, appNowMs());
     appReplyStatus(app, conn, envelope->id, result);
     return OK;
 }
 
-/**
- * @brief Nhận một frame đầy đủ từ connRead và chuyển tới module xử lý.
- *
- * Lệnh phòng, hàng chờ, xã hội và trận đấu cần phiên đăng nhập. Phiên được kiểm tra
- * một lần tại đây nên các handler phía sau nhận sẵn UserId hợp lệ.
- *
- * @param[in] envelope Frame đã giải mã, chỉ hợp lệ trong lúc hàm chạy.
- * @param[in] context  AppFrameContext do vòng poll tạo cho socket đang đọc.
- * @return OK để tiếp tục đọc. Mã khác OK khiến vòng lặp đóng kết nối.
- */
+static const Command COMMANDS[] = {
+    {"PING", false, handlePing},
+    /* Tài khoản: dùng để đăng nhập nên chưa thể đòi đăng nhập. */
+    {"REGISTER", false, handleAccount},
+    {"LOGIN", false, handleAccount},
+    {"RESUME", false, handleAccount},
+    {"LOGOUT", false, handleAccount},
+    /* Phòng chờ, lời mời và nhóm hai người. */
+    {"ROOM_CREATE", true, roomsHandle},
+    {"ROOM_JOIN", true, roomsHandle},
+    {"ROOM_LEAVE", true, roomsHandle},
+    {"ROOM_BOT", true, roomsHandle},
+    {"ROOM_KICK", true, roomsHandle},
+    {"ROOM_MODE", true, roomsHandle},
+    {"ROOM_START", true, roomsHandle},
+    {"INVITE_SEND", true, roomsHandle},
+    {"INVITE_REPLY", true, roomsHandle},
+    {"PARTY_LEAVE", true, roomsHandle},
+    /* Hàng chờ ghép trận xếp hạng. */
+    {"QUEUE_JOIN", true, queueHandle},
+    {"QUEUE_LEAVE", true, queueHandle},
+    /* Bạn bè, hồ sơ và bảng xếp hạng. */
+    {"FRIEND_LIST", true, socialHandle},
+    {"FRIEND_REQUEST", true, socialHandle},
+    {"FRIEND_REPLY", true, socialHandle},
+    {"PROFILE_GET", true, socialHandle},
+    {"PROFILE_UPDATE", true, socialHandle},
+    {"LEADERBOARD_GET", true, socialHandle},
+    /* Trong trận đấu. */
+    {"PLAY", true, handleMatch},
+    {"DRAW", true, handleMatch},
+    {"PASS", true, handleMatch},
+    {"SAY_UNO", true, handleMatch},
+    {"DRAFT_PICK", true, handleMatch},
+    {"MATCH_LEAVE", true, handleMatch},
+    {"CHAT", true, handleMatch},
+};
+
+static const Command *findCommand(const char *type) {
+    for (size_t i = 0; i < sizeof COMMANDS / sizeof COMMANDS[0]; i++) {
+        if (strcmp(type, COMMANDS[i].type) == 0) return &COMMANDS[i];
+    }
+    return NULL;
+}
+
 Status appOnFrame(const Envelope *envelope, void *context) {
     const AppFrameContext *frame = context;
     App *app = frame->app;
-    ConnId conn = {frame->slotIndex, frame->generation};
+    ConnId conn = frame->conn;
     /* Lệnh trước trong cùng lần đọc có thể đã đóng hoặc cấp lại ô này. */
     AppConnSlot *slot = appLiveSlot(app, conn);
     if (!slot) return BAD_REQUEST;
+    slot->lastFrameMs = appNowMs();
 
-    uint64_t nowMs = appNowMs();
-    slot->lastFrameMs = nowMs;
-
-    CommandGroup group = commandGroup(envelope->type);
+    const Command *command = findCommand(envelope->type);
+    if (!command) {
+        /* Không in nguyên chuỗi lạ do client gửi ra terminal. Client vẫn có thể gửi lệnh tiếp. */
+        logLine("RECV", "#%u (lệnh lạ) id=%d", conn.slot, (int)envelope->id);
+        appReplyStatus(app, conn, envelope->id, BAD_REQUEST);
+        return OK;
+    }
     /* PING đến đều đặn nên không in để khỏi che các bản tin khác. */
-    if (group != COMMAND_PING) {
-        /* Không in nguyên chuỗi lạ do client gửi ra terminal. */
-        logLine("RECV", "#%u %s id=%d", conn.slot,
-                group == COMMAND_UNKNOWN ? "(lệnh lạ)" : envelope->type, (int)envelope->id);
-    }
-    switch (group) {
-        case COMMAND_PING: return appSendOk(app, conn, envelope->id, NULL);
-        case COMMAND_ACCOUNT: return accountsHandle(app, conn, envelope);
-        case COMMAND_UNKNOWN:
-            /* TIMEOUT và UNO_PENALTY do máy chủ sinh ra. Client vẫn có thể gửi lệnh tiếp. */
-            appReplyStatus(app, conn, envelope->id, BAD_REQUEST);
-            return OK;
-        default:
-            break;
+    if (command->handle != handlePing) {
+        logLine("RECV", "#%u %s id=%d", conn.slot, envelope->type, (int)envelope->id);
     }
 
+    /* Kiểm tra đăng nhập một lần tại đây, nên các module phía sau nhận sẵn UserId hợp lệ. */
     UserId user = 0;
-    if (sessionsUser(app, conn, &user) != OK) {
+    if (command->needsLogin && sessionsUser(app, conn, &user) != OK) {
         appReplyStatus(app, conn, envelope->id, UNAUTHENTICATED);
         return OK;
     }
-    switch (group) {
-        case COMMAND_ROOM: return roomsHandle(app, conn, user, envelope);
-        case COMMAND_QUEUE: return queueHandle(app, conn, user, envelope);
-        case COMMAND_SOCIAL: return socialHandle(app, conn, user, envelope);
-        case COMMAND_MATCH: return dispatchMatch(app, conn, user, envelope, nowMs);
-        default: return BAD_REQUEST;
-    }
+    return command->handle(app, conn, user, envelope);
 }

@@ -4,7 +4,7 @@
 #include "server/game/bot.h"
 #include "server/game/profile.h"
 #include "server/app.h"
-#include "server/core/log.h"
+#include "server/core/util.h"
 #include "server/lobby/social.h"
 #include "server/storage/store.h"
 
@@ -47,7 +47,7 @@ struct Matches {
     MatchPush push;
     MatchEnded ended;
     void *context;
-    uint64_t seedState; /* 0: seed từ /dev/urandom; khác 0: kiểm thử cần ván lặp lại được */
+    uint64_t seedState; /* 0: seed từ getrandom(); khác 0: kiểm thử cần ván lặp lại được */
     Match slots[MAX_MATCHES];
 };
 
@@ -269,7 +269,7 @@ static Status finishMatch(Matches *matches, Match *match, uint64_t nowMs) {
         json_object_put(payload);
     }
     match->active = false;
-    if (matches->ended) matches->ended(matches->context, match->roomId);
+    if (matches->ended) matches->ended(matches->context, match->roomId, &match->result);
     return OK;
 }
 
