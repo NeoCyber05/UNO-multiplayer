@@ -108,7 +108,10 @@ export default function MatchResult() {
   );
 }
 
-const winnerName = (m) => m.players.find((p) => p.id === m.winnerId)?.name;
+const winnerName = (m) => {
+  const winner = m.players.find((p) => p.id === m.winnerId);
+  return winner?.left ? `Bot thay ${winner.name}` : winner?.name;
+};
 
 function PlayerRow({ p, rank, relation, onAdd }) {
   const { played = 0, attacks = 0, unoCalls = 0 } = p.stats ?? {};
@@ -119,6 +122,7 @@ function PlayerRow({ p, rank, relation, onAdd }) {
       <div className="mr-row__main">
         <div className="mr-row__name">
           {p.isHuman ? `${p.name} (Bạn)` : p.name}
+          {p.left && <span className="chip">Đã rời trận</span>}
           {p.isWinner && <span className="mr-row__crown" title="Hết bài trước"><IconCrown size={16} /></span>}
         </div>
         <div className="mr-row__stats">

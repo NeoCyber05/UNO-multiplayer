@@ -1,4 +1,5 @@
 import { QUICK_CHAT } from '../../data/mockData';
+import EmojiText, { isEmoji } from '../Emoji.jsx';
 
 export default function QuickChat({ onSend, onClose }) {
   return (
@@ -8,13 +9,13 @@ export default function QuickChat({ onSend, onClose }) {
           key={t}
           type="button"
           role="menuitem"
-          className={`qchat__item ${t.length <= 2 ? 'is-emoji' : ''}`}
+          className={`qchat__item ${isEmoji(t) ? 'is-emoji' : ''}`}
           onClick={() => {
             onSend(t);
             onClose();
           }}
         >
-          {t}
+          <EmojiText text={t} />
         </button>
       ))}
     </div>

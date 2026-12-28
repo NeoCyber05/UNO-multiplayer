@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import MenuBackground from '../components/MenuBackground.jsx';
 import TopBar from '../components/lobby/TopBar.jsx';
 import ModeCarousel from '../components/lobby/ModeCarousel.jsx';
@@ -25,7 +25,8 @@ export default function Lobby() {
   const [active, setActive] = useState(START_INDEX);
   const [modal, setModal] = useState(null); // 'rank' | 'rules' | 'profile' | 'settings' | null
   const { settings, set: setSetting, reset: resetSettings } = useSettings();
-  const [toast, setToast] = useState(null);
+  const { state: arrival } = useLocation();
+  const [toast, setToast] = useState(arrival?.notice ? { id: 0, text: arrival.notice } : null);
 
   const notify = (text) => setToast({ id: Date.now(), text });
   const closeModal = () => setModal(null);

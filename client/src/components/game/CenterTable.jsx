@@ -118,6 +118,7 @@ export default function CenterTable({ discard, currentColor, direction, deckCoun
   const [fromX, fromY] = PLAY_FROM[last.current.from];
   const visible = last.current.under ? [last.current.under, top] : [top];
   const colorHex = COLOR_HEX[currentColor];
+  const mustDraw = canDraw && needsDraw;
 
   return (
     <div className="center" style={{ '--cur': colorHex }}>
@@ -128,7 +129,7 @@ export default function CenterTable({ discard, currentColor, direction, deckCoun
       <div className="center__piles">
         <button
           type="button"
-          className={`deck ${canDraw && needsDraw ? 'needs-draw' : ''}`}
+          className={`deck ${mustDraw ? 'needs-draw' : ''}`}
           onClick={onDraw}
           disabled={!canDraw}
           aria-label="Rút bài"
@@ -136,7 +137,13 @@ export default function CenterTable({ discard, currentColor, direction, deckCoun
           <UnoCard faceDown width={104} className="deck__c deck__c--3" />
           <UnoCard faceDown width={104} className="deck__c deck__c--2" />
           <UnoCard faceDown width={104} className="deck__c deck__c--1" />
-          <span className="deck__label">{canDraw ? 'Rút bài' : `${deckCount} lá`}</span>
+          {mustDraw && (
+            <span className="turn-arrow turn-arrow--top deck__arrow" aria-hidden="true">
+              <span className="turn-arrow__tag">RÚT BÀI</span>
+              <span className="turn-arrow__tri" />
+            </span>
+          )}
+          <span className="deck__label">{canDraw && !mustDraw ? 'Rút bài' : `${deckCount} lá`}</span>
         </button>
 
         <div className="discard">

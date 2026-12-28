@@ -1,3 +1,6 @@
+// Người bỏ trận giao ghế cho bot nhưng ghế vẫn mang userId; bot có từ đầu thì userId là '0'.
+const hasLeft = (player) => player.isBot && player.userId !== '0';
+
 export function toTableView(snapshot, receivedAt) {
   const relative = (seat) => (seat - snapshot.viewerSeat + 4) % 4;
   const players = [];
@@ -7,6 +10,7 @@ export function toTableView(snapshot, receivedAt) {
       ...player,
       id: player.isBot ? `bot-${player.seat}` : player.userId,
       isHuman: index === 0,
+      left: hasLeft(player),
       unoCalls: index === 0 ? snapshot.unoCalls : undefined,
       handVisible: Array.isArray(player.hand),
       hand: player.hand ?? Array.from({ length: player.cardCount }, (_, slot) => ({
@@ -42,7 +46,8 @@ export function toMatchSummary(result, viewerSeat) {
     ...player,
     id: player.isBot ? `bot-${player.seat}` : player.userId,
     isHuman: player.seat === viewerSeat,
-    isWinner: teams ? player.team === result.winnerTeam : player.seat === result.winnerSeat,
+    left: hasLeft(player),
+    isWinner: !hasLeft(player) && (teams ? player.team === result.winnerTeam : player.seat === result.winnerSeat),
   }));
   const me = players.find((player) => player.isHuman);
   return {

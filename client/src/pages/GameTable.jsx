@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { IconGear, IconSmile } from '../components/Icons.jsx';
+import { IconLogout, IconSmile } from '../components/Icons.jsx';
 import UnoCard from '../components/card/UnoCard.jsx';
 import TableBackground from '../components/game/TableBackground.jsx';
 import PlayerBadge from '../components/game/PlayerBadge.jsx';
@@ -32,6 +32,17 @@ function GameScreen() {
 
   const current = state.players[state.turn];
 
+  // Chỉ báo người vừa rời, không báo lại người đã rời từ trước khi mình vào lại bàn
+  const [leaveNotice, setLeaveNotice] = useState('');
+  const seenLeft = useRef(null);
+  const leftSeats = state.players.filter((p) => p.left).map((p) => p.seat).join();
+  useEffect(() => {
+    const left = state.players.filter((p) => p.left);
+    const fresh = left.filter((p) => seenLeft.current && !seenLeft.current.includes(p.seat));
+    seenLeft.current = left.map((p) => p.seat);
+    if (fresh.length) setLeaveNotice(`${fresh.map((p) => p.name).join(', ')} đã rời trận và bị xử thua · Bot chơi thay`);
+  }, [leftSeats]);
+
   useEffect(() => {
     if (result?.matchId !== game.matchId) return undefined;
     const t = setTimeout(() => navigate('/result', { replace: true }), RESULT_DELAY_MS);
@@ -55,8 +66,8 @@ function GameScreen() {
       <MatchClock mode={cfg.label} receivedAt={state.receivedAt} durationMs={state.durationMs}
         drafting={!!state.draft} stopped={!!state.winner} />
       <div className="hud-actions">
-        <button type="button" className="hud-btn" onClick={() => setMenuOpen(true)} aria-label="Tùy chọn trận">
-          <IconGear size={28} />
+        <button type="button" className="hud-btn" onClick={() => setMenuOpen(true)} aria-label="Rời trận">
+          <IconLogout size={28} />
         </button>
       </div>
 
@@ -76,7 +87,7 @@ function GameScreen() {
               tone={toneOf(p, pos)}
               relation={relationOf(p)}
               bubble={state.bubbles[p.id]}
-              bubbleSide={pos === 'left' ? 'right' : 'left'}
+              bubbleSide={pos === 'top' ? 'left' : 'top'}
               size={pos === 'top' ? 88 : 92}
               arrowSide={pos === 'top' ? 'left' : 'top'}
             />
@@ -107,6 +118,7 @@ function GameScreen() {
         turnSeat={state.winner ? null : SEATS[state.turn]}
       />}
 
+      {leaveNotice && <div key={leaveNotice} className="toast toast--leave" role="status">{leaveNotice}</div>}
       {error && <div className="toast" role="status">{error}</div>}
 
       <div className="hand-bar">
@@ -118,7 +130,7 @@ function GameScreen() {
                 ? 'Đánh lá vừa rút hoặc bỏ lượt'
                 : playableIds.size
                   ? `Lượt của bạn · ${playableIds.size} lá đánh được`
-                  : 'Lượt của bạn · Rút 1 lá'
+                  : 'Không có lá đánh được · Hãy rút bài'
               : `Lượt của ${current.name}`}
           </div>
         )}
@@ -148,7 +160,7 @@ function GameScreen() {
             turnDeadline={state.localDeadline}
             tone="gold"
             bubble={state.bubbles[me.id]}
-            bubbleSide="right"
+            bubbleSide="top-end"
             size={96}
           />
         </div>
@@ -179,7 +191,10 @@ function GameScreen() {
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
         onLeave={async () => {
-          if (state.winner || await actions.leave()) navigate('/lobby');
+          if (state.winner) navigate('/lobby');
+          else if (await actions.leave()) {
+            navigate('/lobby', { state: { notice: 'Bạn đã rời trận và bị xử thua.' } });
+          }
         }}
       />
     </div>

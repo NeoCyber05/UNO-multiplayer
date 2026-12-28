@@ -53,6 +53,9 @@ export function sessionReducer(state, { type, payload, receivedAt }) {
         };
       }
       return state;
+    case 'MATCH_LEFT':
+      // Bỏ trận là thua ngay nên ELO đổi luôn, không có MATCH_RESULT.
+      return { ...state, me: { ...state.me, elo: payload.elo ?? state.me.elo }, room: null, game: null, chat: null };
     case 'GAME_CHAT':
       return { ...state, chat: { ...payload, receivedAt } };
     case 'MATCH_RESULT': {

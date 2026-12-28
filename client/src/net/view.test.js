@@ -20,6 +20,22 @@ describe('wire table view', () => {
     });
   });
 
+  it('marks a seat whose player left, but not a bot from the lobby', () => {
+    const [base] = snapshots;
+    const players = base.players.map((player) => player.name === 'An' ? { ...player, isBot: true } : player);
+    const table = toTableView({ ...base, players }, 0);
+    expect(table.players.filter((player) => player.left).map((player) => player.name)).toEqual(['An']);
+
+    const summary = toMatchSummary({
+      mode: '2v2', winnerSeat: 0, winnerTeam: 0, durationMs: 1000, ranked: true,
+      players: [0, 1, 2, 3].map((seat) => ({
+        seat, userId: String(seat + 10), team: seat % 2, isBot: seat === 0, eloBefore: 1000, eloAfter: 1000,
+      })),
+    }, 2);
+    expect(summary.won).toBe(true);
+    expect(summary.players[0]).toMatchObject({ left: true, isWinner: false });
+  });
+
   it('uses the finished result for the viewer and their ELO', () => {
     const result = {
       mode: '2v2', winnerSeat: 0, winnerTeam: 0, durationMs: 57500, ranked: true,

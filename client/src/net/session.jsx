@@ -64,10 +64,7 @@ export function SessionProvider({ children }) {
     if (type === 'ROOM_LEAVE') receive('ROOM_STATE', null);
     if (type === 'PARTY_LEAVE') receive('PARTY_STATE', null);
     if (type === 'QUEUE_LEAVE') receive('QUEUE_STATE', null);
-    if (type === 'MATCH_LEAVE') {
-      receive('ROOM_STATE', null);
-      receive('GAME_STATE', null);
-    }
+    if (type === 'MATCH_LEAVE') receive('MATCH_LEFT', response);
     if (type === 'INVITE_SEND') receive('INVITE_SENT', { ...payload, inviteId: response.inviteId });
     if (type === 'INVITE_REPLY') receive('INVITE_RESULT', { inviteId: payload.inviteId, accepted: payload.accept });
     if (type === 'PROFILE_UPDATE' && response?.profile) receive('PROFILE_STATE', response.profile);

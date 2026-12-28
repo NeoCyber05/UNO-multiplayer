@@ -3,10 +3,14 @@ import { IconClose } from '../Icons.jsx';
 
 export default function MatchMenu({ open, onClose, onLeave }) {
   return (
-    <Modal open={open} onClose={onClose} className="settings" label="Tùy chọn trận">
+    <Modal open={open} onClose={onClose} className="settings" label="Rời trận">
       <div className="settings__head">
-        <div className="display settings__title">Tùy chọn trận</div>
+        <div className="display settings__title">Rời trận?</div>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Đóng"><IconClose /></button>
+      </div>
+      <div className="settings__rules">
+        Rời trận là <b>thua ngay</b> và không vào lại được, trận xếp hạng còn bị trừ ELO. Bot sẽ đánh
+        thay bạn. Nếu chỉ mất mạng, bạn vẫn giữ ghế và được vào lại.
       </div>
       <div className="settings__rules">
         <b>Luật nhanh:</b> đánh lá cùng màu hoặc cùng số/ký hiệu. Không có lá phù hợp thì rút 1 lá.
@@ -14,7 +18,7 @@ export default function MatchMenu({ open, onClose, onLeave }) {
       </div>
       <div className="settings__actions">
         <button type="button" className="btn btn--danger" onClick={onLeave}>Rời trận</button>
-        <button type="button" className="btn btn--primary" onClick={onClose}>Tiếp tục</button>
+        <button type="button" className="btn btn--primary" onClick={onClose}>Chơi tiếp</button>
       </div>
     </Modal>
   );

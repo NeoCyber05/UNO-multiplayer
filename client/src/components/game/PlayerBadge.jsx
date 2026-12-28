@@ -1,10 +1,15 @@
 import { useState } from 'react';
 import Avatar from '../Avatar.jsx';
+import EmojiText, { isEmoji } from '../Emoji.jsx';
 import { IconCards } from '../Icons.jsx';
 import { TURN_SECONDS } from '../../game/constants';
 
-export function SpeechBubble({ text, side = 'right' }) {
-  return <div className={`bubble bubble--${side}`}>{text}</div>;
+function SpeechBubble({ text, side }) {
+  return (
+    <div className={`bubble bubble--${side} ${isEmoji(text) ? 'is-emoji' : ''}`}>
+      <EmojiText text={text} />
+    </div>
+  );
 }
 
 /** Vòng giờ của một lượt. Phải đặt key theo lượt để mỗi lượt có vòng mới. */
@@ -26,6 +31,7 @@ function TurnTimer({ deadline }) {
 /**
  * Avatar vuông + bảng tên + số lá + vòng đếm giờ lượt.
  * tone: 'blue' | 'orange' | 'gold' — màu bảng tên
+ * bubbleSide: 'top' | 'top-end' | 'left' — phía hiện lời chat, chọn phía không có bài
  * arrowSide: 'top' | 'left' — phía đặt mũi tên báo lượt (mũi tên chỉ vào avatar)
  */
 export default function PlayerBadge({
@@ -35,7 +41,7 @@ export default function PlayerBadge({
   tone = 'blue',
   relation,
   bubble,
-  bubbleSide = 'right',
+  bubbleSide = 'top',
   size = 96,
   arrowSide = 'top',
   drafting = false,
@@ -60,6 +66,7 @@ export default function PlayerBadge({
         {bubble && <SpeechBubble key={bubble.id} text={bubble.text} side={bubbleSide} />}
       </div>
       <div className={`pbadge__plate pbadge__plate--${tone}`}>{player.isHuman ? `${player.name} (Bạn)` : player.name}</div>
+      {player.left && <div className="pbadge__rel pbadge__rel--left">Đã rời · Bot chơi</div>}
       {relation && <div className={`pbadge__rel pbadge__rel--${relation.kind}`}>{relation.label}</div>}
     </div>
   );

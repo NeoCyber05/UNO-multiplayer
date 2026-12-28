@@ -254,6 +254,7 @@
 }
 .pbadge__rel--team { color: #8dffcf; }
 .pbadge__rel--enemy { color: #ffd0c8; }
+.pbadge__rel--left { background: #2a0a10; color: #ffd76a; white-space: nowrap; }
 
 /* Mũi tên báo lượt — chỉ vào avatar người đang đánh */
 .turn-arrow {
@@ -301,12 +302,12 @@
   position: absolute;
   top: -18px;
   z-index: 40;
-  padding: 10px 18px;
+  padding: 10px 14px;
   border-radius: 18px;
   background: #fff;
   color: #1b1b1b;
   font-family: var(--font-display);
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
   white-space: nowrap;
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3);
@@ -319,9 +320,20 @@
   bottom: 12px;
   border: 10px solid transparent;
 }
-.bubble--right { left: calc(100% + 16px); transform-origin: left bottom; }
-.bubble--right::after { left: -16px; border-right-color: #fff; border-right-width: 14px; }
+.bubble.is-emoji { padding: 8px 14px; }
+.bubble.is-emoji .emoji { display: block; width: 58px; height: 58px; }
+.emoji { width: 1.35em; height: 1.35em; vertical-align: -0.32em; overflow: visible; }
+/* Trên đầu avatar, để không che bài nằm cạnh; đang có lượt thì nhường chỗ cho nhãn LƯỢT */
+.bubble--top, .bubble--top-end { top: auto; bottom: calc(100% + 18px); }
+.bubble--top { left: 50%; translate: -50% 0; transform-origin: center bottom; }
+.bubble--top-end { right: 0; transform-origin: right bottom; }
+.pbadge.is-turn :is(.bubble--top, .bubble--top-end) { bottom: calc(100% + 76px); }
+.bubble--top::after, .bubble--top-end::after { bottom: -22px; border-top-color: #fff; border-top-width: 14px; }
+.bubble--top::after { left: calc(50% - 10px); }
+.bubble--top-end::after { right: 38px; }
 .bubble--left { right: calc(100% + 16px); transform-origin: right bottom; }
+.bubble--left.is-emoji { top: 0; }
+.pbadge.is-turn .bubble--left { right: calc(100% + 112px); }
 .bubble--left::after { right: -16px; border-left-color: #fff; border-left-width: 14px; }
 @keyframes bubble-life {
   0% { opacity: 0; transform: scale(0.4); }
@@ -599,10 +611,32 @@
 .deck__c--3 { transform: translate(-8px, 8px) rotate(-6deg); }
 .deck__c--2 { transform: translate(-4px, 4px) rotate(-3deg); }
 .deck:enabled:is(:hover, :focus-visible) { transform: translateY(-4px); }
-.deck.needs-draw .deck__c--1 { outline: 3px solid #ffe14d; animation: deck-pulse 1.2s ease-in-out 2; }
-@keyframes deck-pulse {
-  50% { box-shadow: 0 0 0 4px #ffe14d, 0 0 30px rgba(255, 225, 77, 0.9); }
+/* Buộc phải rút: nhấp nháy tới khi rút. Chỉ đổi opacity/transform để không phải vẽ lại từng khung hình. */
+.deck.needs-draw { isolation: isolate; }
+.deck.needs-draw .deck__c--1 { outline: 5px solid #ffe14d; }
+.deck.needs-draw::before, .deck.needs-draw::after { content: ''; position: absolute; pointer-events: none; }
+.deck.needs-draw::before {
+  inset: -12px;
+  z-index: -1;
+  border-radius: 24px;
+  background: #ffe14d;
+  box-shadow: 0 0 44px 18px #ffd21f;
+  animation: deck-glow 0.7s ease-in-out infinite alternate;
 }
+.deck.needs-draw::after {
+  inset: -6px;
+  border: 5px solid #fff3a6;
+  border-radius: 18px;
+  opacity: 0;
+  animation: deck-ping 1.4s ease-out infinite;
+}
+@keyframes deck-glow { from { opacity: 0.25; } to { opacity: 0.95; } }
+@keyframes deck-ping {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.4); }
+}
+.deck__arrow .turn-arrow__tag { padding: 4px 16px; font-size: 20px; }
+.deck__arrow .turn-arrow__tri { width: 40px; height: 28px; }
 .deck__label {
   position: absolute;
   left: 50%;
@@ -616,7 +650,6 @@
   white-space: nowrap;
 }
 .deck:enabled .deck__label { border: 1px solid #ffdfa8; color: #fff; background: #562429; }
-.deck.needs-draw .deck__label { background: #ffdc75; color: #542b05; }
 
 .discard { position: relative; width: 112px; height: 168px; }
 .discard__card { position: absolute; left: 0; top: 0; transform: rotate(var(--tilt)); }
@@ -648,6 +681,8 @@
   pointer-events: none;
   animation: table-toast 2.8s ease forwards;
 }
+/* Có người bỏ trận: hiện lâu hơn vì người chơi có thể đang nhìn bài */
+.toast--leave { background: #fff4d2; color: #7a1a12; border: 2px solid #ffc21f; animation-duration: 5s; }
 @keyframes table-toast {
   0% { opacity: 0; transform: translate(-50%, 14px) scale(0.9); }
   10%, 80% { opacity: 1; transform: translate(-50%, 0) scale(1); }
@@ -656,7 +691,9 @@
 
 /* ---------- Khu vực của bạn ---------- */
 .me { position: absolute; right: calc(100% + 26px); bottom: -18px; z-index: 14; display: flex; align-items: flex-end; gap: 12px; }
-.me__tools { position: relative; padding-bottom: 50px; }
+.me__tools { padding-bottom: 50px; }
+/* Ít bài thì bảng chat chạm vào dòng báo lượt: cho bảng nằm trên */
+.hand-area:has(.qchat) { z-index: 13; }
 .emoji-btn {
   width: 58px;
   height: 58px;
@@ -678,17 +715,18 @@
 
 .qchat {
   position: absolute;
-  left: 0;
-  bottom: 124px;
-  width: 280px;
+  /* Canh theo mép phải avatar rồi mở sang trái, không lấn sang bài trên tay */
+  right: 14px;
+  bottom: 130px;
+  z-index: 4;
+  width: 300px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 8px;
   padding: 12px;
   border-radius: 18px;
-  background: rgba(30, 0, 6, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(8px);
+  background: #fffaf0;
+  border: 2px solid #ffd76a;
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4);
   animation: pop-in 0.2s ease both;
 }
@@ -697,14 +735,22 @@
   padding: 9px 10px;
   border-radius: 12px;
   border: none;
-  background: rgba(255, 255, 255, 0.1);
-  font-weight: 700;
-  font-size: 13px;
-  text-align: left;
-  transition: background 0.15s;
+  background: var(--c);
+  color: #fff;
+  font-weight: 800;
+  font-size: 14px;
+  white-space: nowrap;
+  box-shadow: inset 0 -3px 0 #0003;
+  transition: transform 0.15s, filter 0.15s;
 }
-.qchat__item.is-emoji { grid-column: span 1; text-align: center; font-size: 22px; padding: 6px; }
-.qchat__item:hover { background: rgba(255, 255, 255, 0.22); }
+.qchat__item:nth-child(1) { --c: #d81e2a; }
+.qchat__item:nth-child(2) { --c: #1768d8; }
+.qchat__item:nth-child(3) { --c: #15803a; }
+.qchat__item:nth-child(4) { --c: #7a3fd0; }
+.qchat__item.is-emoji { grid-column: span 1; padding: 4px; background: none; box-shadow: none; }
+.qchat__item.is-emoji .emoji { display: block; width: 44px; height: 44px; margin: auto; }
+.qchat__item:is(:hover, :focus-visible) { transform: translateY(-2px) scale(1.04); filter: brightness(1.08); }
+.qchat__item.is-emoji:is(:hover, :focus-visible) { transform: scale(1.18); }
 
 .hand-bar {
   position: absolute;
