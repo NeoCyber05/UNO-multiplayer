@@ -1,6 +1,12 @@
 #ifndef UNO_TCP_CLIENT_H
 #define UNO_TCP_CLIENT_H
 
+/*
+ * Các thao tác socket TCP phía desktop. Phần này không biết gì về GTK, connection.c lo việc theo
+ * dõi fd. Thứ tự gọi:
+ *   clientConnectStart -> clientConnectFinish -> clientSend/clientRead -> clientClose.
+ */
+
 #include "shared/contracts.h"
 #include "shared/net.h"
 #include <netinet/in.h>

@@ -1,3 +1,17 @@
+/*
+ * Giữ kết nối tới server và tự nối lại khi mất mạng.
+ *
+ * Vòng đời kết nối:
+ *   startConnectAttempt -> thành công -> attachClient -> "connected"
+ *                       -> thất bại   -> connectFailed -> chờ 2 giây -> thử lại
+ *   đang kết nối mà lỗi -> handleDisconnect -> "reconnecting" -> chờ 2 giây -> thử lại
+ *
+ * Tất cả chạy trên một luồng của GTK. Socket và timer được đăng ký với vòng lặp GTK, có việc thì
+ * GTK gọi callback. Vì vậy không hàm nào ở đây được chặn, nếu không cửa sổ sẽ đơ.
+ *
+ * Với callback của GLib: trả G_SOURCE_CONTINUE để được gọi tiếp, G_SOURCE_REMOVE để tự gỡ.
+ */
+
 #define _POSIX_C_SOURCE 200809L
 #include "connection.h"
 #include "bridge.h"
@@ -11,15 +25,18 @@ enum {
     /* Giới hạn thời gian chờ khi máy đích không trả lời SYN. */
     CONNECT_TIMEOUT_MS = 3000,
     RECONNECT_DELAY_MS = 2000,
+    /* GLib không bao giờ cấp id 0, nên dùng 0 để chỉ "chưa đăng ký". */
     NO_SOURCE = 0
 };
 
+/* NULL khi chưa kết nối hoặc vừa mất kết nối. Bridge cũng đọc biến này qua clientSlot. */
 static Client *gClient = NULL;
 static WebKitWebView *gWebView = NULL;
 static GIOChannel *gIoChannel = NULL;
 static guint gIoWatchId = NO_SOURCE;
 static guint gPingTimerId = NO_SOURCE;
 static guint gReconnectTimerId = NO_SOURCE;
+/* Lần cuối nhận được dữ liệu từ server, dùng để phát hiện kết nối chết. */
 static gint64 gLastReceiveMs = 0;
 static const char *gHost;
 static uint16_t gPort;
@@ -41,11 +58,13 @@ static gint64 monotonicNowMs(void) {
     return g_get_monotonic_time() / G_TIME_SPAN_MILLISECOND;
 }
 
+/* id = 0 vì đây là sự kiện tự phát, không trả lời yêu cầu nào của JS. */
 static void emitConnectionState(json_object *payload) {
     Envelope event = {0, "CONNECTION_STATE", payload};
     bridgeEmit(gWebView, &event);
 }
 
+/* Báo giao diện trạng thái "connecting", "connected" hoặc "reconnecting". */
 static void emitStatus(const char *status) {
     gLastStatus = status;
     json_object *payload = json_object_new_object();
@@ -57,6 +76,7 @@ static void emitStatus(const char *status) {
     json_object_put(payload);
 }
 
+/* Đặt id về NO_SOURCE sau khi gỡ để gọi lại nhiều lần vẫn an toàn. */
 static void removeSource(guint *sourceId) {
     if (*sourceId != NO_SOURCE) {
         g_source_remove(*sourceId);
@@ -64,6 +84,10 @@ static void removeSource(guint *sourceId) {
     }
 }
 
+/*
+ * Đăng ký lại các sự kiện cần theo dõi trên socket. GLib không cho đổi điều kiện của nguồn đã
+ * đăng ký, nên phải gỡ nguồn cũ rồi tạo nguồn mới.
+ */
 static void updateSocketWatch(void) {
     removeSource(&gIoWatchId);
     if (!gIoChannel || !gClient) return;
@@ -84,6 +108,7 @@ static void stopSocketWatch(void) {
     }
 }
 
+/* Được gọi sau mỗi lần gửi. Socket đầy thì phần còn lại sẽ gửi tiếp khi có G_IO_OUT. */
 static void onClientPendingWrite(void *context) {
     (void)context;
     updateSocketWatch();
@@ -91,6 +116,7 @@ static void onClientPendingWrite(void *context) {
 
 static gboolean onReconnectTimer(gpointer data);
 
+/* Bỏ qua nếu đang thoát, đã hẹn giờ, hoặc đang có lần kết nối chưa xong. */
 static void scheduleReconnect(void) {
     if (gQuitting || gReconnectTimerId != NO_SOURCE || gConnectFd >= 0) return;
     fprintf(stderr, "desktop: reconnecting to %s:%u in %d ms\n", gHost, gPort,
@@ -98,6 +124,10 @@ static void scheduleReconnect(void) {
     gReconnectTimerId = g_timeout_add(RECONNECT_DELAY_MS, onReconnectTimer, NULL);
 }
 
+/*
+ * Điểm xử lý chung cho mọi kiểu mất kết nối. Gỡ theo dõi trước khi đóng socket để GTK không theo
+ * dõi một fd đã đóng. Gọi lặp lại không sao vì gClient đã là NULL.
+ */
 static void handleDisconnect(const char *reason) {
     if (!gClient) return;
     fprintf(stderr, "desktop: connection lost (%s)\n", reason);
@@ -108,6 +138,7 @@ static void handleDisconnect(const char *reason) {
     scheduleReconnect();
 }
 
+/* PING vừa cho server biết client còn sống, vừa buộc server trả lời để kiểm tra chiều về. */
 static Status sendPing(void) {
     json_object *body = json_object_new_object();
     if (!body) return BUSY;
@@ -117,6 +148,7 @@ static Status sendPing(void) {
     return status;
 }
 
+/* Nhận từng frame đầy đủ từ server. Frame nào cũng chứng tỏ kết nối còn sống. */
 static Status onClientFrame(const Envelope *envelope, void *context) {
     (void)context;
     gLastReceiveMs = monotonicNowMs();
@@ -128,6 +160,7 @@ static Status onClientFrame(const Envelope *envelope, void *context) {
     return OK;
 }
 
+/* GTK gọi khi socket có dữ liệu để đọc, có chỗ để ghi, hoặc bị lỗi/đóng. */
 static gboolean onSocketIo(GIOChannel *source, GIOCondition condition, gpointer data) {
     (void)source;
     (void)data;
@@ -202,6 +235,7 @@ static void cancelConnectAttempt(void) {
     clientConnectAbort(detachConnectAttempt());
 }
 
+/* Một lần kết nối thất bại: báo giao diện rồi hẹn thử lại. */
 static void connectFailed(const char *reason) {
     fprintf(stderr, "desktop: failed to connect to %s:%u (%s)\n", gHost, gPort, reason);
     /* Chỉ báo "reconnecting" khi UI chưa ở trạng thái này. */
@@ -211,6 +245,7 @@ static void connectFailed(const char *reason) {
     scheduleReconnect();
 }
 
+/* Lấy kết quả bắt tay TCP. clientConnectFinish tự đóng fd khi lỗi. */
 static void finishConnect(int connectionSocket) {
     Client *client = NULL;
     if (clientConnectFinish(connectionSocket, &client) != OK) {
@@ -248,6 +283,7 @@ static void startConnectAttempt(void) {
         connectFailed("connect error");
         return;
     }
+    /* Kết nối xong ngay, thường gặp khi server ở cùng máy. */
     if (!inProgress) {
         finishConnect(connectionSocket);
         return;
@@ -266,6 +302,10 @@ static gboolean onReconnectTimer(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
+/*
+ * Chạy mỗi PING_INTERVAL_MS. Rút dây mạng hay máy kia tắt đột ngột thì TCP không báo ngay, nên
+ * phải tự kết luận mất kết nối khi quá lâu không nhận được gì.
+ */
 static gboolean onHeartbeat(gpointer data) {
     (void)data;
     if (!gClient) return G_SOURCE_CONTINUE;
@@ -280,6 +320,7 @@ static gboolean onHeartbeat(gpointer data) {
     return G_SOURCE_CONTINUE;
 }
 
+/* Bridge báo gửi yêu cầu của người chơi thất bại vì socket hỏng. */
 static void onBridgeDisconnect(void *context) {
     (void)context;
     handleDisconnect("send failed");
@@ -314,6 +355,7 @@ Status connectionStart(WebKitWebView *webView) {
 
 void connectionBeginShutdown(void) {
     gQuitting = true;
+    /* WebView sắp bị hủy cùng cửa sổ. bridgeEmit bỏ qua NULL nên callback đến muộn vẫn an toàn. */
     gWebView = NULL;
 }
 

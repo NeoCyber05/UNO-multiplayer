@@ -1,3 +1,8 @@
+/*
+ * Socket TCP không chặn: thao tác nào chưa làm được ngay thì trả về liền thay vì đứng đợi.
+ * Việc đóng gói frame và đệm dữ liệu do Conn trong shared/net.h đảm nhiệm.
+ */
+
 #define _POSIX_C_SOURCE 200809L
 #include "tcp_client.h"
 #include <arpa/inet.h>
@@ -14,7 +19,9 @@ Status clientParseAddress(const char *host, uint16_t port, ClientAddress *out) {
 
     memset(out, 0, sizeof(*out));
     out->sin_family = AF_INET;
+    /* htons() đổi port sang thứ tự byte của mạng (big-endian). */
     out->sin_port = htons(port);
+    /* inet_pton trả 1 khi hợp lệ, 0 khi chuỗi sai. Không hỗ trợ tên miền như "localhost". */
     return inet_pton(AF_INET, host, &out->sin_addr) == 1 ? OK : BAD_REQUEST;
 }
 
@@ -69,6 +76,7 @@ Status clientConnectFinish(int connectionSocket, Client **out) {
         close(connectionSocket);
         return BUSY;
     }
+    /* Client chỉ có một kết nối nên slot và generation, vốn dùng cho bảng của server, đều là 0. */
     if (connInit(&client->conn, connectionSocket, 0, 0) != OK) {
         close(connectionSocket);
         free(client);

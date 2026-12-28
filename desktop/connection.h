@@ -1,6 +1,12 @@
 #ifndef UNO_DESKTOP_CONNECTION_H
 #define UNO_DESKTOP_CONNECTION_H
 
+/*
+ * Quản lý kết nối tới server trong suốt thời gian ứng dụng chạy.
+ * Thứ tự gọi: connectionPrepare -> connectionStart -> (vòng lặp GTK) -> connectionBeginShutdown
+ * -> connectionShutdown.
+ */
+
 #include "shared/contracts.h"
 #include <webkit2/webkit2.h>
 
