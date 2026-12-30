@@ -1,9 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 #include "util.h"
 #include <inttypes.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/random.h>
 #include <time.h>
 
@@ -12,8 +12,6 @@ enum {
     NS_PER_MS = 1000000,
     RANDOM_HEX_MAX_BYTES = 64
 };
-
-static bool gLogEnabled = false;
 
 uint64_t appNowMs(void) {
     struct timespec now;
@@ -52,24 +50,4 @@ const char *jsonStringField(json_object *payload, const char *key) {
         return NULL;
     }
     return json_object_get_string(value);
-}
-
-void logEnable(void) {
-    gLogEnabled = true;
-}
-
-void logLine(const char *tag, const char *format, ...) {
-    if (!gLogEnabled) return;
-    time_t now = time(NULL);
-    struct tm local;
-    char clock[16] = "";
-    if (localtime_r(&now, &local)) strftime(clock, sizeof clock, "%H:%M:%S", &local);
-    printf("%s [%-5s] ", clock, tag);
-    va_list args;
-    va_start(args, format);
-    vprintf(format, args);
-    va_end(args);
-    putchar('\n');
-    /* Hiện ngay từng dòng, kể cả khi đầu ra được chuyển vào file hoặc pipe. */
-    fflush(stdout);
 }

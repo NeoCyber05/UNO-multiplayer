@@ -91,14 +91,14 @@ void gameShuffleDeck(Game *game);
 /**
  * @brief Áp dụng nước đi lên trạng thái dự kiến và trả các sự kiện để bộ điều phối lưu.
  */
-Status gameApply(Game *game, Seat actor, const Intent *intent, EventBatch *out);
+Status gameApplyMove(Game *game, Seat actor, const Intent *intent, EventBatch *out);
 
 /**
  * @brief Hết giờ đánh bài sẽ chuyển lượt, rút một lá nếu chưa rút.
  *
  * Lượt đã đổi trả STALE_TURN.
  */
-Status gameTimeout(Game *game, uint32_t expectedTurn, EventBatch *out);
+Status gameTurnTimeout(Game *game, uint32_t expectedTurn, EventBatch *out);
 
 /**
  * @brief Hết giờ chọn bài sẽ lấy ô còn lá có chỉ số nhỏ nhất.
@@ -112,7 +112,7 @@ Status gameDraftTimeout(Game *game, uint32_t expectedPick, EventBatch *out);
  *
  * Bên gọi xác nhận lá thuộc tay actor.
  */
-bool gamePlayable(const Game *game, Seat actor, const Card *card);
+bool gameCanPlayCard(const Game *game, Seat actor, const Card *card);
 
 /**
  * @brief Chỉ được hô UNO khi chưa hô ở lượt này và có nước đi hợp lệ để còn một lá.

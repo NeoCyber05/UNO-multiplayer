@@ -44,14 +44,17 @@ make server desktop
 ```bash
 mkdir -p runtime
 sudo ufw allow 9090/tcp      # nếu firewall đang bật
-build/uno-server --bind 0.0.0.0 --port 9090 --db runtime/uno.db
+build/uno-server --bind 0.0.0.0 --port 9090 --db runtime/uno.db --log --match-log runtime/matches
 ```
+
+Hoạt động của server được in ra terminal. Mỗi trận có một file log chữ trong `runtime/matches/`.
 
 **2. Chạy client** trên máy của từng người chơi, thay `<IP>` bằng địa chỉ IPv4 của server (xem bằng `hostname -I`):
 
 ```bash
 build/uno-desktop --host <IP> --port 9090 --assets ./client/dist
 ```
+
 
 Dữ liệu truyền chưa được mã hoá, vì vậy chỉ nên chạy trong mạng LAN tin cậy. Cách chạy trên WSL2 có trong [hướng dẫn chi tiết](docs/ubuntu-demo.md).
 

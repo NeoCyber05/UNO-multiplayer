@@ -59,7 +59,7 @@ Status connRead(Conn *connection, FrameCallback onFrame, void *context) {
             connection->closing = true;
             return BAD_REQUEST;
         }
-        Status status = frameFeed(&connection->reader, receiveBuffer, (size_t)bytesReceived,
+        Status status = frameAssemble(&connection->reader, receiveBuffer, (size_t)bytesReceived,
                                    onFrame, context);
         if (status != OK) {
             connection->closing = true;

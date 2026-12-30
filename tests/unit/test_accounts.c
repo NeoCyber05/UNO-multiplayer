@@ -120,6 +120,15 @@ static void testTokenIgnoresRandSeed(void) {
     assert(strcmp(first, second) != 0);
 }
 
+/* Sends RESUME through the public handler; the caller checks the result with sessionsFindUser. */
+static void sendResume(App *app, ConnId conn, const char *token) {
+    json_object *payload = json_object_new_object();
+    json_object_object_add(payload, "token", json_object_new_string(token));
+    Envelope envelope = {1, "RESUME", payload};
+    assert(accountsHandle(app, conn, &envelope) == OK);
+    json_object_put(payload);
+}
+
 static void testSessionLifecycle(void) {
     App *app = calloc(1, sizeof(App));
     assert(app != NULL);
@@ -132,21 +141,21 @@ static void testSessionLifecycle(void) {
     ConnId conn1 = {0, 1};
     UserId outUserId = 0;
 
-    /* Before authentication, sessionsUser returns UNAUTHENTICATED */
-    assert(sessionsUser(app, conn1, &outUserId) == UNAUTHENTICATED);
+    /* Before authentication, sessionsFindUser returns UNAUTHENTICATED */
+    assert(sessionsFindUser(app, conn1, &outUserId) == UNAUTHENTICATED);
 
     /* Bind session to conn1 */
     char token1[65];
     accountsGenerateToken(token1);
-    assert(sessionsBind(app, conn1, 42, token1) == OK);
+    assert(sessionsCreate(app, conn1, 42, token1) == OK);
 
-    /* Now sessionsUser returns UserId 42 */
-    assert(sessionsUser(app, conn1, &outUserId) == OK);
+    /* Now sessionsFindUser returns UserId 42 */
+    assert(sessionsFindUser(app, conn1, &outUserId) == OK);
     assert(outUserId == 42);
 
     /* Stale generation conn returns UNAUTHENTICATED */
     ConnId staleConn = {0, 99};
-    assert(sessionsUser(app, staleConn, &outUserId) == UNAUTHENTICATED);
+    assert(sessionsFindUser(app, staleConn, &outUserId) == UNAUTHENTICATED);
 
     /* Resume from a new connection (slot 1, generation 1) using token1 */
     app->slots[1].active = true;
@@ -155,35 +164,37 @@ static void testSessionLifecycle(void) {
 
     /* Resume with wrong token fails */
     const char *invalidToken = "invalid_token_0000000000000000000000000000000000000000000000000000000";
-    assert(sessionsResume(app, conn2, invalidToken) == UNAUTHENTICATED);
+    sendResume(app, conn2, invalidToken);
+    assert(sessionsFindUser(app, conn2, &outUserId) == UNAUTHENTICATED);
 
     /* Resume with valid token1 succeeds */
-    assert(sessionsResume(app, conn2, token1) == OK);
+    sendResume(app, conn2, token1);
     outUserId = 0;
-    assert(sessionsUser(app, conn2, &outUserId) == OK);
+    assert(sessionsFindUser(app, conn2, &outUserId) == OK);
     assert(outUserId == 42);
 
     /* The previous connection conn1 should be unbound after new login/resume */
-    assert(sessionsUser(app, conn1, &outUserId) == UNAUTHENTICATED);
+    assert(sessionsFindUser(app, conn1, &outUserId) == UNAUTHENTICATED);
 
     /* Disconnect conn2 */
     sessionsDisconnect(app, conn2);
-    assert(sessionsUser(app, conn2, &outUserId) == UNAUTHENTICATED);
+    assert(sessionsFindUser(app, conn2, &outUserId) == UNAUTHENTICATED);
 
     /* But token1 can still be resumed after disconnect! */
     app->slots[2].active = true;
     app->slots[2].generation = 1;
     ConnId conn3 = {2, 1};
-    assert(sessionsResume(app, conn3, token1) == OK);
-    assert(sessionsUser(app, conn3, &outUserId) == OK);
+    sendResume(app, conn3, token1);
+    assert(sessionsFindUser(app, conn3, &outUserId) == OK);
     assert(outUserId == 42);
 
     /* Logout explicitly revokes token */
     sessionsLogout(app, conn3);
-    assert(sessionsUser(app, conn3, &outUserId) == UNAUTHENTICATED);
+    assert(sessionsFindUser(app, conn3, &outUserId) == UNAUTHENTICATED);
 
     /* Resuming with revoked token now fails */
-    assert(sessionsResume(app, conn3, token1) == UNAUTHENTICATED);
+    sendResume(app, conn3, token1);
+    assert(sessionsFindUser(app, conn3, &outUserId) == UNAUTHENTICATED);
 
     appCleanup(app);
     free(app);

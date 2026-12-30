@@ -28,7 +28,7 @@ static void conservation(const Game *game) {
 static Status act(Game *game, Seat seat, IntentKind kind, const char *id, Color color) {
     Intent intent = {.kind = kind, .turnNo = game->turnNo, .color = color};
     if (id) snprintf(intent.cardId, sizeof intent.cardId, "%s", id);
-    return gameApply(game, seat, &intent, &events);
+    return gameApplyMove(game, seat, &intent, &events);
 }
 
 static Game setup(Value value) {
@@ -75,7 +75,7 @@ static void testInvalidAndDraw(void) {
     assert(act(&game, 0, PLAY, "c2", NO_COLOR) == INVALID_ACTION);
     assert(act(&game, 0, PLAY, "c99", NO_COLOR) == INVALID_ACTION);
     Intent stale = {.kind = PLAY, .turnNo = game.turnNo - 1};
-    assert(gameApply(&game, 0, &stale, &events) == STALE_TURN);
+    assert(gameApplyMove(&game, 0, &stale, &events) == STALE_TURN);
     assert(act(&game, 0, PASS, NULL, NO_COLOR) == INVALID_ACTION);
     assert(!memcmp(&before, &game, sizeof game));
     game.hands[0].cards[0] = (Card){"c1", WILD_COLOR, WILD_FOUR};
@@ -95,9 +95,9 @@ static void testInvalidAndDraw(void) {
     game = before;
     assert(act(&game, 0, PASS, NULL, NO_COLOR) == OK && game.turn == 1);
     game = before;
-    assert(gameTimeout(&game, game.turnNo, &events) == OK && game.hands[0].count == 3);
+    assert(gameTurnTimeout(&game, game.turnNo, &events) == OK && game.hands[0].count == 3);
     Game afterTimeout = game;
-    assert(gameTimeout(&game, before.turnNo, &events) == STALE_TURN);
+    assert(gameTurnTimeout(&game, before.turnNo, &events) == STALE_TURN);
     assert(!memcmp(&afterTimeout, &game, sizeof game));
 
     game = setup(ONE);
@@ -149,11 +149,11 @@ static void testUno(void) {
         assert(act(&game, 0, DRAW, NULL, NO_COLOR) == OK && game.hands[0].count == 2);
         assert(act(&game, 0, SAY_UNO, NULL, NO_COLOR) == OK);
         if (timeout)
-            assert(gameTimeout(&game, game.turnNo, &events) == OK);
+            assert(gameTurnTimeout(&game, game.turnNo, &events) == OK);
         else
             assert(act(&game, 0, PASS, NULL, NO_COLOR) == OK);
         while (game.turn != 0)
-            assert(gameTimeout(&game, game.turnNo, &events) == OK);
+            assert(gameTurnTimeout(&game, game.turnNo, &events) == OK);
         assert(gameCanSayUno(&game, 0));
         assert(act(&game, 0, PLAY, "c1", NO_COLOR) == OK);
         assert(game.hands[0].count == 3 && game.stats[0].penalties == 1);
@@ -172,7 +172,7 @@ int main(void) {
         if (game.phase == FINISHED) assert(gameInit(&game, CLASSIC, PLAYERS, (uint64_t)i) == OK);
         Seat seat = game.turn;
         int k = 0;
-        while (k < game.hands[seat].count && !gamePlayable(&game, seat, &game.hands[seat].cards[k]))
+        while (k < game.hands[seat].count && !gameCanPlayCard(&game, seat, &game.hands[seat].cards[k]))
             k++;
         if (k < game.hands[seat].count) {
             Card card = game.hands[seat].cards[k];

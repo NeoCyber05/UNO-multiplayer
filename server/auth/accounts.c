@@ -1,5 +1,17 @@
+/*
+ * Xử lý bốn lệnh tài khoản: REGISTER, LOGIN, RESUME và LOGOUT.
+ *
+ *   REGISTER -> kiểm tra dữ liệu -> băm mật khẩu -> lưu tài khoản (chưa đăng nhập)
+ *   LOGIN    -> so mật khẩu -> đóng socket cũ nếu có -> tạo token -> gắn phiên
+ *   RESUME   -> tìm phiên theo token -> chuyển phiên sang socket mới
+ *   LOGOUT   -> rời phòng, hàng chờ -> xóa phiên và token
+ *
+ * Tài khoản nằm trong SQLite (store.c), còn phiên chỉ nằm trong RAM (sessions.c).
+ */
+
 #define _POSIX_C_SOURCE 200809L
-#include "accounts_internal.h"
+#include "accounts.h"
+#include "server/core/log.h"
 #include "server/core/util.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
@@ -11,6 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Mỗi byte ngẫu nhiên thành hai ký tự hex, nên 64 ký tự cần 32 byte. */
 void accountsGenerateToken(char outToken[SESSION_TOKEN_SIZE]) {
     appRandomHex(outToken, (SESSION_TOKEN_SIZE - 1) / 2);
 }
@@ -18,6 +31,7 @@ void accountsGenerateToken(char outToken[SESSION_TOKEN_SIZE]) {
 /* Băm SHA-512 bằng crypt() với salt cố định. */
 static bool hashPassword(const char *password, char outHash[PASSWORD_HASH_SIZE]) {
     const char *hash = crypt(password, "$6$uno_salt$");
+    /* crypt() báo lỗi bằng NULL hoặc chuỗi bắt đầu bằng '*', tùy phiên bản thư viện. */
     if (!hash || hash[0] == '*') return false;
     snprintf(outHash, PASSWORD_HASH_SIZE, "%s", hash);
     return true;
@@ -33,6 +47,7 @@ void accountsFormatTag(UserId userId, char outTag[ACCOUNT_TAG_SIZE]) {
     snprintf(outTag, ACCOUNT_TAG_SIZE, "UNO#%llu", (unsigned long long)userId);
 }
 
+/* Thông tin của chính người chơi, dùng chung cho phản hồi LOGIN và RESUME. */
 static json_object *meJson(UserId userId, const Account *account) {
     char tagText[ACCOUNT_TAG_SIZE];
     accountsFormatTag(userId, tagText);
@@ -45,7 +60,8 @@ static json_object *meJson(UserId userId, const Account *account) {
     return me;
 }
 
-static void replyPayload(App *app, ConnId conn, int32_t id, json_object *payload) {
+/* Gửi phản hồi thành công rồi giải phóng payload, nơi gọi không dùng lại nó nữa. */
+static void replyAndFree(App *app, ConnId conn, int32_t id, json_object *payload) {
     appReplyOk(app, conn, id, payload);
     json_object_put(payload);
 }
@@ -56,13 +72,14 @@ static const char *readAccountText(json_object *payload, const char *key) {
 }
 
 /* Dọn trạng thái của tài khoản cũ trước khi dùng cùng socket cho tài khoản mới. */
-static void releaseOtherAccount(App *app, ConnId conn, UserId incoming) {
+static void logoutOtherAccount(App *app, ConnId conn, UserId incoming) {
     UserId current = 0;
-    if (sessionsUser(app, conn, &current) != OK || current == incoming) return;
+    if (sessionsFindUser(app, conn, &current) != OK || current == incoming) return;
     appUserLeave(app, conn, current);
     sessionsLogout(app, conn);
 }
 
+/* Chỉ tạo tài khoản. Client phải gửi LOGIN sau đó để có phiên. */
 static void handleRegister(App *app, ConnId conn, const Envelope *envelope) {
     json_object *payload = envelope->payload;
     const char *email = readAccountText(payload, "email");
@@ -80,6 +97,7 @@ static void handleRegister(App *app, ConnId conn, const Envelope *envelope) {
     snprintf(newAccount.email, sizeof newAccount.email, "%s", email);
     snprintf(newAccount.name, sizeof newAccount.name, "%s", name);
     snprintf(newAccount.avatar, sizeof newAccount.avatar, "%s", avatar);
+    /* Chỉ lưu chuỗi băm, không lưu mật khẩu gốc. */
     if (!hashPassword(password, newAccount.hash)) {
         appReplyStatus(app, conn, envelope->id, STORAGE_ERROR);
         return;
@@ -93,17 +111,18 @@ static void handleRegister(App *app, ConnId conn, const Envelope *envelope) {
     }
     json_object *reply = json_object_new_object();
     json_object_object_add(reply, "userId", jsonUserId(newUserId));
-    replyPayload(app, conn, envelope->id, reply);
+    replyAndFree(app, conn, envelope->id, reply);
 }
 
 /* Socket mới cần nhận lại trạng thái mà nó đã bỏ lỡ trước LOGIN hoặc RESUME. */
-static void syncAfterLogin(App *app, UserId userId) {
-    (void)matchesConnected(app->matches, userId, true, appNowMs());
+static void resendStateAfterLogin(App *app, UserId userId) {
+    (void)matchesSetConnected(app->matches, userId, true, appNowMs());
     roomsSyncUser(app, userId);
     queueSyncUser(app, userId);
-    socialPresence(app, userId);
+    socialBroadcastPresence(app, userId);
 }
 
+/* Mỗi tài khoản chỉ có một phiên: đăng nhập ở máy mới sẽ đóng kết nối ở máy cũ. */
 static void handleLogin(App *app, ConnId conn, const Envelope *envelope) {
     json_object *payload = envelope->payload;
     const char *email = readAccountText(payload, "email");
@@ -114,13 +133,14 @@ static void handleLogin(App *app, ConnId conn, const Envelope *envelope) {
     }
 
     Account account;
+    /* Sai email và sai mật khẩu trả cùng một lỗi để không lộ email nào đã đăng ký. */
     if (storeAccountGet(app->store, email, &account) != OK ||
         !checkPassword(password, account.hash)) {
         appReplyStatus(app, conn, envelope->id, UNAUTHENTICATED);
         return;
     }
 
-    releaseOtherAccount(app, conn, account.id);
+    logoutOtherAccount(app, conn, account.id);
     /* Gỡ phiên trước khi đóng socket cũ để giữ ghế và phòng khi chuyển kết nối. */
     ConnId previousConn;
     if (sessionsFindConn(app, account.id, &previousConn) == OK && previousConn.slot != conn.slot) {
@@ -131,7 +151,7 @@ static void handleLogin(App *app, ConnId conn, const Envelope *envelope) {
     char token[SESSION_TOKEN_SIZE];
     accountsGenerateToken(token);
     /* Không gửi token cho client nếu bảng phiên không nhận nó. */
-    if (sessionsBind(app, conn, account.id, token) != OK) {
+    if (sessionsCreate(app, conn, account.id, token) != OK) {
         appReplyStatus(app, conn, envelope->id, SERVER_FULL);
         return;
     }
@@ -139,11 +159,12 @@ static void handleLogin(App *app, ConnId conn, const Envelope *envelope) {
     json_object *reply = json_object_new_object();
     json_object_object_add(reply, "token", json_object_new_string(token));
     json_object_object_add(reply, "me", meJson(account.id, &account));
-    replyPayload(app, conn, envelope->id, reply);
+    replyAndFree(app, conn, envelope->id, reply);
     logLine("AUTH", "#%u đăng nhập UNO#%" PRIu64 " (%s)", conn.slot, account.id, account.name);
-    syncAfterLogin(app, account.id);
+    resendStateAfterLogin(app, account.id);
 }
 
+/* Vào lại bằng token sau khi rớt mạng, không cần nhập mật khẩu. */
 static void handleResume(App *app, ConnId conn, const Envelope *envelope) {
     const char *token = readAccountText(envelope->payload, "token");
     if (!token) {
@@ -151,39 +172,50 @@ static void handleResume(App *app, ConnId conn, const Envelope *envelope) {
         return;
     }
 
-    /* Token không hợp lệ phải giữ nguyên tài khoản đang dùng socket này. */
-    UserId targetUser;
-    if (sessionsTokenUser(app, token, &targetUser)) {
-        releaseOtherAccount(app, conn, targetUser);
+    /* Bước 1. Tìm phiên theo token, kể cả phiên đã ngắt. */
+    SessionEntry *session = NULL;
+    for (size_t index = 0; index < MAX_SESSIONS; index++) {
+        SessionEntry *entry = &app->sessions->entries[index];
+        if (entry->inUse && strcmp(entry->token, token) == 0) {
+            session = entry;
+            break;
+        }
     }
-    if (sessionsResume(app, conn, token) != OK) {
+    /* Token sai thì dừng tại đây, tài khoản đang dùng socket này được giữ nguyên. */
+    if (!session) {
         appReplyStatus(app, conn, envelope->id, UNAUTHENTICATED);
         return;
     }
 
-    UserId userId = 0;
-    sessionsUser(app, conn, &userId);
+    /* Bước 2. Chuyển phiên sang socket mới, giữ nguyên token. Socket cũ nếu còn mở sẽ mất phiên. */
+    UserId userId = session->userId;
+    logoutOtherAccount(app, conn, userId);
+    session->connId = conn;
+    session->connected = true;
+
+    /* Bước 3. Trả thông tin tài khoản và gửi lại trạng thái phòng, trận đang chơi. */
     Account account = {0};
     storeAccountGetById(app->store, userId, &account);
 
     /* Client đã có token dùng để RESUME. */
     json_object *reply = json_object_new_object();
     json_object_object_add(reply, "me", meJson(userId, &account));
-    replyPayload(app, conn, envelope->id, reply);
+    replyAndFree(app, conn, envelope->id, reply);
     logLine("AUTH", "#%u khôi phục phiên UNO#%" PRIu64 " (%s)", conn.slot, userId, account.name);
-    syncAfterLogin(app, userId);
+    resendStateAfterLogin(app, userId);
 }
 
 static void handleLogout(App *app, ConnId conn, const Envelope *envelope) {
     UserId userId = 0;
     /* Socket còn gắn phiên để người rời nhận được các thông báo dọn trạng thái. */
-    if (sessionsUser(app, conn, &userId) == OK) {
+    if (sessionsFindUser(app, conn, &userId) == OK) {
         appUserLeave(app, conn, userId);
     }
     sessionsLogout(app, conn);
     appReplyStatus(app, conn, envelope->id, OK);
 }
 
+/* Lỗi của từng lệnh đã được gửi cho client, nên lệnh hợp lệ luôn trả OK. */
 Status accountsHandle(App *app, ConnId conn, const Envelope *envelope) {
     if (!app || !envelope || !envelope->type) return BAD_REQUEST;
 

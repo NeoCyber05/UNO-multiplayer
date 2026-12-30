@@ -6,21 +6,18 @@
 
 enum { WILD_CARD_POINTS = 50, ACTION_CARD_POINTS = 20 };
 
-static int handPoints(const Pile *hand) {
-    int points = 0;
+static void fillPlayerResult(const Game *game, Seat seat, PlayerResult *player) {
+    player->team = game->team[seat];
+    /* Tổng điểm các lá còn trên tay. */
+    const Pile *hand = &game->hands[seat];
+    player->points = 0;
     for (int index = 0; index < hand->count; index++) {
         Value value = hand->cards[index].value;
         if (value <= NINE)
-            points += value;
+            player->points += value;
         else
-            points += value >= WILD ? WILD_CARD_POINTS : ACTION_CARD_POINTS;
+            player->points += value >= WILD ? WILD_CARD_POINTS : ACTION_CARD_POINTS;
     }
-    return points;
-}
-
-static void fillPlayer(const Game *game, Seat seat, PlayerResult *player) {
-    player->team = game->team[seat];
-    player->points = handPoints(&game->hands[seat]);
     player->stats = game->stats[seat];
 }
 
@@ -29,7 +26,7 @@ void matchBuildForfeit(const Game *game, Seat seat, MatchResult *result) {
     for (Seat other = 0; other < SEAT_COUNT; other++) {
         result->players[other].team = game->team[other];
     }
-    fillPlayer(game, seat, &result->players[seat]);
+    fillPlayerResult(game, seat, &result->players[seat]);
     result->players[seat].left = true;
     result->players[seat].eloAfter = ratingForfeit(result, seat);
 }
@@ -42,7 +39,7 @@ void matchBuildResult(const Game *game, MatchStatus status, uint64_t durationMs,
     result->winnerTeam = game->winnerTeam;
     for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
         /* Người bỏ trận đã được chốt lúc rời, không tính các nước bot đánh thay. */
-        if (!result->players[seat].left) fillPlayer(game, seat, &result->players[seat]);
+        if (!result->players[seat].left) fillPlayerResult(game, seat, &result->players[seat]);
     }
     if (status == MATCH_FINALIZED) {
         bool isBot[SEAT_COUNT];

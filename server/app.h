@@ -103,7 +103,7 @@ void appPollLoop(App *app);
  * @param[in] context  AppFrameContext của socket đang đọc.
  * @return OK để đọc tiếp. Mã khác OK khiến vòng lặp đóng kết nối.
  */
-Status appOnFrame(const Envelope *envelope, void *context);
+Status appHandleCommand(const Envelope *envelope, void *context);
 
 /**
  * @brief Ngắt mọi phiên rồi giải phóng phòng, hàng chờ, trận và kho dữ liệu.
@@ -150,7 +150,7 @@ void appUserLeave(App *app, ConnId conn, UserId user);
  * @param[in] conn Định danh kết nối.
  * @return Ô kết nối, hoặc NULL nếu ô đã đóng hay đã cấp cho socket khác.
  */
-AppConnSlot *appLiveSlot(App *app, ConnId conn);
+AppConnSlot *appFindLiveSlot(App *app, ConnId conn);
 
 /**
  * @brief Gửi thông báo chủ động (id 0) cho tài khoản đang kết nối.
@@ -160,7 +160,7 @@ AppConnSlot *appLiveSlot(App *app, ConnId conn);
  * @param[in] payload Nội dung, nơi gọi vẫn sở hữu.
  * @return OK, NOT_FOUND nếu tài khoản không có kết nối, hoặc lỗi gửi.
  */
-Status appPush(App *app, UserId user, const char *type, json_object *payload);
+Status appPushToUser(App *app, UserId user, const char *type, json_object *payload);
 
 /**
  * @brief Trả OK với payload rỗng, hoặc ERROR kèm mã và thông báo mặc định.
@@ -199,6 +199,6 @@ void appReplyError(App *app, ConnId conn, int32_t id, Status status, const char 
  * @param[in] conn     Kết nối nhận.
  * @param[in] envelope Frame cần gửi, nơi gọi vẫn sở hữu payload.
  */
-void appSendRoomFrame(App *app, ConnId conn, const Envelope *envelope);
+void appSendToConn(App *app, ConnId conn, const Envelope *envelope);
 
 #endif

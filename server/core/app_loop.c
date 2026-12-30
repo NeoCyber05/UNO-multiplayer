@@ -5,7 +5,7 @@
  *   1. Cho trận đấu và hàng chờ chạy theo đồng hồ (hết giờ lượt, bot đi, ghép trận)
  *   2. poll() đợi socket nào có việc, tối đa POLL_TIMEOUT_MS
  *   3. Có người kết nối mới       -> acceptClients
- *   4. Có dữ liệu hoặc gửi tiếp được -> serviceSlot -> appOnFrame (xem dispatch.c)
+ *   4. Có dữ liệu hoặc gửi tiếp được -> serveClient -> appHandleCommand (xem dispatch.c)
  *   5. Đóng kết nối hỏng và kết nối im lặng quá lâu
  *
  * Một luồng phục vụ mọi client nên socket đều ở chế độ không chặn: không ai bắt người khác chờ.
@@ -17,12 +17,14 @@
 #define _POSIX_C_SOURCE 200809L
 #include "server/app.h"
 #include "server/auth/accounts.h"
+#include "server/core/log.h"
 #include "server/core/util.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
@@ -99,7 +101,7 @@ Status appListen(App *app, const char *bindIp, uint16_t port) {
     return OK;
 }
 
-AppConnSlot *appLiveSlot(App *app, ConnId conn) {
+AppConnSlot *appFindLiveSlot(App *app, ConnId conn) {
     if (!app || conn.slot >= APP_MAX_CONNS) return NULL;
     AppConnSlot *slot = &app->slots[conn.slot];
     if (!slot->active || slot->generation != conn.generation) return NULL;
@@ -113,7 +115,7 @@ void appCloseSlot(App *app, int slotIndex) {
     ConnId conn = {(uint32_t)slotIndex, slot->generation};
     UserId userId = 0;
     /* Rút tài khoản khỏi hàng chờ và phòng khi socket và phiên vẫn còn. */
-    if (sessionsUser(app, conn, &userId) == OK) {
+    if (sessionsFindUser(app, conn, &userId) == OK) {
         appUserLeave(app, conn, userId);
     }
     logLine("CONN", "#%d đóng kết nối", slotIndex);
@@ -152,42 +154,6 @@ Status appRejectConnection(int connectionSocket) {
     return status;
 }
 
-/* Thời hạn heartbeat tính từ frame được chấp nhận gần nhất, kể cả ngoài PING. */
-static void sweepIdleConnections(App *app, uint64_t nowMs) {
-    uint64_t limitMs = (uint64_t)app->heartbeatMs;
-    for (int index = 0; index < APP_MAX_CONNS; index++) {
-        AppConnSlot *slot = &app->slots[index];
-        if (!slot->active || nowMs < slot->lastFrameMs) continue;
-        if (nowMs - slot->lastFrameMs >= limitMs) {
-            logLine("CONN", "#%d im lặng quá %d ms", index, app->heartbeatMs);
-            appCloseSlot(app, index);
-        }
-    }
-}
-
-/* Lập danh sách socket cho poll(): vị trí 0 là cổng lắng nghe, còn lại là các client.
- * slotByPollIndex cho biết mỗi vị trí ứng với ô nào, vì danh sách bỏ qua các ô trống. */
-static int buildPollSet(const App *app, struct pollfd pollFds[], int slotByPollIndex[]) {
-    pollFds[0] = (struct pollfd){.fd = app->listenFd, .events = POLLIN};
-    int count = 1;
-    for (int i = 0; i < APP_MAX_CONNS; i++) {
-        const AppConnSlot *slot = &app->slots[i];
-        if (!slot->active || slot->conn.fd < 0) continue;
-        pollFds[count] = (struct pollfd){.fd = slot->conn.fd, .events = POLLIN};
-        /* Chỉ chờ POLLOUT khi còn byte để socket rảnh không đánh thức poll. */
-        if (slot->conn.outLen > slot->conn.outPos) pollFds[count].events |= POLLOUT;
-        slotByPollIndex[count++] = i;
-    }
-    return count;
-}
-
-static int findFreeSlot(const App *app) {
-    for (int i = 0; i < APP_MAX_CONNS; i++) {
-        if (!app->slots[i].active) return i;
-    }
-    return -1;
-}
-
 /* Nhận hết các kết nối đang xếp hàng, mỗi kết nối được cấp một ô trống. */
 static void acceptClients(App *app) {
     while (1) {
@@ -199,8 +165,10 @@ static void acceptClients(App *app) {
             /* EAGAIN báo hàng chờ đã cạn. Lỗi khác cũng kết thúc đợt nhận này. */
             return;
         }
-        int slotIndex = findFreeSlot(app);
-        if (slotIndex < 0) {
+        /* Tìm ô trống đầu tiên cho client mới. */
+        int slotIndex = 0;
+        while (slotIndex < APP_MAX_CONNS && app->slots[slotIndex].active) slotIndex++;
+        if (slotIndex == APP_MAX_CONNS) {
             logLine("CONN", "từ chối %s: hết chỗ", inet_ntoa(peer.sin_addr));
             (void)appRejectConnection(connectionSocket);
             continue;
@@ -210,6 +178,11 @@ static void acceptClients(App *app) {
                      slot->generation + 1) != OK) {
             close(connectionSocket);
             continue;
+        }
+        /* Gửi gói nhỏ ngay, không chờ client ACK gói trước. Bật lỗi thì chỉ chậm hơn, vẫn chơi được. */
+        int noDelay = 1;
+        if (setsockopt(connectionSocket, IPPROTO_TCP, TCP_NODELAY, &noDelay, sizeof noDelay) < 0) {
+            perror("setsockopt TCP_NODELAY");
         }
         slot->active = true;
         slot->generation++;
@@ -221,7 +194,7 @@ static void acceptClients(App *app) {
 }
 
 /* Xử lý một client theo các sự kiện mà poll() báo. */
-static void serviceSlot(App *app, int slotIndex, short events) {
+static void serveClient(App *app, int slotIndex, short events) {
     AppConnSlot *slot = &app->slots[slotIndex];
     if (!slot->active) return;
 
@@ -233,7 +206,7 @@ static void serviceSlot(App *app, int slotIndex, short events) {
     }
     if (events & POLLIN) {
         AppFrameContext context = {app, {(uint32_t)slotIndex, slot->generation}};
-        if (connRead(&slot->conn, appOnFrame, &context) != OK || slot->conn.closing) {
+        if (connRead(&slot->conn, appHandleCommand, &context) != OK || slot->conn.closing) {
             appCloseSlot(app, slotIndex);
             return;
         }
@@ -241,33 +214,57 @@ static void serviceSlot(App *app, int slotIndex, short events) {
     if (events & (POLLERR | POLLHUP | POLLNVAL)) appCloseSlot(app, slotIndex);
 }
 
-static void closeFlaggedSlots(App *app) {
-    /* Push giữa các lượt đọc có thể đánh dấu một socket chậm cần đóng. */
-    for (int i = 0; i < APP_MAX_CONNS; i++) {
-        if (app->slots[i].active && app->slots[i].conn.closing) appCloseSlot(app, i);
-    }
-}
-
 void appPollLoop(App *app) {
+    /* Vị trí 0 là cổng lắng nghe, còn lại là các client. slotByPollIndex cho biết mỗi vị trí
+     * ứng với ô nào, vì danh sách bỏ qua các ô trống. */
     struct pollfd pollFds[1 + APP_MAX_CONNS];
     int slotByPollIndex[1 + APP_MAX_CONNS];
     while (!appStopRequested()) {
-        /* Tick lượt, bot và hàng chờ ngay cả khi không có dữ liệu mạng. */
+        /* Bước 1. Chạy đồng hồ lượt, bot và hàng chờ ngay cả khi không có dữ liệu mạng. */
         uint64_t nowMs = appNowMs();
-        matchesTick(app->matches, nowMs);
-        queueTick(app, nowMs);
+        matchesCheckTimers(app->matches, nowMs);
+        queueCheckWaiting(app, nowMs);
 
-        int pollCount = buildPollSet(app, pollFds, slotByPollIndex);
+        /* Bước 2. Lập danh sách socket cần theo dõi. */
+        pollFds[0] = (struct pollfd){.fd = app->listenFd, .events = POLLIN};
+        int pollCount = 1;
+        for (int i = 0; i < APP_MAX_CONNS; i++) {
+            const AppConnSlot *slot = &app->slots[i];
+            if (!slot->active || slot->conn.fd < 0) continue;
+            pollFds[pollCount] = (struct pollfd){.fd = slot->conn.fd, .events = POLLIN};
+            /* Chỉ chờ POLLOUT khi còn byte để socket rảnh không đánh thức poll. */
+            if (slot->conn.outLen > slot->conn.outPos) pollFds[pollCount].events |= POLLOUT;
+            slotByPollIndex[pollCount++] = i;
+        }
+
+        /* Bước 3. Đợi socket nào đó có việc. */
         if (poll(pollFds, pollCount, POLL_TIMEOUT_MS) < 0) {
             /* EINTR quay về đầu vòng để kiểm tra tín hiệu dừng. */
             if (errno == EINTR) continue;
             break;
         }
+
+        /* Bước 4. Nhận client mới, rồi đọc và gửi dữ liệu cho từng client. */
         if (pollFds[0].revents & POLLIN) acceptClients(app);
         for (int i = 1; i < pollCount; i++) {
-            serviceSlot(app, slotByPollIndex[i], pollFds[i].revents);
+            serveClient(app, slotByPollIndex[i], pollFds[i].revents);
         }
-        closeFlaggedSlots(app);
-        sweepIdleConnections(app, appNowMs());
+
+        /* Bước 5. Đóng socket chậm bị đánh dấu trong lúc gửi thông báo ở bước 4. */
+        for (int i = 0; i < APP_MAX_CONNS; i++) {
+            if (app->slots[i].active && app->slots[i].conn.closing) appCloseSlot(app, i);
+        }
+
+        /* Bước 6. Đóng client im lặng quá hạn, tính từ frame được chấp nhận gần nhất, kể cả
+         * ngoài PING. */
+        nowMs = appNowMs();
+        for (int i = 0; i < APP_MAX_CONNS; i++) {
+            const AppConnSlot *slot = &app->slots[i];
+            if (!slot->active || nowMs < slot->lastFrameMs) continue;
+            if (nowMs - slot->lastFrameMs >= (uint64_t)app->heartbeatMs) {
+                logLine("CONN", "#%d im lặng quá %d ms", i, app->heartbeatMs);
+                appCloseSlot(app, i);
+            }
+        }
     }
 }

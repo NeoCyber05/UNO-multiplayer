@@ -11,7 +11,7 @@ typedef struct {
     App *app;
     ConnId conn;
     const Envelope *envelope;
-    UserId user; /* Tài khoản đã xác thực bởi appOnFrame. */
+    UserId user; /* Tài khoản đã xác thực bởi appHandleCommand. */
 } RoomRequest;
 
 /**
@@ -51,7 +51,7 @@ void partySyncUser(App *app, UserId user);
  * @param[in,out] party   Party cần vào.
  * @return false nếu không vào được, khi đó đã gửi ERROR.
  */
-bool partyAdd(const RoomRequest *request, Party *party);
+bool partyAddMember(const RoomRequest *request, Party *party);
 
 /**
  * @brief Xử lý ROOM_JOIN khi mã thuộc về một party.
@@ -80,7 +80,7 @@ bool roomsWithOthers(Rooms *rooms, UserId user);
  * @param[in] request Lệnh đang xử lý.
  * @return false nếu đang ngồi cùng người khác, khi đó đã gửi ERROR.
  */
-bool roomLeaveAlone(const RoomRequest *request);
+bool roomLeaveIfAlone(const RoomRequest *request);
 
 /**
  * @brief Báo cho người vừa bị mời ra, để client phân biệt với việc tự rời.
@@ -130,7 +130,7 @@ bool roomIsFull(const Room *room);
  * @param[in] request Lệnh đang xử lý.
  * @return true nếu đã gửi ERROR BUSY và nơi gọi phải dừng.
  */
-bool roomRejectUnavailable(const RoomRequest *request);
+bool roomRejectIfBusy(const RoomRequest *request);
 
 /**
  * @brief Đọc tên và avatar để hiển thị trong phòng.

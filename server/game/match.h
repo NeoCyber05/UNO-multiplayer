@@ -61,7 +61,7 @@ bool matchesContains(const Matches *matches, UserId userId);
  * @param[in]     nowMs     Thời điểm theo đồng hồ đơn điệu.
  * @return OK, NOT_FOUND nếu không ở trận nào hoặc đã gửi MATCH_LEAVE.
  */
-Status matchesConnected(Matches *matches, UserId userId, bool connected, uint64_t nowMs);
+Status matchesSetConnected(Matches *matches, UserId userId, bool connected, uint64_t nowMs);
 
 /**
  * @brief Xử lý lệnh trận đấu của người chơi đã xác thực.
@@ -82,6 +82,6 @@ Status matchesHandle(Matches *matches, UserId userId, const Envelope *request, u
  * @param[in,out] matches Bộ điều phối, có thể là NULL.
  * @param[in]     nowMs   Thời điểm theo đồng hồ đơn điệu.
  */
-void matchesTick(Matches *matches, uint64_t nowMs);
+void matchesCheckTimers(Matches *matches, uint64_t nowMs);
 
 #endif

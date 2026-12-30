@@ -25,7 +25,7 @@ Status profileCompute(Store *store, const MatchResult *result,
  * @param[in]  store  Kho dữ liệu để đọc thống kê hiện tại.
  * @param[in]  result Trận đang chạy, ghế này đã được matchBuildForfeit chốt.
  * @param[in]  seat   Ghế rời trận.
- * @param[out] out    Phần cập nhật, lưu bằng storeForfeit.
+ * @param[out] out    Phần cập nhật, lưu bằng storeMatchForfeit.
  * @return OK, hoặc lỗi của kho dữ liệu.
  */
 Status profileForfeit(Store *store, const MatchResult *result, Seat seat, ProfileDelta *out);

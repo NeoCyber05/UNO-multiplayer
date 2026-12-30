@@ -1,5 +1,5 @@
 #include "server/app.h"
-#include "server/core/util.h"
+#include "server/core/log.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,9 +33,11 @@ int main(int argc, char **argv) {
             heartbeatMs = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--log") == 0) {
             logEnable();
+        } else if (strcmp(argv[i], "--match-log") == 0 && i + 1 < argc) {
+            if (!logOpenMatchDir(argv[++i])) return 1;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             printf("Usage: %s [--bind <ip>] [--port <port>] [--db <path>] "
-                   "[--heartbeat-ms <ms>] [--log]\n", argv[0]);
+                   "[--heartbeat-ms <ms>] [--log] [--match-log <dir>]\n", argv[0]);
             return 0;
         }
     }

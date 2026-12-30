@@ -1,7 +1,18 @@
+/*
+ * Ghép trận tự động: nhận lệnh tìm trận, mở trận khi đủ người và báo cho client.
+ *
+ *   Bấm tìm trận    queueHandle -> handleQueueJoin -> tryMakeMatches
+ *   Mỗi vòng poll   queueCheckWaiting -> nới khoảng ELO -> tryMakeMatches
+ *   Thoát hàng chờ  queueLeave (bấm huỷ, đăng xuất hoặc mất kết nối)
+ *
+ * tryMakeMatches gọi queuePickPlayers (queue.c) để chọn bốn người, rồi roomsMakeMatch để mở trận.
+ * Client luôn nhận QUEUE_STATE khi trạng thái chờ của mình thay đổi.
+ */
 #include "queue_internal.h"
 #include "server/app.h"
 #include "server/lobby/social.h"
 #include "server/auth/accounts.h"
+#include "server/core/log.h"
 #include "server/core/util.h"
 #include "server/game/match.h"
 #include "server/lobby/rooms.h"
@@ -12,24 +23,9 @@
 
 static const char *const MODE_NAMES[QUEUE_MODE_COUNT] = {"classic", "2v2", "side", "draft"};
 
-static json_object *playerJson(App *app, UserId user, int elo) {
-    Account account;
-    memset(&account, 0, sizeof account);
-    json_object *player = json_object_new_object();
-    json_object_object_add(player, "userId", jsonUserId(user));
-    /* Giữ ghế trong trạng thái gửi đi ngay cả khi chưa đọc được tên. */
-    if (!app->store || storeAccountGetById(app->store, user, &account) != OK) {
-        snprintf(account.name, sizeof account.name, "Player%llu", (unsigned long long)user);
-    }
-    json_object_object_add(player, "name", json_object_new_string(account.name));
-    json_object_object_add(player, "avatar", json_object_new_string(account.avatar));
-    json_object_object_add(player, "elo", json_object_new_int(elo));
-    return player;
-}
-
 /* Chỉ gửi người cùng lượt và số người đang chờ, để không ai biết đối thủ trước khi vào trận.
  * Người đơn và party không ghép với nhau nên chỉ đếm các lượt cùng cỡ. */
-static json_object *activeStateJson(App *app, Mode mode, const QueueEntry *entry) {
+static json_object *queueStateJson(App *app, Mode mode, const QueueEntry *entry) {
     const ModeQueue *modeQueue = &app->queue->modes[mode];
     uint64_t nowMs = appNowMs();
     int waiting = 0;
@@ -39,7 +35,18 @@ static json_object *activeStateJson(App *app, Mode mode, const QueueEntry *entry
     json_object *payload = json_object_new_object();
     json_object *players = json_object_new_array();
     for (size_t member = 0; member < entry->count; member++) {
-        json_object_array_add(players, playerJson(app, entry->users[member], entry->elo));
+        UserId user = entry->users[member];
+        Account account = {0};
+        /* Giữ ghế trong trạng thái gửi đi ngay cả khi chưa đọc được tên. */
+        if (!app->store || storeAccountGetById(app->store, user, &account) != OK) {
+            snprintf(account.name, sizeof account.name, "Player%llu", (unsigned long long)user);
+        }
+        json_object *player = json_object_new_object();
+        json_object_object_add(player, "userId", jsonUserId(user));
+        json_object_object_add(player, "name", json_object_new_string(account.name));
+        json_object_object_add(player, "avatar", json_object_new_string(account.avatar));
+        json_object_object_add(player, "elo", json_object_new_int(entry->elo));
+        json_object_array_add(players, player);
     }
     json_object_object_add(payload, "mode", json_object_new_string(MODE_NAMES[mode]));
     json_object_object_add(payload, "active", json_object_new_boolean(true));
@@ -55,7 +62,7 @@ static json_object *activeStateJson(App *app, Mode mode, const QueueEntry *entry
 }
 
 /* matchId chỉ có khi đã ghép trận, để client phân biệt với thao tác rời hàng. */
-static void notifyInactive(App *app, Mode mode, const UserId users[], size_t count,
+static void notifyLeftQueue(App *app, Mode mode, const UserId users[], size_t count,
                             const char *matchId) {
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "mode", json_object_new_string(MODE_NAMES[mode]));
@@ -64,79 +71,83 @@ static void notifyInactive(App *app, Mode mode, const UserId users[], size_t cou
     json_object_object_add(payload, "revision",
                            json_object_new_uint64(app->queue->modes[mode].revision));
     for (size_t index = 0; index < count; index++) {
-        (void)appPush(app, users[index], "QUEUE_STATE", payload);
+        (void)appPushToUser(app, users[index], "QUEUE_STATE", payload);
     }
     json_object_put(payload);
 }
 
 /* only là NULL khi gửi cho mọi lượt, ngược lại chỉ gửi cho các lượt được đánh dấu. */
-static void broadcastMode(App *app, Mode mode, const bool only[]) {
+static void broadcastQueueState(App *app, Mode mode, const bool only[]) {
     const ModeQueue *modeQueue = &app->queue->modes[mode];
     for (size_t index = 0; index < modeQueue->count; index++) {
         const QueueEntry *entry = &modeQueue->entries[index];
         if (only && !only[index]) continue;
-        json_object *payload = activeStateJson(app, mode, entry);
+        json_object *payload = queueStateJson(app, mode, entry);
         for (size_t member = 0; member < entry->count; member++) {
-            (void)appPush(app, entry->users[member], "QUEUE_STATE", payload);
+            (void)appPushToUser(app, entry->users[member], "QUEUE_STATE", payload);
         }
         json_object_put(payload);
     }
 }
 
-static bool isOnline(App *app, UserId user) {
-    ConnId conn;
-    return sessionsFindConn(app, user, &conn) == OK;
-}
+/* Bốn cách ngồi, mỗi dòng là ghế mới của người 0, 1, 2, 3. Cách nào cũng giữ nguyên đồng đội:
+ * 2 vs 2 có đội {0, 2} và {1, 3}, Side to Side có đội {0, 1} và {2, 3}. */
+enum { SEAT_ORDER_COUNT = 4 };
+static const Seat SEAT_ORDERS[SEAT_ORDER_COUNT][QUEUE_MATCH_SEATS] = {
+    {0, 1, 2, 3}, /* Giữ nguyên, người 0 đi trước. */
+    {1, 0, 3, 2}, /* Người 1 đi trước. */
+    {2, 3, 0, 1}, /* Người 2 đi trước. */
+    {3, 2, 1, 0}, /* Người 3 đi trước. */
+};
 
-/* LOGOUT có thể giữ socket mở nhưng tài khoản đã mất phiên. */
-static UserId firstOfflineUser(App *app, const UserId users[], size_t count) {
-    for (size_t index = 0; index < count; index++) {
-        if (!isOnline(app, users[index])) return users[index];
-    }
-    return 0;
-}
-
-/* Giữ nguyên lượt chờ để thử lại nếu cơ sở dữ liệu bận hoặc hết chỗ mở trận. */
-static void tryStart(App *app, Mode mode, uint64_t nowMs) {
+/* Mở trận cho đến khi không còn đủ bốn người phù hợp. Không cần kiểm tra ai đã thoát, vì
+ * appUserLeave rút họ khỏi hàng ngay khi đăng xuất hoặc mất kết nối. */
+static void tryMakeMatches(App *app, Mode mode, uint64_t nowMs) {
     ModeQueue *modeQueue = &app->queue->modes[mode];
-    UserId seats[QUEUE_MATCH_SEATS];
-    size_t picked[QUEUE_MATCH_SEATS];
-    size_t pickedCount = 0;
+    UserId picked[QUEUE_MATCH_SEATS];
     bool started = false;
     modeQueue->retryPending = false;
-    while (queuePick(app->queue, mode, seats, picked, &pickedCount)) {
-        /* LOGOUT trong cùng vòng poll có thể xảy ra trước khi queueTick dọn hàng. */
-        UserId offline = firstOfflineUser(app, seats, QUEUE_MATCH_SEATS);
-        if (offline) {
-            queueUserGone(app, offline);
-            continue;
+    while (queuePickPlayers(app->queue, mode, picked)) {
+        /* Ghế 0 luôn đi trước, nên bốc ngẫu nhiên một cách ngồi cho công bằng. */
+        UserId seats[QUEUE_MATCH_SEATS];
+        uint8_t random;
+        appRandomBytes(&random, sizeof random);
+        const Seat *newSeats = SEAT_ORDERS[random % SEAT_ORDER_COUNT];
+        for (int player = 0; player < QUEUE_MATCH_SEATS; player++) {
+            seats[newSeats[player]] = picked[player];
         }
         MatchId matchId = {0};
         if (roomsMakeMatch(app, mode, seats, &matchId) != OK) {
+            /* Database bận hoặc hết chỗ mở trận: giữ mọi người trong hàng và thử lại sau. */
             modeQueue->retryPending = true;
             modeQueue->retryAtMs = nowMs + QUEUE_RETRY_MS;
             break;
         }
         logLine("QUEUE", "ghép trận %s %s: UNO#%" PRIu64 ", UNO#%" PRIu64 ", UNO#%" PRIu64
                 ", UNO#%" PRIu64, MODE_NAMES[mode], matchId, seats[0], seats[1], seats[2], seats[3]);
-        queueTake(app->queue, mode, picked, pickedCount);
-        notifyInactive(app, mode, seats, QUEUE_MATCH_SEATS, matchId);
+        /* Người thứ hai của party đã ra khỏi hàng cùng người thứ nhất. */
+        for (int seat = 0; seat < QUEUE_MATCH_SEATS; seat++) {
+            queueRemove(app->queue, seats[seat], NULL, NULL);
+        }
+        notifyLeftQueue(app, mode, seats, QUEUE_MATCH_SEATS, matchId);
         started = true;
     }
-    if (started) broadcastMode(app, mode, NULL);
+    /* Những người còn lại cần biết số người đang chờ đã giảm. */
+    if (started) broadcastQueueState(app, mode, NULL);
 }
 
-void queueUserGone(App *app, UserId user) {
+void queueLeave(App *app, UserId user) {
     if (!app || !app->queue) return;
     Mode mode = CLASSIC;
     QueueEntry removed;
     if (!queueRemove(app->queue, user, &mode, &removed)) return;
     /* Một thành viên rời thì cả party mất lượt chờ và cùng nhận cập nhật. */
-    notifyInactive(app, mode, removed.users, removed.count, NULL);
-    broadcastMode(app, mode, NULL);
+    notifyLeftQueue(app, mode, removed.users, removed.count, NULL);
+    broadcastQueueState(app, mode, NULL);
     if (app->running) {
         for (size_t i = 0; i < removed.count; i++) {
-            if (removed.users[i] != app->leavingUser) socialPresence(app, removed.users[i]);
+            UserId member = removed.users[i];
+            if (member != app->leavingUser) socialBroadcastPresence(app, member);
         }
     }
 }
@@ -148,88 +159,69 @@ void queueSyncUser(App *app, UserId user) {
         for (size_t index = 0; index < modeQueue->count; index++) {
             if (!queueEntryHas(&modeQueue->entries[index], user)) continue;
             /* Chỉ socket mới cần nhận lại trạng thái ở revision hiện tại. */
-            json_object *state = activeStateJson(app, (Mode)mode, &modeQueue->entries[index]);
-            (void)appPush(app, user, "QUEUE_STATE", state);
+            json_object *state = queueStateJson(app, (Mode)mode, &modeQueue->entries[index]);
+            (void)appPushToUser(app, user, "QUEUE_STATE", state);
             json_object_put(state);
             return;
         }
     }
 }
 
-void queueTick(App *app, uint64_t nowMs) {
+void queueCheckWaiting(App *app, uint64_t nowMs) {
     if (!app || !app->queue) return;
     for (int mode = 0; mode < QUEUE_MODE_COUNT; mode++) {
         ModeQueue *modeQueue = &app->queue->modes[mode];
-        size_t index = 0;
-        while (index < modeQueue->count) {
-            const QueueEntry *entry = &modeQueue->entries[index];
-            UserId offline = firstOfflineUser(app, entry->users, entry->count);
-            /* Xóa lượt chờ dồn phần tử tiếp theo vào đúng vị trí đang xét. */
-            if (offline) queueUserGone(app, offline);
-            else index++;
-        }
-        bool widened[QUEUE_MAX_ENTRIES];
-        if (queueWiden(app->queue, (Mode)mode, nowMs, widened)) {
-            broadcastMode(app, (Mode)mode, widened);
-            tryStart(app, (Mode)mode, nowMs);
+        bool widened[QUEUE_MAX_ENTRIES]; /* Lượt nào vừa được nới thì mới cần báo. */
+        if (queueWidenEloRange(app->queue, (Mode)mode, nowMs, widened)) {
+            broadcastQueueState(app, (Mode)mode, widened);
+            tryMakeMatches(app, (Mode)mode, nowMs);
         } else if (modeQueue->retryPending && nowMs >= modeQueue->retryAtMs) {
-            tryStart(app, (Mode)mode, nowMs);
+            tryMakeMatches(app, (Mode)mode, nowMs);
         }
     }
 }
 
-static bool parseQueueMode(json_object *payload, Mode *outMode) {
-    const char *modeName = jsonStringField(payload, "mode");
-    if (!modeName) return false;
-    for (int mode = 0; mode < QUEUE_MODE_COUNT; mode++) {
-        if (strcmp(modeName, MODE_NAMES[mode]) == 0) {
-            *outMode = (Mode)mode;
-            return true;
-        }
+static void handleQueueJoin(App *app, ConnId conn, const Envelope *envelope, UserId user) {
+    /* Bước 1. Đọc chế độ chơi. */
+    const char *modeName = jsonStringField(envelope->payload, "mode");
+    int modeIndex = 0;
+    while (modeName && modeIndex < QUEUE_MODE_COUNT && strcmp(modeName, MODE_NAMES[modeIndex])) {
+        modeIndex++;
     }
-    return false;
-}
-
-/* Chỉ tài khoản có phiên và chưa tham gia phòng, trận hay hàng chờ mới được ghép. */
-static bool isFree(App *app, UserId user) {
-    return isOnline(app, user) &&
-           roomsFindByUser(app->rooms, user) == NULL &&
-           !matchesContains(app->matches, user) &&
-           !queueContains(app->queue, user);
-}
-
-/* Lấy thành viên party và ELO từ server để người gửi không thể tự khai. */
-static Status buildEntry(App *app, UserId user, Mode mode, QueueEntry *entry) {
-    memset(entry, 0, sizeof *entry);
-    Party *party = partyFindByUser(app->rooms, user);
-    if (party) {
-        if (party->mode != mode) return INVALID_ACTION;
-        entry->count = party->memberCount;
-        memcpy(entry->users, party->members, entry->count * sizeof entry->users[0]);
-    } else {
-        entry->users[0] = user;
-        entry->count = 1;
-    }
-    for (size_t member = 0; member < entry->count; member++) {
-        if (!isFree(app, entry->users[member])) return BUSY;
-        Account account;
-        Status status = storeAccountGetById(app->store, entry->users[member], &account);
-        if (status != OK) return status;
-        entry->elo += account.elo;
-    }
-    entry->elo /= (int)entry->count;
-    entry->joinedMs = appNowMs();
-    return OK;
-}
-
-static void handleJoin(App *app, ConnId conn, const Envelope *envelope, UserId user) {
-    Mode mode = CLASSIC;
-    if (!parseQueueMode(envelope->payload, &mode)) {
+    if (!modeName || modeIndex == QUEUE_MODE_COUNT) {
         appReplyStatus(app, conn, envelope->id, BAD_REQUEST);
         return;
     }
-    QueueEntry entry;
-    Status status = buildEntry(app, user, mode, &entry);
+    Mode mode = (Mode)modeIndex;
+
+    /* Bước 2. Lập lượt chờ gồm người gửi, hoặc cả party nếu đang trong party. */
+    Status status = OK;
+    QueueEntry entry = {.users = {user}, .count = 1, .joinedMs = appNowMs()};
+    Party *party = partyFindByUser(app->rooms, user);
+    if (party) {
+        if (party->mode != mode) status = INVALID_ACTION;
+        entry.count = party->memberCount;
+        memcpy(entry.users, party->members, entry.count * sizeof entry.users[0]);
+    }
+
+    /* Bước 3. Ai cũng phải online và đang rảnh. ELO lấy từ database để client không thể tự khai,
+     * party dùng ELO trung bình. */
+    for (size_t member = 0; member < entry.count && status == OK; member++) {
+        UserId memberId = entry.users[member];
+        ConnId memberConn;
+        Account account = {0};
+        if (sessionsFindConn(app, memberId, &memberConn) != OK ||
+            roomsFindByUser(app->rooms, memberId) || matchesContains(app->matches, memberId) ||
+            queueContains(app->queue, memberId)) {
+            status = BUSY;
+        } else {
+            status = storeAccountGetById(app->store, memberId, &account);
+        }
+        entry.elo += account.elo;
+    }
+    entry.elo /= (int)entry.count;
+
+    /* Bước 4. Vào cuối hàng chờ. */
     if (status == OK) status = queueAdd(app->queue, mode, &entry);
     if (status != OK) {
         appReplyStatus(app, conn, envelope->id, status);
@@ -237,28 +229,33 @@ static void handleJoin(App *app, ConnId conn, const Envelope *envelope, UserId u
     }
     logLine("QUEUE", "UNO#%" PRIu64 " chờ %s, %zu người, ELO %d", user, MODE_NAMES[mode],
             entry.count, entry.elo);
-    /* Client phải thấy active:true trước thông báo ghép trận có revision cao hơn. */
+
+    /* Bước 5. Báo đã vào hàng trước khi thử ghép, để client không nhận tin ghép trận trước. */
     const ModeQueue *modeQueue = &app->queue->modes[mode];
-    json_object *state = activeStateJson(app, mode, &modeQueue->entries[modeQueue->count - 1]);
     json_object *reply = json_object_new_object();
-    json_object_object_add(reply, "queue", state);
+    json_object_object_add(reply, "queue",
+                           queueStateJson(app, mode, &modeQueue->entries[modeQueue->count - 1]));
     appReplyOk(app, conn, envelope->id, reply);
     json_object_put(reply);
-    broadcastMode(app, mode, NULL);
-    tryStart(app, mode, appNowMs());
-    for (size_t i = 0; i < entry.count; i++) {
-        if (!matchesContains(app->matches, entry.users[i])) socialPresence(app, entry.users[i]);
+    broadcastQueueState(app, mode, NULL);
+
+    /* Bước 6. Thử ghép ngay. Ai chưa có trận thì bạn bè thấy họ đang chờ. */
+    tryMakeMatches(app, mode, appNowMs());
+    for (size_t member = 0; member < entry.count; member++) {
+        if (!matchesContains(app->matches, entry.users[member])) {
+            socialBroadcastPresence(app, entry.users[member]);
+        }
     }
 }
 
 Status queueHandle(App *app, ConnId conn, UserId user, const Envelope *envelope) {
     if (strcmp(envelope->type, "QUEUE_JOIN") == 0) {
-        handleJoin(app, conn, envelope, user);
+        handleQueueJoin(app, conn, envelope, user);
         return OK;
     }
     if (strcmp(envelope->type, "QUEUE_LEAVE") == 0) {
         /* Giữ QUEUE_LEAVE lặp lại được, kể cả khi lượt đã rời hàng. */
-        queueUserGone(app, user);
+        queueLeave(app, user);
         appReplyStatus(app, conn, envelope->id, OK);
         return OK;
     }

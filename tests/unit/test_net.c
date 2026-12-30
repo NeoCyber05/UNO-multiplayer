@@ -110,7 +110,7 @@ static void testPartialWriteAndFlush(void) {
     FrameReader reader;
     frameReaderReset(&reader);
     TestReceiver receiver = {0};
-    assert(frameFeed(&reader, receiveBuffer, totalReceived, onFrameReceived, &receiver) == OK);
+    assert(frameAssemble(&reader, receiveBuffer, totalReceived, onFrameReceived, &receiver) == OK);
     assert(receiver.count == 1);
     assert(receiver.lastId == 42);
     assert(strcmp(receiver.lastType, "PLAY") == 0);
@@ -348,7 +348,7 @@ static void testRejectConnectionSendsServerFull(void) {
     FrameReader reader;
     frameReaderReset(&reader);
     RejectFrame frame = {0};
-    assert(frameFeed(&reader, receiveBuffer, totalReceived, onRejectFrame, &frame) == OK);
+    assert(frameAssemble(&reader, receiveBuffer, totalReceived, onRejectFrame, &frame) == OK);
     assert(reader.used == 0);
     assert(frame.count == 1);
     assert(frame.id == 0);

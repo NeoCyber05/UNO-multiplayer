@@ -1,4 +1,20 @@
-#include "accounts_internal.h"
+/*
+ * Bảng phiên đăng nhập: cho biết kết nối nào đang thuộc tài khoản nào.
+ *
+ * Một ô trong bảng có ba trạng thái:
+ *   Trống         inUse = false
+ *   Đang kết nối  inUse = true, connected = true
+ *   Đã ngắt       inUse = true, connected = false, vẫn giữ token để RESUME
+ *
+ *   Trống -> sessionsCreate -> Đang kết nối -> sessionsDisconnect -> Đã ngắt
+ *   Đã ngắt -> handleResume (accounts.c) -> Đang kết nối
+ *   sessionsLogout xóa ô về Trống
+ *
+ * Bảng chỉ nằm trong RAM, nên khởi động lại server thì mọi người phải đăng nhập lại.
+ * Bảng nhỏ nên các hàm đều duyệt tuần tự.
+ */
+
+#include "accounts.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,21 +30,21 @@ void sessionsCleanup(App *app) {
     app->sessions = NULL;
 }
 
-static SessionEntry *entryForBind(Sessions *sessions, UserId userId) {
-    SessionEntry *freeEntry = NULL;
-    for (size_t index = 0; index < MAX_SESSIONS; index++) {
-        SessionEntry *entry = &sessions->entries[index];
-        if (entry->inUse && entry->userId == userId) return entry;
-        if (!entry->inUse && !freeEntry) freeEntry = entry;
-    }
-    return freeEntry;
-}
-
-Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token) {
+Status sessionsCreate(App *app, ConnId connId, UserId userId, const char *token) {
     if (!app || !app->sessions || !token) return BAD_REQUEST;
-    SessionEntry *entry = entryForBind(app->sessions, userId);
+    /* Ưu tiên ô cũ của tài khoản để mỗi người chỉ có một phiên, sau đó mới tới ô trống đầu tiên. */
+    SessionEntry *entry = NULL;
+    for (size_t index = 0; index < MAX_SESSIONS; index++) {
+        SessionEntry *candidate = &app->sessions->entries[index];
+        if (candidate->inUse && candidate->userId == userId) {
+            entry = candidate;
+            break;
+        }
+        if (!candidate->inUse && !entry) entry = candidate;
+    }
     if (!entry) return BUSY;
 
+    /* Ghi đè cả token, nên token của lần đăng nhập trước hết hiệu lực. */
     entry->inUse = true;
     entry->userId = userId;
     strncpy(entry->token, token, sizeof(entry->token) - 1);
@@ -37,14 +53,16 @@ Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token) {
     return OK;
 }
 
+/* So cả generation vì slot được dùng lại: kết nối mới không được nhận phiên của kết nối cũ. */
 static bool sessionUsesConn(const SessionEntry *entry, ConnId conn) {
     return entry->inUse && entry->connId.slot == conn.slot &&
            entry->connId.generation == conn.generation;
 }
 
-Status sessionsUser(App *app, ConnId connId, UserId *outUserId) {
+Status sessionsFindUser(App *app, ConnId connId, UserId *outUserId) {
     if (!app || !app->sessions || !outUserId) return BAD_REQUEST;
-    if (!appLiveSlot(app, connId)) return UNAUTHENTICATED;
+    /* Kết nối đã đóng thì không còn được coi là đăng nhập. */
+    if (!appFindLiveSlot(app, connId)) return UNAUTHENTICATED;
 
     Sessions *sessions = app->sessions;
     for (size_t index = 0; index < MAX_SESSIONS; index++) {
@@ -71,36 +89,6 @@ Status sessionsFindConn(App *app, UserId userId, ConnId *outConn) {
     return NOT_FOUND;
 }
 
-enum { TOKEN_HEX_LENGTH = SESSION_TOKEN_SIZE - 1 };
-
-static SessionEntry *findLiveToken(Sessions *sessions, const char *token) {
-    if (!token || strlen(token) != TOKEN_HEX_LENGTH) return NULL;
-    for (size_t index = 0; index < MAX_SESSIONS; index++) {
-        SessionEntry *entry = &sessions->entries[index];
-        if (entry->inUse && strcmp(entry->token, token) == 0) return entry;
-    }
-    return NULL;
-}
-
-bool sessionsTokenUser(App *app, const char *token, UserId *outUserId) {
-    if (!app || !app->sessions) return false;
-    const SessionEntry *entry = findLiveToken(app->sessions, token);
-    if (!entry) return false;
-    *outUserId = entry->userId;
-    return true;
-}
-
-Status sessionsResume(App *app, ConnId connId, const char *token) {
-    if (!app || !app->sessions || !token) return BAD_REQUEST;
-    if (!appLiveSlot(app, connId)) return UNAUTHENTICATED;
-
-    SessionEntry *entry = findLiveToken(app->sessions, token);
-    if (!entry) return UNAUTHENTICATED;
-    entry->connId = connId;
-    entry->connected = true;
-    return OK;
-}
-
 void sessionsDisconnect(App *app, ConnId connId) {
     if (!app || !app->sessions) return;
 
@@ -108,6 +96,7 @@ void sessionsDisconnect(App *app, ConnId connId) {
     for (size_t index = 0; index < MAX_SESSIONS; index++) {
         SessionEntry *entry = &sessions->entries[index];
         if (sessionUsesConn(entry, connId)) {
+            /* Không xóa token để người chơi còn quay lại được. */
             entry->connected = false;
         }
     }
@@ -120,6 +109,7 @@ void sessionsLogout(App *app, ConnId connId) {
     for (size_t index = 0; index < MAX_SESSIONS; index++) {
         SessionEntry *entry = &sessions->entries[index];
         if (sessionUsesConn(entry, connId)) {
+            /* Xóa cả ô nên token cũ không RESUME được nữa. */
             memset(entry, 0, sizeof(*entry));
         }
     }

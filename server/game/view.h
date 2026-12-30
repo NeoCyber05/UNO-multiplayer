@@ -38,8 +38,8 @@ Status viewBuild(const Game *game, Seat viewer, GameView *view);
 /**
  * @brief Tạo payload GAME_STATE.
  *
- * Bên gọi giải phóng JSON khi thành công. Không tạo được JSON trả BUSY.
+ * @return JSON mới, bên gọi giải phóng bằng json_object_put.
  */
-Status viewJson(const GameView *view, json_object **out);
+json_object *viewJson(const GameView *view);
 
 #endif

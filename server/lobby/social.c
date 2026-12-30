@@ -45,19 +45,15 @@ static bool parseUserIdValue(json_object *value, UserId *outUserId) {
     return false;
 }
 
-static void replyBuilt(App *app, ConnId conn, int32_t id, Status status, json_object *payload) {
-    if (status != OK) {
-        appReplyStatus(app, conn, id, status);
-        return;
-    }
-    appReplyOk(app, conn, id, payload);
-    json_object_put(payload);
-}
-
 static void handleFriendList(App *app, ConnId conn, const Envelope *envelope, UserId me) {
     json_object *state = NULL;
     Status status = socialFriendStateJson(app, me, &state);
-    replyBuilt(app, conn, envelope->id, status, state);
+    if (status != OK) {
+        appReplyStatus(app, conn, envelope->id, status);
+        return;
+    }
+    appReplyOk(app, conn, envelope->id, state);
+    json_object_put(state);
 }
 
 static void handleFriendRequest(App *app, ConnId conn, const Envelope *envelope, UserId me) {
@@ -171,7 +167,7 @@ static void handleProfileUpdate(App *app, ConnId conn, const Envelope *envelope,
 
     /* Danh tính đã lưu phải đến phòng và bạn bè dù đọc lại hồ sơ để trả lời bị lỗi. */
     roomsUpdateIdentity(app, me, name, avatar);
-    socialPresence(app, me);
+    socialBroadcastPresence(app, me);
 
     json_object *profile = NULL;
     status = socialProfileJson(app, me, &profile);
@@ -179,7 +175,7 @@ static void handleProfileUpdate(App *app, ConnId conn, const Envelope *envelope,
         appReplyStatus(app, conn, envelope->id, status);
         return;
     }
-    (void)appPush(app, me, "PROFILE_STATE", profile);
+    (void)appPushToUser(app, me, "PROFILE_STATE", profile);
     replyProfile(app, conn, envelope->id, profile);
 }
 

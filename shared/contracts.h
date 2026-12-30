@@ -82,7 +82,8 @@ typedef enum {
     BADGE_UNO_MASTER = 1u << 4, /* unoCalls >= 300 */
     BADGE_TEAM       = 1u << 5, /* teamWins >= 50 */
     BADGE_MATCHES    = 1u << 6, /* matches >= 500 */
-    BADGE_DIAMOND    = 1u << 7  /* peakElo >= 1800 */
+    BADGE_DIAMOND    = 1u << 7, /* peakElo >= 1800 */
+    BADGE_FRIEND     = 1u << 8  /* kết bạn lần đầu, mở trong storeFriendReply */
 } BadgeBit;
 
 typedef struct {

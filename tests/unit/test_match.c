@@ -69,7 +69,7 @@ static void checkDrawDeadline(Matches *matches, const RoomStart *room, Capture *
         Game game;
         assert(gameInit(&game, CLASSIC, room->players, gameRandom(&trialState)) == OK);
         Card drawn = game.deck.cards[game.deck.count - 1];
-        if (!gamePlayable(&game, 0, &drawn)) continue;
+        if (!gameCanPlayCard(&game, 0, &drawn)) continue;
         matchesSetSeed(matches, trial);
         found = true;
         break;
@@ -82,15 +82,15 @@ static void checkDrawDeadline(Matches *matches, const RoomStart *room, Capture *
     assert(send(matches, 1, "DRAW", (const MatchId *)&matchId, 1, startedAt + 500) == OK);
     assert(json_object_get_boolean(field(messages->views[1], "canPass")));
     assert(number(messages->views[1], "deadline") == (int)deadline);
-    assert(matchesConnected(matches, 2, false, startedAt + 600) == OK);
-    matchesTick(matches, deadline - 1);
+    assert(matchesSetConnected(matches, 2, false, startedAt + 600) == OK);
+    matchesCheckTimers(matches, deadline - 1);
     assert(number(messages->views[1], "turnNo") == 1);
-    matchesTick(matches, deadline);
+    matchesCheckTimers(matches, deadline);
     assert(number(messages->views[1], "turnNo") == 2);
     assert(number(json_object_array_get_idx(field(messages->views[1], "players"), 0),
                   "cardCount") == 8);
     for (UserId userId = 1; userId <= 4; userId++) {
-        if (userId != 2) assert(matchesConnected(matches, userId, false, deadline + 1) == OK);
+        if (userId != 2) assert(matchesSetConnected(matches, userId, false, deadline + 1) == OK);
     }
 }
 
@@ -106,10 +106,10 @@ static void checkDraftAndResult(Matches *matches, RoomStart room, Capture *messa
     MatchId matchId;
     uint64_t nowMs = 800000;
     assert(matchesStart(matches, &room, nowMs, &matchId) == OK);
-    matchesTick(matches, nowMs + 999);
+    matchesCheckTimers(matches, nowMs + 999);
     assert(number(messages->views[2], "draftTurn") == 0);
     nowMs += 1000;
-    matchesTick(matches, nowMs);
+    matchesCheckTimers(matches, nowMs);
     assert(number(messages->views[2], "draftTurn") == 1);
 
     json_object *spoof = json_object_new_object();
@@ -167,7 +167,7 @@ static void checkDraftAndResult(Matches *matches, RoomStart room, Capture *messa
             assert(sendPayload(matches, 2, type, (const MatchId *)&matchId, payload, nowMs) == OK);
         }
         nowMs += 2500;
-        matchesTick(matches, nowMs);
+        matchesCheckTimers(matches, nowMs);
     }
     assert(messages->results == 1 && messages->finished == finishedBefore + 1);
     assert(!matchesContains(matches, 2));
@@ -271,7 +271,7 @@ static void testRankedFinishAppliesElo(Matches *matches, Store *store, RoomStart
                             nowMs);
         }
         nowMs += 3000;
-        matchesTick(matches, nowMs);
+        matchesCheckTimers(matches, nowMs);
     }
     assert(messages->results > resultsBefore && messages->finished == finishedBefore + 1);
 
@@ -329,10 +329,10 @@ static void testBotDelayByLevel(Matches *matches, RoomStart room, Capture *messa
         bool followUp = turnNo == lastBotTurn;
         uint64_t waitMs = followUp ? 1000 : DELAYS[turn - 1];
         int revision = number(messages->views[1], "revision");
-        matchesTick(matches, nowMs + waitMs - 1);
+        matchesCheckTimers(matches, nowMs + waitMs - 1);
         assert(number(messages->views[1], "revision") == revision);
         nowMs += waitMs;
-        matchesTick(matches, nowMs);
+        matchesCheckTimers(matches, nowMs);
         assert(number(messages->views[1], "revision") > revision);
         lastBotTurn = turnNo;
         seen[turn - 1] = true;
@@ -365,7 +365,7 @@ static void testLastPlayerWins(Matches *matches, Store *store, RoomStart room, C
         leaveSeat(matches, &room, 2, (const MatchId *)&matchId, nowMs);
         assert(messages->finished == finished);
         UserId last = room.players[0].userId;
-        if (!online) assert(matchesConnected(matches, last, false, nowMs) == OK);
+        if (!online) assert(matchesSetConnected(matches, last, false, nowMs) == OK);
         leaveSeat(matches, &room, 3, (const MatchId *)&matchId, nowMs);
         assert(messages->finished == finished + 1);
         assert(messages->results == results + online);
@@ -451,37 +451,37 @@ int main(void) {
     assert(number(messages.views[1], "turnNo") == 1);
     assert(!field(messages.views[1], "paused"));
     assert(sqlite3_exec(db, "PRAGMA query_only = OFF", NULL, NULL, NULL) == SQLITE_OK);
-    assert(matchesConnected(matches, 2, false, 1300) == OK);
+    assert(matchesSetConnected(matches, 2, false, 1300) == OK);
     assert(!field(messages.views[1], "paused"));
     assert(number(messages.views[1], "deadline") == 21000);
     /* Hết giờ đúng lúc DB lỗi: lượt chưa qua; tick kế tiếp làm lại ngay khi DB ghi được. */
     assert(sqlite3_exec(db, "PRAGMA query_only = ON", NULL, NULL, NULL) == SQLITE_OK);
-    matchesTick(matches, 21000);
+    matchesCheckTimers(matches, 21000);
     assert(number(messages.views[1], "turnNo") == 1);
     assert(sqlite3_exec(db, "PRAGMA query_only = OFF", NULL, NULL, NULL) == SQLITE_OK);
-    matchesTick(matches, 21050);
+    matchesCheckTimers(matches, 21050);
     assert(number(messages.views[1], "turnNo") == 2);
     assert(number(messages.views[1], "deadline") == 41050);
-    assert(matchesConnected(matches, 2, true, 21100) == OK);
+    assert(matchesSetConnected(matches, 2, true, 21100) == OK);
     assert(number(messages.views[2], "turn") == 1);
     /* Gửi lại cùng nước đi sau khi DB ghi được thì thành công. */
     assert(sqlite3_exec(db, "PRAGMA query_only = ON", NULL, NULL, NULL) == SQLITE_OK);
     assert(send(matches, 2, "DRAW", (const MatchId *)&matchId, 2, 21200) == STORAGE_ERROR);
     assert(sqlite3_exec(db, "PRAGMA query_only = OFF", NULL, NULL, NULL) == SQLITE_OK);
     assert(send(matches, 2, "DRAW", (const MatchId *)&matchId, 2, 21300) == OK);
-    assert(matchesConnected(matches, 1, true, 24100) == OK);
+    assert(matchesSetConnected(matches, 1, true, 24100) == OK);
     assert(number(messages.views[1], "viewerSeat") == 0);
-    assert(matchesConnected(matches, 1, false, 24101) == OK);
-    assert(matchesConnected(matches, 1, true, 621101) == OK);
+    assert(matchesSetConnected(matches, 1, false, 24101) == OK);
+    assert(matchesSetConnected(matches, 1, true, 621101) == OK);
     assert(number(messages.views[1], "turnNo") > 2);
     int turnNo = number(messages.views[1], "turnNo");
     assert(send(matches, 1, "UNO_PENALTY", (const MatchId *)&matchId, turnNo, 621102) ==
            BAD_REQUEST);
     assert(send(matches, 1, "MATCH_LEAVE", (const MatchId *)&matchId, turnNo, 621102) == OK);
     assert(!matchesContains(matches, 1));
-    assert(matchesConnected(matches, 1, true, 621103) == NOT_FOUND);
+    assert(matchesSetConnected(matches, 1, true, 621103) == NOT_FOUND);
     for (UserId userId = 2; userId <= 4; userId++) {
-        assert(matchesConnected(matches, userId, false, 621104) == OK);
+        assert(matchesSetConnected(matches, userId, false, 621104) == OK);
     }
     assert(!matchesContains(matches, 1));
     sqlite3_stmt *query = NULL;

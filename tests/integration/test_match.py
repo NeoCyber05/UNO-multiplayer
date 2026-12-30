@@ -1,4 +1,6 @@
+import os
 import socket
+import tempfile
 import time
 import unittest
 from tests.integration.helpers import (
@@ -135,6 +137,33 @@ class TestMatch(unittest.TestCase):
                     self.assertEqual(env["payload"]["matchId"], result["matchId"])
             finally:
                 close_all(clients)
+
+    def test_match_log_file_per_match(self):
+        with tempfile.TemporaryDirectory() as parent:
+            log_dir = os.path.join(parent, "matches")
+            with ServerProcess(extra_args=["--match-log", log_dir]) as server:
+                clients, _ = start_classic_match(server)
+                try:
+                    result = play_until_result(clients, timeout=60)
+                finally:
+                    close_all(clients)
+                clients, states = start_classic_match(server)
+                leaver = clients[0].request("MATCH_LEAVE", {"matchId": states[0]["matchId"]})
+                self.assertEqual(leaver["type"], "OK", leaver)
+                close_all(clients)
+                time.sleep(QUIET_WINDOW_S)
+            logs = {}
+            for name in os.listdir(log_dir):
+                with open(os.path.join(log_dir, name), encoding="utf-8") as log_file:
+                    logs[name] = log_file.read()
+        self.assertEqual(set(logs), {result["matchId"] + ".txt", states[0]["matchId"] + ".txt"})
+        finished = logs[result["matchId"] + ".txt"]
+        self.assertIn("--- Lượt 1: ", finished)
+        self.assertRegex(finished, r"\n\d\d:\d\d:\d\d .+ hết bài\n")
+        self.assertEqual(finished.count(": THẮNG, còn 0 lá"), 1)
+        left = logs[states[0]["matchId"] + ".txt"]
+        self.assertEqual(left.count("rời trận, bị xử thua"), 1)
+        self.assertEqual(left.count("Trận bị huỷ"), 1)
 
     def test_spoof_and_fake_opcodes(self):
         with ServerProcess() as server:

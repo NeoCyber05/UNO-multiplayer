@@ -182,6 +182,24 @@ class TestRanking(unittest.TestCase):
             finally:
                 close_all([queued, roomed])
 
+    def test_player_who_left_is_never_matched(self):
+        with ServerProcess() as server:
+            clients = login_many(server, 6)
+            stays, logged_out, dropped, *late = clients
+            try:
+                for client in (stays, logged_out, dropped):
+                    self.assertEqual(client.request("QUEUE_JOIN", {"mode": "classic"})["type"], "OK")
+                self.assertEqual(logged_out.request("LOGOUT", {})["type"], "OK")
+                dropped.close()
+                recv_queue_state(stays, lambda state: state["active"] and state["waiting"] == 1)
+                for client in late:
+                    self.assertEqual(client.request("QUEUE_JOIN", {"mode": "classic"})["type"], "OK")
+                matched = [recv_queue_state(client, lambda state: not state["active"])
+                           for client in (stays, *late)]
+                self.assertEqual(len({state["matchId"] for state in matched}), 1)
+            finally:
+                close_all(clients)
+
     def test_disconnect_removes_party_entry(self):
         with ServerProcess() as server:
             leader, partner = login_many(server, 2)

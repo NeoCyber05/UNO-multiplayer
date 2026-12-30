@@ -7,7 +7,7 @@
  * @brief Chọn nước đi cho ghế bot.
  *
  * EASY bỏ lá điểm cao nhất, NORMAL chấm điểm theo chiến thuật, HARD chơi thử từng nước tới hết ván.
- * Bot chỉ nhận GameView của ghế mình nên không nhìn được bài của người khác.
+ * Bot chỉ nhận GameView của ghế mình nên không nhìn được bài của đối thủ.
  *
  * @param[in]     view        Trạng thái ván nhìn từ ghế bot.
  * @param[in]     level       Mức bot EASY, NORMAL hoặc HARD.
@@ -17,6 +17,6 @@
  *         NOT_YOUR_TURN nếu chưa đến lượt bot.
  *         INVALID_ACTION nếu không còn nước đi.
  */
-Status botChoose(const GameView *view, BotLevel level, uint64_t *randomState, Intent *out);
+Status botChooseMove(const GameView *view, BotLevel level, uint64_t *randomState, Intent *out);
 
 #endif

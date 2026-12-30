@@ -102,7 +102,7 @@ void sessionsCleanup(App *app);
  * @param[in]     token  Token 64 ký tự hex, được sao chép vào bảng.
  * @return OK, BAD_REQUEST nếu đối số sai, BUSY nếu mọi phiên đều đang kết nối.
  */
-Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token);
+Status sessionsCreate(App *app, ConnId connId, UserId userId, const char *token);
 
 /**
  * @brief Lấy tài khoản đang đăng nhập trên kết nối.
@@ -111,7 +111,7 @@ Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token);
  * @param[out] outUserId Tài khoản, chỉ ghi khi trả OK.
  * @return OK, hoặc UNAUTHENTICATED nếu slot đã đóng, đã tái sử dụng hay chưa gắn phiên.
  */
-Status sessionsUser(App *app, ConnId connId, UserId *outUserId);
+Status sessionsFindUser(App *app, ConnId connId, UserId *outUserId);
 
 /**
  * @brief Tìm kết nối đang mở của một tài khoản.
@@ -121,15 +121,6 @@ Status sessionsUser(App *app, ConnId connId, UserId *outUserId);
  * @return OK, hoặc NOT_FOUND khi tài khoản không có phiên đang kết nối.
  */
 Status sessionsFindConn(App *app, UserId userId, ConnId *outConn);
-
-/**
- * @brief Chuyển phiên có token sang socket mới (RESUME sau khi rớt mạng).
- * @param[in,out] app    Máy chủ.
- * @param[in]     connId Kết nối mới.
- * @param[in]     token  Token nhận từ LOGIN.
- * @return OK, hoặc UNAUTHENTICATED nếu token sai, hết hạn hay slot đã đóng.
- */
-Status sessionsResume(App *app, ConnId connId, const char *token);
 
 /**
  * @brief Đánh dấu phiên của kết nối là đã ngắt, vẫn giữ token để RESUME.

@@ -1,21 +1,17 @@
+/*
+ * Hàng chờ ghép trận: lưu ai đang chờ và chọn bốn người có ELO gần nhau.
+ *
+ *   queueAdd             thêm một lượt vào cuối hàng
+ *   queuePickPlayers     chọn bốn người, chia đội và xếp ghế
+ *   queueWidenEloRange   chờ càng lâu thì chấp nhận chênh lệch ELO càng lớn
+ *   queueRemove          rút một lượt khỏi hàng
+ *
+ * Mỗi chế độ chơi có một hàng riêng. Một lượt là một người chơi đơn, hoặc cả party hai người.
+ * File này chỉ xử lý dữ liệu. Phần nhận lệnh và gửi tin cho client nằm ở queue_runtime.c.
+ */
 #include "queue_internal.h"
 #include <stdlib.h>
 #include <string.h>
-
-enum { TEAM_COUNT = 2, TEAM_SIZE = 2 };
-
-/* 2v2 xếp đồng đội xen kẽ, còn side giữ họ ngồi cạnh nhau. */
-static const Seat TWO_V_TWO_TEAMS[TEAM_COUNT][TEAM_SIZE] = {{0, 2}, {1, 3}};
-static const Seat SIDE_TEAMS[TEAM_COUNT][TEAM_SIZE] = {{0, 1}, {2, 3}};
-
-typedef struct {
-    UserId user;
-    int elo;
-} QueueSeat;
-
-static bool validMode(Mode mode) {
-    return (unsigned)mode < QUEUE_MODE_COUNT;
-}
 
 static bool isTeamMode(Mode mode) {
     return mode == TWO_V_TWO || mode == SIDE;
@@ -49,24 +45,18 @@ bool queueContains(const Queue *queue, UserId user) {
     return false;
 }
 
-static Status validateEntry(Mode mode, const QueueEntry *entry) {
+Status queueAdd(Queue *queue, Mode mode, const QueueEntry *entry) {
+    if (!queue || !entry || (unsigned)mode >= QUEUE_MODE_COUNT) return BAD_REQUEST;
     if (entry->count < 1 || entry->count > QUEUE_ENTRY_MAX_USERS) return BAD_REQUEST;
+    bool isParty = entry->count == 2;
+    if (isParty && entry->users[0] == entry->users[1]) return BAD_REQUEST;
+    /* Party phải được chơi cùng đội, nên không vào được chế độ chơi đơn. */
+    if (isParty && !isTeamMode(mode)) return INVALID_ACTION;
     for (size_t index = 0; index < entry->count; index++) {
         if (entry->users[index] == 0) return BAD_REQUEST;
-    }
-    if (entry->count == TEAM_SIZE && entry->users[0] == entry->users[1]) return BAD_REQUEST;
-    /* Party cần cùng đội, vì vậy không ghép vào mode chơi đơn. */
-    if (entry->count == TEAM_SIZE && !isTeamMode(mode)) return INVALID_ACTION;
-    return OK;
-}
-
-Status queueAdd(Queue *queue, Mode mode, const QueueEntry *entry) {
-    if (!queue || !entry || !validMode(mode)) return BAD_REQUEST;
-    Status status = validateEntry(mode, entry);
-    if (status != OK) return status;
-    for (size_t index = 0; index < entry->count; index++) {
         if (queueContains(queue, entry->users[index])) return BUSY;
     }
+
     ModeQueue *modeQueue = &queue->modes[mode];
     if (modeQueue->count >= QUEUE_MAX_ENTRIES) return SERVER_FULL;
     QueueEntry *added = &modeQueue->entries[modeQueue->count++];
@@ -74,15 +64,6 @@ Status queueAdd(Queue *queue, Mode mode, const QueueEntry *entry) {
     added->range = QUEUE_RANGE_START;
     modeQueue->revision++;
     return OK;
-}
-
-/* Dồn mảng để các lượt còn lại giữ nguyên thứ tự đến. */
-static void eraseAt(ModeQueue *modeQueue, size_t index) {
-    size_t tail = modeQueue->count - index - 1;
-    memmove(&modeQueue->entries[index], &modeQueue->entries[index + 1],
-            tail * sizeof modeQueue->entries[0]);
-    modeQueue->count--;
-    modeQueue->revision++;
 }
 
 bool queueRemove(Queue *queue, UserId user, Mode *outMode, QueueEntry *removed) {
@@ -93,70 +74,30 @@ bool queueRemove(Queue *queue, UserId user, Mode *outMode, QueueEntry *removed) 
             if (!queueEntryHas(&modeQueue->entries[index], user)) continue;
             if (outMode) *outMode = (Mode)mode;
             if (removed) *removed = modeQueue->entries[index];
-            eraseAt(modeQueue, index);
+            /* Dồn mảng để các lượt còn lại giữ nguyên thứ tự đến. */
+            size_t tail = modeQueue->count - index - 1;
+            memmove(&modeQueue->entries[index], &modeQueue->entries[index + 1],
+                    tail * sizeof modeQueue->entries[0]);
+            modeQueue->count--;
+            modeQueue->revision++;
             return true;
         }
     }
     return false;
 }
 
-static void swapSeats(QueueSeat seats[], Seat first, Seat second) {
-    QueueSeat held = seats[first];
-    seats[first] = seats[second];
-    seats[second] = held;
-}
-
-static int teamGap(const QueueSeat seats[], const Seat (*teams)[TEAM_SIZE]) {
-    return abs(seats[teams[0][0]].elo + seats[teams[0][1]].elo -
-               seats[teams[1][0]].elo - seats[teams[1][1]].elo);
-}
-
-/* Người ở ghế đầu có ba lựa chọn đồng đội, giữ cách chia có hai đội gần ELO nhất. */
-static void balanceTeams(QueueSeat seats[], const Seat (*teams)[TEAM_SIZE]) {
-    Seat partner = teams[0][1];
-    Seat best = partner;
-    int bestGap = teamGap(seats, teams);
-    for (size_t member = 0; member < TEAM_SIZE; member++) {
-        Seat other = teams[1][member];
-        swapSeats(seats, partner, other);
-        int gap = teamGap(seats, teams);
-        swapSeats(seats, partner, other);
-        if (gap < bestGap) {
-            bestGap = gap;
-            best = other;
-        }
-    }
-    swapSeats(seats, partner, best);
-}
-
-/* Các lượt đã chọn luôn cùng cỡ: bốn người đơn hoặc hai party. */
-static void placeSeats(const ModeQueue *modeQueue, Mode mode, const size_t picked[],
-                       size_t pickedCount, UserId outSeats[QUEUE_MATCH_SEATS]) {
-    QueueSeat seats[QUEUE_MATCH_SEATS] = {{0, 0}};
-    const Seat (*teams)[TEAM_SIZE] = mode == SIDE ? SIDE_TEAMS : TWO_V_TWO_TEAMS;
-    for (size_t pick = 0; pick < pickedCount; pick++) {
-        const QueueEntry *entry = &modeQueue->entries[picked[pick]];
-        for (size_t member = 0; member < entry->count; member++) {
-            size_t seat = entry->count == TEAM_SIZE ? teams[pick][member] : pick;
-            seats[seat] = (QueueSeat){entry->users[member], entry->elo};
-        }
-    }
-    if (isTeamMode(mode) && pickedCount == QUEUE_MATCH_SEATS) balanceTeams(seats, teams);
-    for (size_t seat = 0; seat < QUEUE_MATCH_SEATS; seat++) outSeats[seat] = seats[seat].user;
-}
-
-int queueRange(uint64_t waitedMs) {
-    if (waitedMs >= QUEUE_ANYONE_MS) return QUEUE_RANGE_ANY;
-    return QUEUE_RANGE_START + (int)(waitedMs / QUEUE_RANGE_STEP_MS) * QUEUE_RANGE_STEP;
-}
-
-bool queueWiden(Queue *queue, Mode mode, uint64_t nowMs, bool outChanged[QUEUE_MAX_ENTRIES]) {
-    if (!queue || !validMode(mode) || !outChanged) return false;
+bool queueWidenEloRange(Queue *queue, Mode mode, uint64_t nowMs,
+                        bool outChanged[QUEUE_MAX_ENTRIES]) {
     ModeQueue *modeQueue = &queue->modes[mode];
     bool widened = false;
     for (size_t index = 0; index < modeQueue->count; index++) {
         QueueEntry *entry = &modeQueue->entries[index];
-        int range = queueRange(nowMs > entry->joinedMs ? nowMs - entry->joinedMs : 0);
+        uint64_t waitedMs = nowMs > entry->joinedMs ? nowMs - entry->joinedMs : 0;
+        /* Bắt đầu ở 100 điểm, mỗi 5 giây nới thêm 50. Chờ đủ 30 giây thì ghép với mọi mức ELO. */
+        int range = QUEUE_RANGE_ANY;
+        if (waitedMs < QUEUE_ANYONE_MS) {
+            range = QUEUE_RANGE_START + (int)(waitedMs / QUEUE_RANGE_STEP_MS) * QUEUE_RANGE_STEP;
+        }
         outChanged[index] = range > entry->range;
         if (!outChanged[index]) continue;
         entry->range = range;
@@ -166,57 +107,65 @@ bool queueWiden(Queue *queue, Mode mode, uint64_t nowMs, bool outChanged[QUEUE_M
     return widened;
 }
 
-/* Tìm lượt cùng cỡ, chưa được chọn và gần ELO của gốc nhất. Khi bằng nhau, lượt đến trước
- * được giữ. Trả modeQueue->count nếu không còn lượt nào phù hợp. */
-static size_t findClosest(const ModeQueue *modeQueue, size_t anchorIndex, const bool taken[]) {
-    const QueueEntry *anchor = &modeQueue->entries[anchorIndex];
-    size_t closest = modeQueue->count;
-    int closestGap = 0;
-    for (size_t index = anchorIndex + 1; index < modeQueue->count; index++) {
-        const QueueEntry *entry = &modeQueue->entries[index];
-        int gap = abs(entry->elo - anchor->elo);
-        if (taken[index] || entry->count != anchor->count || gap > anchor->range) continue;
-        if (closest == modeQueue->count || gap < closestGap) {
-            closest = index;
-            closestGap = gap;
-        }
-    }
-    return closest;
-}
-
-bool queuePick(const Queue *queue, Mode mode, UserId outSeats[QUEUE_MATCH_SEATS],
-               size_t outIndexes[QUEUE_MATCH_SEATS], size_t *outEntryCount) {
-    if (!queue || !validMode(mode) || !outSeats || !outIndexes || !outEntryCount) return false;
+bool queuePickPlayers(const Queue *queue, Mode mode, UserId outSeats[QUEUE_MATCH_SEATS]) {
     const ModeQueue *modeQueue = &queue->modes[mode];
-    *outEntryCount = 0;
+    /* Ưu tiên người chờ lâu nhất. Nếu quanh họ chưa đủ người thì thử người chờ lâu thứ hai... */
     for (size_t oldest = 0; oldest < modeQueue->count; oldest++) {
-        size_t needed = QUEUE_MATCH_SEATS / modeQueue->entries[oldest].count;
+        const QueueEntry *anchor = &modeQueue->entries[oldest];
+        const QueueEntry *picked[QUEUE_MATCH_SEATS] = {anchor};
         bool taken[QUEUE_MAX_ENTRIES] = {false};
-        size_t count = 0;
-        for (size_t next = oldest; next < modeQueue->count;
-             next = findClosest(modeQueue, oldest, taken)) {
-            taken[next] = true;
-            outIndexes[count++] = next;
-            if (count < needed) continue;
-            *outEntryCount = count;
-            placeSeats(modeQueue, mode, outIndexes, count, outSeats);
-            return true;
+        size_t pickedCount = 1;
+        size_t needed = QUEUE_MATCH_SEATS / anchor->count; /* Bốn người đơn hoặc hai party. */
+
+        /* Bước 1. Mỗi lần lấy thêm một lượt có ELO gần anchor nhất, đến khi đủ. Người đơn chỉ
+         * ghép với người đơn, party chỉ ghép với party. */
+        while (pickedCount < needed) {
+            size_t closest = modeQueue->count;
+            int closestGap = 0;
+            for (size_t index = oldest + 1; index < modeQueue->count; index++) {
+                const QueueEntry *entry = &modeQueue->entries[index];
+                int gap = abs(entry->elo - anchor->elo);
+                if (taken[index] || entry->count != anchor->count || gap > anchor->range) continue;
+                /* Khi chênh lệch bằng nhau thì người vào hàng trước được chọn. */
+                if (closest == modeQueue->count || gap < closestGap) {
+                    closest = index;
+                    closestGap = gap;
+                }
+            }
+            if (closest == modeQueue->count) break; /* Không còn ai phù hợp. */
+            taken[closest] = true;
+            picked[pickedCount++] = &modeQueue->entries[closest];
         }
+        if (pickedCount < needed) continue;
+
+        /* Bước 2. Chia đội cho bốn người đơn: xếp ELO từ cao xuống thấp, rồi cho người mạnh nhất
+         * đi với người yếu nhất. Đây là cách chia có tổng ELO hai đội gần nhau nhất. */
+        if (isTeamMode(mode) && needed == QUEUE_MATCH_SEATS) {
+            for (size_t i = 0; i < needed; i++) {
+                for (size_t j = i + 1; j < needed; j++) {
+                    if (picked[j]->elo <= picked[i]->elo) continue;
+                    const QueueEntry *held = picked[i];
+                    picked[i] = picked[j];
+                    picked[j] = held;
+                }
+            }
+            const QueueEntry *weakest = picked[3];
+            picked[3] = picked[2];
+            picked[2] = picked[1];
+            picked[1] = weakest;
+        }
+
+        /* Bước 3. Xếp ghế. Ở chế độ đội, hai người đầu là đội một, hai người sau là đội hai.
+         * 2 vs 2 cho đồng đội ngồi đối diện, Side to Side cho đồng đội ngồi cạnh nhau. */
+        static const Seat TWO_V_TWO_SEATS[QUEUE_MATCH_SEATS] = {0, 2, 1, 3};
+        size_t player = 0;
+        for (size_t pick = 0; pick < needed; pick++) {
+            for (size_t member = 0; member < picked[pick]->count; member++, player++) {
+                size_t seat = mode == TWO_V_TWO ? TWO_V_TWO_SEATS[player] : player;
+                outSeats[seat] = picked[pick]->users[member];
+            }
+        }
+        return true;
     }
     return false;
-}
-
-void queueTake(Queue *queue, Mode mode, const size_t indexes[], size_t count) {
-    if (!queue || !validMode(mode) || !indexes) return;
-    ModeQueue *modeQueue = &queue->modes[mode];
-    bool drop[QUEUE_MAX_ENTRIES] = {false};
-    for (size_t index = 0; index < count; index++) {
-        if (indexes[index] < modeQueue->count) drop[indexes[index]] = true;
-    }
-    size_t kept = 0;
-    for (size_t index = 0; index < modeQueue->count; index++) {
-        if (!drop[index]) modeQueue->entries[kept++] = modeQueue->entries[index];
-    }
-    if (kept != modeQueue->count) modeQueue->revision++;
-    modeQueue->count = kept;
 }

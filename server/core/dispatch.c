@@ -1,7 +1,7 @@
 /*
  * Nhận từng lệnh của client và chuyển tới module xử lý.
  *
- *   app_loop.c đọc đủ một frame -> appOnFrame -> tra bảng COMMANDS -> kiểm tra đăng nhập
+ *   app_loop.c đọc đủ một frame -> appHandleCommand -> tra bảng COMMANDS -> kiểm tra đăng nhập
  *     -> accounts / rooms / queue / social / matches
  *
  * Thêm lệnh mới: thêm một dòng vào COMMANDS, rồi xử lý lệnh đó trong module tương ứng.
@@ -9,6 +9,7 @@
 
 #include "server/app.h"
 #include "server/auth/accounts.h"
+#include "server/core/log.h"
 #include "server/core/util.h"
 #include "server/game/match.h"
 #include "server/lobby/queue.h"
@@ -58,7 +59,7 @@ static Status handleMatchLeave(App *app, ConnId conn, UserId user, const Envelop
     }
     appReplyOk(app, conn, envelope->id, payload);
     json_object_put(payload);
-    socialPresence(app, user);
+    socialBroadcastPresence(app, user);
     return OK;
 }
 
@@ -105,23 +106,23 @@ static const Command COMMANDS[] = {
     {"CHAT", true, handleMatch},
 };
 
-static const Command *findCommand(const char *type) {
-    for (size_t i = 0; i < sizeof COMMANDS / sizeof COMMANDS[0]; i++) {
-        if (strcmp(type, COMMANDS[i].type) == 0) return &COMMANDS[i];
-    }
-    return NULL;
-}
-
-Status appOnFrame(const Envelope *envelope, void *context) {
+Status appHandleCommand(const Envelope *envelope, void *context) {
     const AppFrameContext *frame = context;
     App *app = frame->app;
     ConnId conn = frame->conn;
     /* Lệnh trước trong cùng lần đọc có thể đã đóng hoặc cấp lại ô này. */
-    AppConnSlot *slot = appLiveSlot(app, conn);
+    AppConnSlot *slot = appFindLiveSlot(app, conn);
     if (!slot) return BAD_REQUEST;
     slot->lastFrameMs = appNowMs();
 
-    const Command *command = findCommand(envelope->type);
+    /* Tra tên lệnh trong bảng COMMANDS. */
+    const Command *command = NULL;
+    for (size_t i = 0; i < sizeof COMMANDS / sizeof COMMANDS[0]; i++) {
+        if (strcmp(envelope->type, COMMANDS[i].type) == 0) {
+            command = &COMMANDS[i];
+            break;
+        }
+    }
     if (!command) {
         /* Không in nguyên chuỗi lạ do client gửi ra terminal. Client vẫn có thể gửi lệnh tiếp. */
         logLine("RECV", "#%u (lệnh lạ) id=%d", conn.slot, (int)envelope->id);
@@ -135,7 +136,7 @@ Status appOnFrame(const Envelope *envelope, void *context) {
 
     /* Kiểm tra đăng nhập một lần tại đây, nên các module phía sau nhận sẵn UserId hợp lệ. */
     UserId user = 0;
-    if (command->needsLogin && sessionsUser(app, conn, &user) != OK) {
+    if (command->needsLogin && sessionsFindUser(app, conn, &user) != OK) {
         appReplyStatus(app, conn, envelope->id, UNAUTHENTICATED);
         return OK;
     }

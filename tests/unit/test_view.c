@@ -44,8 +44,7 @@ static json_object *snapshot(const Game *game, Seat viewer) {
     view.durationMs = game->phase == PLAYING ? 5000 : 0;
     for (Seat seat = 0; seat < 4; seat++)
         view.players[seat].connected = !PLAYERS[seat].isBot;
-    json_object *wire;
-    assert(viewJson(&view, &wire) == OK);
+    json_object *wire = viewJson(&view);
     json_object *parsed = json_tokener_parse(json_object_to_json_string(wire));
     json_object_put(wire);
     assert(parsed);
@@ -89,7 +88,7 @@ int main(int argc, char **argv) {
             if (mode == DRAFT)
                 assert(gameDraftTimeout(&game, game.draft.turn, &events) == OK);
             else
-                assert(gameTimeout(&game, game.turnNo, &events) == OK);
+                assert(gameTurnTimeout(&game, game.turnNo, &events) == OK);
         }
         assert(game.turn == 2);
         for (Seat viewer = 0; viewer < 4; viewer++) {

@@ -43,6 +43,21 @@ Status storeLeaderboard(Store *store, LeaderboardEntry out[STORE_LEADERBOARD_MAX
     return OK;
 }
 
+Status storeBadgesUnlock(Store *store, UserId userId, uint32_t badges, const char *matchId) {
+    /* Mỗi bit thành tựu là một dòng trong bảng achievements. */
+    for (uint32_t bit = 1; bit && bit <= badges; bit <<= 1) {
+        if (!(badges & bit)) continue;
+        sqlite3_stmt *stmt = storePrepare(store,
+            "INSERT OR IGNORE INTO achievements (user_id, badge, unlocked_at, match_id) "
+            "VALUES (?, ?, strftime('%s', 'now'), ?);");
+        sqlite3_bind_int64(stmt, 1, (sqlite3_int64)userId);
+        sqlite3_bind_int64(stmt, 2, bit);
+        sqlite3_bind_text(stmt, 3, matchId, -1, SQLITE_STATIC);
+        if (storeStepAndFinalize(stmt) != SQLITE_DONE) return STORAGE_ERROR;
+    }
+    return OK;
+}
+
 Status storeFriendRequest(Store *store, UserId from, UserId to) {
     if (!store || from == to) return BAD_REQUEST;
 
@@ -73,6 +88,7 @@ Status storeFriendRequest(Store *store, UserId from, UserId to) {
 Status storeFriendReply(Store *store, UserId me, UserId requester, bool accept) {
     if (!store) return BAD_REQUEST;
 
+    if (storeBegin(store) != OK) return STORAGE_ERROR;
     /* Chỉ khớp lời mời đang chờ gửi đến me để người gửi không tự trả lời. */
     sqlite3_stmt *stmt = storePrepare(store, accept
         ? "UPDATE friends SET status = ?4 WHERE user_id = ?1 AND friend_id = ?2 AND status = ?3;"
@@ -81,8 +97,15 @@ Status storeFriendReply(Store *store, UserId me, UserId requester, bool accept) 
     sqlite3_bind_int64(stmt, 2, (sqlite3_int64)me);
     sqlite3_bind_int(stmt, 3, FRIEND_STATUS_PENDING);
     if (accept) sqlite3_bind_int(stmt, 4, FRIEND_STATUS_ACCEPTED);
-    if (storeStepAndFinalize(stmt) != SQLITE_DONE) return STORAGE_ERROR;
-    return sqlite3_changes(storeGetDb(store)) == 1 ? OK : NOT_FOUND;
+    if (storeStepAndFinalize(stmt) != SQLITE_DONE) return storeRollback(store, STORAGE_ERROR);
+    if (sqlite3_changes(storeGetDb(store)) != 1) return storeRollback(store, NOT_FOUND);
+    if (accept) {
+        /* Cả hai cùng mở thành tựu kết bạn. Ai đã có thì giữ nguyên, kể cả sau khi xoá bạn. */
+        Status status = storeBadgesUnlock(store, requester, BADGE_FRIEND, "");
+        if (status == OK) status = storeBadgesUnlock(store, me, BADGE_FRIEND, "");
+        if (status != OK) return storeRollback(store, status);
+    }
+    return storeCommit(store);
 }
 
 Status storeFriendRemove(Store *store, UserId me, UserId other) {

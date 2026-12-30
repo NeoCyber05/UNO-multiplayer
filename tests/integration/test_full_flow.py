@@ -65,7 +65,8 @@ class TestFullFlow(unittest.TestCase):
         self.assertIs(row["ranked"], True)
         self.assertIs(row["won"], winner)
         self.assertEqual(row["delta"], player["eloAfter"] - player["eloBefore"])
-        self.assertEqual(profile["badges"], ["first-win"] if winner else [])
+        # Every player befriended their partner before the match.
+        self.assertEqual(profile["badges"], (["first-win"] if winner else []) + ["first-friend"])
 
     def test_register_to_restart(self):
         with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tmp:

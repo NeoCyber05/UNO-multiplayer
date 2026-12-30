@@ -120,7 +120,7 @@ void handleSeatSwap(const RoomRequest *request) {
     }
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "userId", jsonUserId(request->user));
-    (void)appPush(app, target, "SEAT_SWAP_REQUEST", payload);
+    (void)appPushToUser(app, target, "SEAT_SWAP_REQUEST", payload);
     json_object_put(payload);
 }
 
@@ -145,7 +145,7 @@ void handleSeatSwapReply(const RoomRequest *request) {
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "userId", jsonUserId(request->user));
     json_object_object_add(payload, "accepted", json_object_new_boolean(accept));
-    (void)appPush(app, requester, "SEAT_SWAP_RESULT", payload);
+    (void)appPushToUser(app, requester, "SEAT_SWAP_RESULT", payload);
     json_object_put(payload);
     if (accept) roomsBroadcastState(app, roomsFindByUser(app->rooms, request->user));
 }

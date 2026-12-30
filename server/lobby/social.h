@@ -18,7 +18,7 @@ typedef enum { PRESENCE_OFFLINE, PRESENCE_IDLE, PRESENCE_ONLINE, PRESENCE_IN_MAT
  * @param[in] user Tài khoản cần xét.
  * @return Trạng thái hiện diện.
  */
-Presence socialPresenceOf(App *app, UserId user);
+Presence socialGetPresence(App *app, UserId user);
 
 /**
  * @brief Đổi Presence thành khóa chuỗi của giao thức.
@@ -39,7 +39,7 @@ bool socialParseTag(const char *tag, UserId *outUserId);
  * @brief Xử lý lệnh bạn bè, hồ sơ, xếp hạng và lobby.
  * @param[in] app      Máy chủ đang chạy.
  * @param[in] conn     Kết nối gửi lệnh.
- * @param[in] me       Tài khoản đã xác thực bởi appOnFrame.
+ * @param[in] me       Tài khoản đã xác thực bởi appHandleCommand.
  * @param[in] envelope Lệnh FRIEND_*, PROFILE_* hoặc LEADERBOARD_GET.
  * @return OK. Lỗi của lệnh được gửi cho client qua ERROR.
  */
@@ -53,13 +53,6 @@ Status socialHandle(App *app, ConnId conn, UserId me, const Envelope *envelope);
  * @param[in] app  Máy chủ đang chạy.
  * @param[in] user Tài khoản vừa thay đổi.
  */
-void socialPresence(App *app, UserId user);
-
-/**
- * @brief Đổi tập huy hiệu thành mảng khóa của giao thức.
- * @param[in] badges Các bit BadgeBit.
- * @return Mảng JSON mới, nơi gọi sở hữu, ví dụ ["first-win"].
- */
-json_object *socialBadgesJson(uint32_t badges);
+void socialBroadcastPresence(App *app, UserId user);
 
 #endif

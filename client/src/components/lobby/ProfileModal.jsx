@@ -15,6 +15,7 @@ import {
   IconShield,
   IconTrophy,
   IconUser,
+  IconUsers,
 } from '../Icons.jsx';
 import { RANKS, rankOf } from '../../data/ranks';
 import { BADGES } from '../../data/mockData';
@@ -118,6 +119,7 @@ const BADGE_ICONS = {
   cards: IconCards,
   megaphone: IconMegaphone,
   handshake: IconHandshake,
+  users: IconUsers,
   diamond: IconDiamond,
   crown: IconCrown,
   shield: IconShield,
@@ -156,7 +158,9 @@ function Medal({ icon, tier }) {
 function Badges({ stats, badges = [] }) {
   if (!stats) return <p className="muted">Chưa có dữ liệu thành tựu.</p>;
   const list = BADGES.map((badge) => ({
-    ...badge, progress: stats[badge.stat] ?? 0, got: badges.includes(badge.key),
+    ...badge,
+    got: badges.includes(badge.key),
+    progress: badges.includes(badge.key) ? badge.goal : stats[badge.stat] ?? 0,
   }));
   const done = list.filter((b) => b.got).length;
   return (

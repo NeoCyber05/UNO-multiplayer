@@ -24,7 +24,17 @@ static const char *readString(json_object *payload, const char *key, size_t maxL
     return length && length <= maxLength && strlen(value) == length ? value : NULL;
 }
 
-static bool readAction(const Envelope *request, Intent *intent) {
+bool matchReadCommand(const Envelope *request, Intent *intent) {
+    /* Danh tính lấy từ phiên đã xác thực, vì vậy không nhận ghế do client gửi. */
+    const char *matchId = readString(request->payload, "matchId", sizeof intent->matchId - 1);
+    if (!matchId || json_object_object_get_ex(request->payload, "actor", NULL) ||
+        json_object_object_get_ex(request->payload, "seat", NULL)) {
+        return false;
+    }
+    *intent = (Intent){0};
+    strcpy(intent->matchId, matchId);
+
+    /* Đọc loại lệnh, rồi đọc các trường riêng của loại đó. */
     static const char *const INTENT_TYPES[] = {"PLAY",       "DRAW",        "PASS", "SAY_UNO",
                                                "DRAFT_PICK", "MATCH_LEAVE", "CHAT"};
     int kind;
@@ -61,16 +71,4 @@ static bool readAction(const Envelope *request, Intent *intent) {
         }
     }
     return true;
-}
-
-bool matchReadIntent(const Envelope *request, Intent *intent) {
-    /* Danh tính lấy từ phiên đã xác thực, vì vậy không nhận ghế do client gửi. */
-    const char *matchId = readString(request->payload, "matchId", sizeof intent->matchId - 1);
-    if (!matchId || json_object_object_get_ex(request->payload, "actor", NULL) ||
-        json_object_object_get_ex(request->payload, "seat", NULL)) {
-        return false;
-    }
-    *intent = (Intent){0};
-    strcpy(intent->matchId, matchId);
-    return readAction(request, intent);
 }

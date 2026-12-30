@@ -5,7 +5,7 @@
 #include <json-c/json.h>
 #include <stddef.h>
 
-/* Các hàm nhỏ dùng chung cho mọi module của server: thời gian, số ngẫu nhiên, JSON và nhật ký. */
+/* Các hàm nhỏ dùng chung cho mọi module của server: thời gian, số ngẫu nhiên và JSON. */
 
 /**
  * @brief Lấy thời gian đơn điệu theo mili giây.
@@ -50,18 +50,5 @@ json_object *jsonUserId(UserId user);
  * @return Chuỗi mượn từ payload, hoặc NULL nếu trường vắng hay không phải chuỗi.
  */
 const char *jsonStringField(json_object *payload, const char *key);
-
-/** @brief Bật nhật ký hoạt động. Mặc định tắt. */
-void logEnable(void);
-
-/**
- * @brief In một dòng "giờ [nhãn] nội dung" ra stdout nếu nhật ký đang bật.
- *
- * Không truyền mật khẩu, token hay bài trên tay vào hàm này.
- *
- * @param[in] tag    Nhóm sự kiện, ví dụ "RECV".
- * @param[in] format Chuỗi định dạng như printf.
- */
-__attribute__((format(printf, 2, 3))) void logLine(const char *tag, const char *format, ...);
 
 #endif

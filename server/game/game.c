@@ -45,7 +45,7 @@ static void addCard(Pile *deck, Color color, Value value) {
     pushCard(deck, card);
 }
 
-static void dealOffers(Game *game) {
+static void dealDraftOffers(Game *game) {
     for (int i = 0; i < DRAFT_OFFER_COUNT; i++)
         game->draft.offers[i] = (Offer){.occupied = true, .card = popCard(&game->deck)};
 }
@@ -64,26 +64,6 @@ void gameBuildDeck(Pile *deck) {
         addCard(deck, WILD_COLOR, WILD);
         addCard(deck, WILD_COLOR, WILD_FOUR);
     }
-}
-
-static void dealOpeningCards(Game *game) {
-    gameBuildDeck(&game->deck);
-    gameShuffleDeck(game);
-    int openingHandSize = game->mode == DRAFT ? DRAFT_OPENING_HAND_SIZE : OPENING_HAND_SIZE;
-    for (int round = 0; round < openingHandSize; round++) {
-        for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
-            pushCard(&game->hands[seat], popCard(&game->deck));
-        }
-    }
-    if (game->mode == DRAFT) dealOffers(game);
-    /* Mở bàn bằng lá số để tránh kích hoạt hiệu ứng trước lượt đầu tiên. */
-    int openingIndex = 0;
-    while (game->deck.cards[openingIndex].value > NINE)
-        openingIndex++;
-    Card openingCard = game->deck.cards[openingIndex];
-    game->deck.cards[openingIndex] = popCard(&game->deck);
-    pushCard(&game->discard, openingCard);
-    game->currentColor = openingCard.color;
 }
 
 Status gameInit(Game *game, Mode mode, const PlayerSpec players[SEAT_COUNT], uint64_t seed) {
@@ -108,7 +88,26 @@ Status gameInit(Game *game, Mode mode, const PlayerSpec players[SEAT_COUNT], uin
         if (mode == TWO_V_TWO) game->team[seat] = seat % 2;
         if (mode == SIDE) game->team[seat] = seat / 2;
     }
-    dealOpeningCards(game);
+
+    /* Tạo bộ bài, xáo rồi chia lần lượt từng vòng cho bốn ghế. */
+    gameBuildDeck(&game->deck);
+    gameShuffleDeck(game);
+    int openingHandSize = mode == DRAFT ? DRAFT_OPENING_HAND_SIZE : OPENING_HAND_SIZE;
+    for (int round = 0; round < openingHandSize; round++) {
+        for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
+            pushCard(&game->hands[seat], popCard(&game->deck));
+        }
+    }
+    if (mode == DRAFT) dealDraftOffers(game);
+
+    /* Mở bàn bằng lá số để tránh kích hoạt hiệu ứng trước lượt đầu tiên. */
+    int openingIndex = 0;
+    while (game->deck.cards[openingIndex].value > NINE)
+        openingIndex++;
+    Card openingCard = game->deck.cards[openingIndex];
+    game->deck.cards[openingIndex] = popCard(&game->deck);
+    pushCard(&game->discard, openingCard);
+    game->currentColor = openingCard.color;
     return OK;
 }
 
@@ -132,7 +131,7 @@ static bool matchesTopCard(const Game *game, const Card *card) {
            card->value == game->discard.cards[game->discard.count - 1].value;
 }
 
-bool gamePlayable(const Game *game, Seat actor, const Card *card) {
+bool gameCanPlayCard(const Game *game, Seat actor, const Card *card) {
     return game && card && actor < SEAT_COUNT && game->phase == PLAYING && game->turn == actor &&
            (!game->drawnCardId[0] || !strcmp(card->id, game->drawnCardId)) &&
            matchesTopCard(game, card);
@@ -154,7 +153,7 @@ bool gameCanSayUno(const Game *game, Seat seat) {
     for (int index = 0; index < hand->count; index++) {
         const Card *card = &hand->cards[index];
         int removed = card->value == DISCARD_ALL ? colorCounts[card->color] : 1;
-        if (hand->count - removed == 1 && gamePlayable(game, seat, card)) return true;
+        if (hand->count - removed == 1 && gameCanPlayCard(game, seat, card)) return true;
     }
     return false;
 }
@@ -189,21 +188,6 @@ static void advanceTurn(Game *game, int steps, EventBatch *out) {
     game->drawnCardId[0] = 0;
     recordEvent(game, out, -1, "TURN", "{\"turn\":%u,\"turnNo\":%u,\"direction\":%d}",
                 (unsigned)game->turn, game->turnNo, game->direction);
-}
-
-static void applyCardEffects(Game *game, Seat seat, Value value, EventBatch *out) {
-    if (value == REVERSE) game->direction = -game->direction;
-    bool attack = value == DRAW_TWO || value == WILD_FOUR;
-    if (attack)
-        drawCards(game, nextSeat(game, 1),
-                  value == DRAW_TWO ? DRAW_TWO_PENALTY : WILD_FOUR_PENALTY, out);
-    /* UNO phải được hô trước khi đánh. Áp dụng phạt ngay trong nước đi này. */
-    if (game->hands[seat].count == 1 && !game->unoDeclared[seat]) {
-        recordEvent(game, out, -1, "UNO_PENALTY", "{\"seat\":%u,\"penalties\":%u}", (unsigned)seat,
-                    ++game->stats[seat].penalties);
-        drawCards(game, seat, MISSED_UNO_PENALTY, out);
-    }
-    advanceTurn(game, (attack || value == SKIP) ? 2 : 1, out);
 }
 
 static void playCard(Game *game, Seat seat, Card card, Color chosen, EventBatch *out) {
@@ -243,10 +227,23 @@ static void playCard(Game *game, Seat seat, Card card, Color chosen, EventBatch 
                     game->winnerTeam);
         return;
     }
-    applyCardEffects(game, seat, card.value, out);
+
+    /* Áp dụng hiệu ứng của lá: đổi chiều, bắt người kế rút bài, bỏ lượt. */
+    if (card.value == REVERSE) game->direction = -game->direction;
+    bool attack = card.value == DRAW_TWO || card.value == WILD_FOUR;
+    if (attack)
+        drawCards(game, nextSeat(game, 1),
+                  card.value == DRAW_TWO ? DRAW_TWO_PENALTY : WILD_FOUR_PENALTY, out);
+    /* UNO phải được hô trước khi đánh. Áp dụng phạt ngay trong nước đi này. */
+    if (hand->count == 1 && !game->unoDeclared[seat]) {
+        recordEvent(game, out, -1, "UNO_PENALTY", "{\"seat\":%u,\"penalties\":%u}", (unsigned)seat,
+                    ++stats->penalties);
+        drawCards(game, seat, MISSED_UNO_PENALTY, out);
+    }
+    advanceTurn(game, (attack || card.value == SKIP) ? 2 : 1, out);
 }
 
-static void draftPick(Game *game, int index, bool timeout, EventBatch *out) {
+static void takeDraftCard(Game *game, int index, bool timeout, EventBatch *out) {
     Offer *offer = &game->draft.offers[index];
     game->revision++;
     pushCard(&game->hands[game->turn], offer->card);
@@ -260,7 +257,7 @@ static void draftPick(Game *game, int index, bool timeout, EventBatch *out) {
         game->turn = 0;
         recordEvent(game, out, -1, "TURN", "{\"turn\":0,\"turnNo\":1,\"direction\":1}");
     } else {
-        if (draftTurn % DRAFT_OFFER_COUNT == 0) dealOffers(game);
+        if (draftTurn % DRAFT_OFFER_COUNT == 0) dealDraftOffers(game);
         /* Đổi ghế chọn đầu tiên qua mỗi vòng để chia đều lợi thế chọn trước. */
         game->turn =
             (Seat)((draftTurn / DRAFT_OFFER_COUNT + draftTurn % DRAFT_OFFER_COUNT) % SEAT_COUNT);
@@ -274,69 +271,46 @@ Status gameDraftTimeout(Game *game, uint32_t expectedPick, EventBatch *out) {
     if (expectedPick != game->draft.turn) return STALE_TURN;
     for (int i = 0; i < DRAFT_OFFER_COUNT; i++) {
         if (game->draft.offers[i].occupied) {
-            draftPick(game, i, true, out);
+            takeDraftCard(game, i, true, out);
             return OK;
         }
     }
     return INVALID_ACTION;
 }
 
-static Status applyDraftIntent(Game *game, Seat seat, const Intent *intent, EventBatch *out) {
+static Status tryPickDraftCard(Game *game, Seat seat, const Intent *intent, EventBatch *out) {
     if (intent->kind != DRAFT_PICK) return INVALID_ACTION;
     if (intent->draftTurn != game->draft.turn) return STALE_TURN;
     if (seat != game->turn) return NOT_YOUR_TURN;
     if (intent->index < 0 || intent->index >= DRAFT_OFFER_COUNT ||
         !game->draft.offers[intent->index].occupied)
         return INVALID_ACTION;
-    draftPick(game, intent->index, false, out);
+    takeDraftCard(game, intent->index, false, out);
     return OK;
 }
 
-/**
- * @brief Kiểm tra màu người chơi chọn khi đánh lá.
- * @param[in] card   Lá được đánh.
- * @param[in] chosen Màu gửi kèm lệnh PLAY.
- * @return true nếu lá đổi màu đi kèm một màu cụ thể, hoặc lá màu đi kèm NO_COLOR hay đúng màu của nó.
- */
-static bool validChosenColor(const Card *card, Color chosen) {
-    if (card->color == WILD_COLOR) return chosen >= RED && chosen <= BLUE;
-    return chosen == NO_COLOR || chosen == card->color;
-}
-
-static Status applyPlayIntent(Game *game, Seat seat, const Intent *intent, EventBatch *out) {
+static Status tryPlayCard(Game *game, Seat seat, const Intent *intent, EventBatch *out) {
     const Pile *hand = &game->hands[seat];
     for (int i = 0; i < hand->count; i++) {
         Card card = hand->cards[i];
         if (strncmp(card.id, intent->cardId, sizeof card.id)) continue;
-        if (!gamePlayable(game, seat, &card) || !validChosenColor(&card, intent->color)) {
-            return INVALID_ACTION;
-        }
+        if (!gameCanPlayCard(game, seat, &card)) return INVALID_ACTION;
+        /* Lá đổi màu phải kèm một màu cụ thể. Lá màu đi kèm NO_COLOR hoặc đúng màu của nó. */
+        Color chosen = intent->color;
+        bool validColor = card.color == WILD_COLOR ? chosen >= RED && chosen <= BLUE
+                                                   : chosen == NO_COLOR || chosen == card.color;
+        if (!validColor) return INVALID_ACTION;
         game->revision++;
-        playCard(game, seat, card, intent->color, out);
+        playCard(game, seat, card, chosen, out);
         return OK;
     }
     return INVALID_ACTION;
 }
 
-static Status applyDrawIntent(Game *game, Seat seat, EventBatch *out) {
-    const Pile *hand = &game->hands[seat];
-    if (game->drawnCardId[0]) return INVALID_ACTION;
-    game->revision++;
-    int before = hand->count;
-    recordEvent(game, out, seat, "DRAW", "{}");
-    drawCards(game, seat, 1, out);
-    /* Chỉ giữ lượt nếu lá vừa rút đánh được. Người chơi có thể đánh lá đó hoặc bỏ qua. */
-    if (hand->count > before && matchesTopCard(game, &hand->cards[before]))
-        memcpy(game->drawnCardId, hand->cards[before].id, sizeof game->drawnCardId);
-    else
-        advanceTurn(game, 1, out);
-    return OK;
-}
-
-Status gameApply(Game *game, Seat seat, const Intent *intent, EventBatch *out) {
+Status gameApplyMove(Game *game, Seat seat, const Intent *intent, EventBatch *out) {
     if (!game || !intent || !out || seat >= SEAT_COUNT) return BAD_REQUEST;
     out->count = 0;
-    if (game->phase == DRAFTING) return applyDraftIntent(game, seat, intent, out);
+    if (game->phase == DRAFTING) return tryPickDraftCard(game, seat, intent, out);
     if (game->phase != PLAYING) return INVALID_ACTION;
     /* SAY_UNO không mang turnNo. gameCanSayUno kiểm tra theo lượt hiện tại. */
     if (intent->kind == SAY_UNO) {
@@ -350,9 +324,21 @@ Status gameApply(Game *game, Seat seat, const Intent *intent, EventBatch *out) {
     if (seat != game->turn) return NOT_YOUR_TURN;
     switch (intent->kind) {
     case PLAY:
-        return applyPlayIntent(game, seat, intent, out);
-    case DRAW:
-        return applyDrawIntent(game, seat, out);
+        return tryPlayCard(game, seat, intent, out);
+    case DRAW: {
+        if (game->drawnCardId[0]) return INVALID_ACTION;
+        const Pile *hand = &game->hands[seat];
+        game->revision++;
+        int before = hand->count;
+        recordEvent(game, out, seat, "DRAW", "{}");
+        drawCards(game, seat, 1, out);
+        /* Chỉ giữ lượt nếu lá vừa rút đánh được. Người chơi có thể đánh lá đó hoặc bỏ qua. */
+        if (hand->count > before && matchesTopCard(game, &hand->cards[before]))
+            memcpy(game->drawnCardId, hand->cards[before].id, sizeof game->drawnCardId);
+        else
+            advanceTurn(game, 1, out);
+        return OK;
+    }
     case PASS:
         if (!game->drawnCardId[0]) return INVALID_ACTION;
         game->revision++;
@@ -364,7 +350,7 @@ Status gameApply(Game *game, Seat seat, const Intent *intent, EventBatch *out) {
     }
 }
 
-Status gameTimeout(Game *game, uint32_t expectedTurn, EventBatch *out) {
+Status gameTurnTimeout(Game *game, uint32_t expectedTurn, EventBatch *out) {
     if (!game || !out) return BAD_REQUEST;
     out->count = 0;
     if (game->phase != PLAYING) return INVALID_ACTION;

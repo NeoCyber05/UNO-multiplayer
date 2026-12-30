@@ -1,3 +1,13 @@
+/*
+ * Góc nhìn của một người chơi: server giữ cả ván, mỗi người chỉ nhận phần mình được thấy.
+ *
+ *   sendGameState (match.c)
+ *     -> viewBuild   chép ván thành GameView, giấu bài của đối thủ
+ *     -> viewJson    đổi GameView thành JSON của tin GAME_STATE
+ *     -> gửi qua TCP cho đúng người đó
+ *
+ * Bot cũng nhận GameView, nên bot không thể nhìn bài đối thủ.
+ */
 #include "view.h"
 
 #include <inttypes.h>
@@ -19,20 +29,22 @@ Status viewBuild(const Game *game, Seat viewer, GameView *view) {
                        .currentColor = game->currentColor,
                        .topCard = game->discard.cards[game->discard.count - 1],
                        .canSayUno = gameCanSayUno(game, viewer)};
+    /* 1. Chồng đã đánh, và các lá đang mở nếu ván còn ở vòng chọn bài. */
     view->discard.count = game->discard.count;
     memcpy(view->discard.cards, game->discard.cards, (size_t)game->discard.count * sizeof(Card));
     if (game->phase == DRAFTING) view->draft = game->draft;
+    /* 2. Tới lượt người xem thì cho biết được rút, được bỏ lượt và những lá đánh được. */
     if (viewer == game->turn && game->phase == PLAYING) {
         view->canPass = game->drawnCardId[0] != 0;
         view->canDraw = !view->canPass;
         for (int k = 0; k < game->hands[viewer].count; k++)
-            view->legal[k] = gamePlayable(game, viewer, &game->hands[viewer].cards[k]);
+            view->legal[k] = gameCanPlayCard(game, viewer, &game->hands[viewer].cards[k]);
     }
+    /* 3. Bốn ghế: ai cũng thấy số lá, nhưng chỉ thấy lá của mình và của đồng đội. */
     for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
         PlayerView *player = &view->players[seat];
         player->player = game->players[seat];
         player->team = game->team[seat];
-        /* Người xem biết số lá của đối thủ để theo dõi ván, còn tay bài được giữ kín. */
         player->cardCount = game->hands[seat].count;
         player->handVisible =
             seat == viewer || (player->team >= 0 && player->team == game->team[viewer]);
@@ -53,128 +65,100 @@ static const char *const MODE_NAMES[] = {"classic", "2v2", "side", "draft"};
 static const char *const PHASE_NAMES[] = {"PLAYING", "FINISHED", "DRAFT"};
 static const char *const BOT_LEVEL_NAMES[] = {"easy", "normal", "hard"};
 
-/* Hai hàm dưới nhận quyền sở hữu child và giải phóng nếu không thêm được vào JSON. */
-static bool addField(json_object *obj, const char *key, json_object *child) {
-    if (obj && child && json_object_object_add(obj, key, child) == 0) return true;
-    json_object_put(child);
-    return false;
-}
-
-static bool appendItem(json_object *array, json_object *child) {
-    if (array && child && json_object_array_add(array, child) == 0) return true;
-    json_object_put(child);
-    return false;
-}
-
 static json_object *cardJson(const Card *card) {
-    json_object *obj = json_object_new_object();
-    if (addField(obj, "id", json_object_new_string(card->id)) &&
-        addField(obj, "color", json_object_new_string(COLOR_NAMES[card->color])) &&
-        addField(obj, "value", json_object_new_string(CARD_VALUE_NAMES[card->value])))
-        return obj;
-    json_object_put(obj);
-    return NULL;
+    json_object *json = json_object_new_object();
+    json_object_object_add(json, "id", json_object_new_string(card->id));
+    json_object_object_add(json, "color", json_object_new_string(COLOR_NAMES[card->color]));
+    json_object_object_add(json, "value", json_object_new_string(CARD_VALUE_NAMES[card->value]));
+    return json;
 }
 
 static json_object *playerJson(const PlayerView *player, Seat seat) {
-    json_object *obj = json_object_new_object();
-    char id[21];
-    snprintf(id, sizeof id, "%" PRIu64, player->player.userId);
-    if (!addField(obj, "seat", json_object_new_int(seat)) ||
-        !addField(obj, "userId", json_object_new_string(id)) ||
-        !addField(obj, "name", json_object_new_string(player->player.name)) ||
-        !addField(obj, "avatar", json_object_new_string(player->player.avatar)) ||
-        !addField(obj, "team", json_object_new_int(player->team)) ||
-        !addField(obj, "cardCount", json_object_new_int(player->cardCount)) ||
-        !addField(obj, "connected", json_object_new_boolean(player->connected)) ||
-        !addField(obj, "isBot", json_object_new_boolean(player->player.isBot)))
-        goto fail;
-    if (player->player.isBot) {
-        if (!addField(obj, "botLevel",
-                      json_object_new_string(BOT_LEVEL_NAMES[player->player.botLevel])))
-            goto fail;
-    } else if (json_object_object_add(obj, "botLevel", NULL) < 0)
-        goto fail;
+    const PlayerSpec *info = &player->player;
+    json_object *json = json_object_new_object();
+    char userId[21]; /* Số 64 bit gửi dạng chuỗi vì JavaScript không giữ đủ chính xác. */
+    snprintf(userId, sizeof userId, "%" PRIu64, info->userId);
+    json_object_object_add(json, "seat", json_object_new_int(seat));
+    json_object_object_add(json, "userId", json_object_new_string(userId));
+    json_object_object_add(json, "name", json_object_new_string(info->name));
+    json_object_object_add(json, "avatar", json_object_new_string(info->avatar));
+    json_object_object_add(json, "team", json_object_new_int(player->team));
+    json_object_object_add(json, "cardCount", json_object_new_int(player->cardCount));
+    json_object_object_add(json, "connected", json_object_new_boolean(player->connected));
+    json_object_object_add(json, "isBot", json_object_new_boolean(info->isBot));
+    json_object_object_add(
+        json, "botLevel",
+        info->isBot ? json_object_new_string(BOT_LEVEL_NAMES[info->botLevel]) : NULL);
+    /* Bài của đối thủ không có trong JSON, nên sửa client cũng không xem được. */
     if (player->handVisible) {
         json_object *hand = json_object_new_array();
-        if (!addField(obj, "hand", hand)) goto fail;
-        for (int i = 0; i < player->hand.count; i++)
-            if (!appendItem(hand, cardJson(&player->hand.cards[i]))) goto fail;
-    }
-    return obj;
-fail:
-    json_object_put(obj);
-    return NULL;
-}
-
-static bool addPlayers(json_object *root, const GameView *view) {
-    json_object *seats = json_object_new_array();
-    if (!addField(root, "players", seats)) return false;
-    for (Seat seat = 0; seat < SEAT_COUNT; seat++)
-        if (!appendItem(seats, playerJson(&view->players[seat], seat))) return false;
-    json_object *ids = json_object_new_array();
-    if (!addField(root, "legalCardIds", ids)) return false;
-    const Pile *hand = &view->players[view->viewerSeat].hand;
-    for (int i = 0; i < hand->count; i++)
-        if (view->legal[i] && !appendItem(ids, json_object_new_string(hand->cards[i].id)))
-            return false;
-    return true;
-}
-
-static bool addDraft(json_object *root, const GameView *view) {
-    json_object *offers = json_object_new_array();
-    if (!addField(root, "offers", offers)) return false;
-    if (view->phase == DRAFTING) {
-        if (!addField(root, "draftTurn", json_object_new_uint64(view->draft.turn))) return false;
-        /* Giữ null ở ô đã lấy để chỉ số client gửi vẫn khớp với ô trên máy chủ. */
-        for (int i = 0; i < DRAFT_OFFER_COUNT; i++) {
-            if (view->draft.offers[i].occupied) {
-                if (!appendItem(offers, cardJson(&view->draft.offers[i].card))) return false;
-            } else if (json_object_array_add(offers, NULL) < 0)
-                return false;
+        for (int i = 0; i < player->hand.count; i++) {
+            json_object_array_add(hand, cardJson(&player->hand.cards[i]));
         }
-    } else if (json_object_object_add(root, "draftTurn", NULL) < 0)
-        return false;
-    return true;
+        json_object_object_add(json, "hand", hand);
+    }
+    return json;
 }
 
-Status viewJson(const GameView *view, json_object **out) {
-    if (!out) return BAD_REQUEST;
-    *out = NULL;
-    if (!view || view->viewerSeat >= SEAT_COUNT) return BAD_REQUEST;
-    json_object *root = json_object_new_object();
-    if (!addField(root, "matchId", json_object_new_string(view->matchId)) ||
-        !addField(root, "revision", json_object_new_uint64(view->revision)) ||
-        !addField(root, "viewerSeat", json_object_new_int(view->viewerSeat)) ||
-        !addField(root, "mode", json_object_new_string(MODE_NAMES[view->mode])) ||
-        !addField(root, "teams",
-                  json_object_new_boolean(view->mode == SIDE || view->mode == TWO_V_TWO)) ||
-        !addField(root, "turn", json_object_new_int(view->turn)) ||
-        !addField(root, "turnNo", json_object_new_uint64(view->turnNo)) ||
-        !addField(root, "direction", json_object_new_int(view->direction)) ||
-        !addField(root, "currentColor", json_object_new_string(COLOR_NAMES[view->currentColor])) ||
-        !addField(root, "topCard", cardJson(&view->topCard)) ||
-        !addField(root, "drawCount", json_object_new_int(view->drawCount)) ||
-        !addField(root, "phase", json_object_new_string(PHASE_NAMES[view->phase])) ||
-        !addField(root, "deadline", json_object_new_uint64(view->deadline)) ||
-        !addField(root, "serverNowMs", json_object_new_uint64(view->serverNowMs)) ||
-        !addField(root, "durationMs", json_object_new_uint64(view->durationMs)) ||
-        !addField(root, "canDraw", json_object_new_boolean(view->canDraw)) ||
-        !addField(root, "canPass", json_object_new_boolean(view->canPass)) ||
-        !addField(root, "canSayUno", json_object_new_boolean(view->canSayUno)))
-        goto fail;
-    if (!addPlayers(root, view) || !addDraft(root, view)) goto fail;
+json_object *viewJson(const GameView *view) {
+    /* 1. Thông tin chung của ván: lượt, chiều đánh, màu, lá trên cùng, thời gian. */
+    bool teams = view->mode == TWO_V_TWO || view->mode == SIDE;
+    json_object *json = json_object_new_object();
+    json_object_object_add(json, "matchId", json_object_new_string(view->matchId));
+    json_object_object_add(json, "revision", json_object_new_uint64(view->revision));
+    json_object_object_add(json, "viewerSeat", json_object_new_int(view->viewerSeat));
+    json_object_object_add(json, "mode", json_object_new_string(MODE_NAMES[view->mode]));
+    json_object_object_add(json, "teams", json_object_new_boolean(teams));
+    json_object_object_add(json, "turn", json_object_new_int(view->turn));
+    json_object_object_add(json, "turnNo", json_object_new_uint64(view->turnNo));
+    json_object_object_add(json, "direction", json_object_new_int(view->direction));
+    json_object_object_add(json, "currentColor",
+                           json_object_new_string(COLOR_NAMES[view->currentColor]));
+    json_object_object_add(json, "topCard", cardJson(&view->topCard));
+    json_object_object_add(json, "drawCount", json_object_new_int(view->drawCount));
+    json_object_object_add(json, "phase", json_object_new_string(PHASE_NAMES[view->phase]));
+    json_object_object_add(json, "deadline", json_object_new_uint64(view->deadline));
+    json_object_object_add(json, "serverNowMs", json_object_new_uint64(view->serverNowMs));
+    json_object_object_add(json, "durationMs", json_object_new_uint64(view->durationMs));
+
+    /* 2. Những việc người xem được làm lúc này, để client bật nút và làm nổi lá đánh được. */
+    json_object_object_add(json, "canDraw", json_object_new_boolean(view->canDraw));
+    json_object_object_add(json, "canPass", json_object_new_boolean(view->canPass));
+    json_object_object_add(json, "canSayUno", json_object_new_boolean(view->canSayUno));
+    json_object *legalCardIds = json_object_new_array();
+    const Pile *hand = &view->players[view->viewerSeat].hand;
+    for (int i = 0; i < hand->count; i++) {
+        if (view->legal[i]) {
+            json_object_array_add(legalCardIds, json_object_new_string(hand->cards[i].id));
+        }
+    }
+    json_object_object_add(json, "legalCardIds", legalCardIds);
+
+    /* 3. Bốn người chơi. */
+    json_object *players = json_object_new_array();
+    for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
+        json_object_array_add(players, playerJson(&view->players[seat], seat));
+    }
+    json_object_object_add(json, "players", players);
+
+    /* 4. Các lá đang mở ở chế độ Draft. Ô đã lấy để null để chỉ số client gửi lên vẫn khớp. */
+    bool drafting = view->phase == DRAFTING;
+    json_object *offers = json_object_new_array();
+    for (int i = 0; drafting && i < DRAFT_OFFER_COUNT; i++) {
+        const Offer *offer = &view->draft.offers[i];
+        json_object_array_add(offers, offer->occupied ? cardJson(&offer->card) : NULL);
+    }
+    json_object_object_add(json, "offers", offers);
+    json_object_object_add(json, "draftTurn",
+                           drafting ? json_object_new_uint64(view->draft.turn) : NULL);
+
+    /* 5. Người thắng, chỉ có khi ván đã kết thúc. */
+    json_object *winner = NULL;
     if (view->phase == FINISHED) {
-        json_object *winner = json_object_new_object();
-        if (!addField(root, "winner", winner) ||
-            !addField(winner, "seat", json_object_new_int(view->winnerSeat)) ||
-            !addField(winner, "team", json_object_new_int(view->winnerTeam)))
-            goto fail;
-    } else if (json_object_object_add(root, "winner", NULL) < 0)
-        goto fail;
-    *out = root;
-    return OK;
-fail:
-    json_object_put(root);
-    return BUSY;
+        winner = json_object_new_object();
+        json_object_object_add(winner, "seat", json_object_new_int(view->winnerSeat));
+        json_object_object_add(winner, "team", json_object_new_int(view->winnerTeam));
+    }
+    json_object_object_add(json, "winner", winner);
+    return json;
 }

@@ -66,13 +66,6 @@ bool queueContains(const Queue *queue, UserId user);
 bool queueRemove(Queue *queue, UserId user, Mode *outMode, QueueEntry *removed);
 
 /**
- * @brief Tính chênh lệch ELO chấp nhận được sau một thời gian chờ.
- * @param[in] waitedMs Thời gian đã chờ.
- * @return Chênh lệch tối đa, hoặc QUEUE_RANGE_ANY khi đã chờ đủ lâu.
- */
-int queueRange(uint64_t waitedMs);
-
-/**
  * @brief Nới khoảng ELO của các lượt đã chờ thêm đủ lâu.
  * @param[in,out] queue      Hàng chờ.
  * @param[in]     mode       Mode cần cập nhật.
@@ -80,7 +73,8 @@ int queueRange(uint64_t waitedMs);
  * @param[out]    outChanged Đánh dấu các lượt vừa được nới.
  * @return true nếu có ít nhất một lượt được nới.
  */
-bool queueWiden(Queue *queue, Mode mode, uint64_t nowMs, bool outChanged[QUEUE_MAX_ENTRIES]);
+bool queueWidenEloRange(Queue *queue, Mode mode, uint64_t nowMs,
+                        bool outChanged[QUEUE_MAX_ENTRIES]);
 
 /**
  * @brief Chọn đúng bốn người có ELO gần nhau, ưu tiên lượt chờ lâu nhất.
@@ -88,26 +82,14 @@ bool queueWiden(Queue *queue, Mode mode, uint64_t nowMs, bool outChanged[QUEUE_M
  * Lượt chờ lâu nhất làm gốc, sau đó lấy các lượt cùng cỡ gần ELO của gốc nhất trong khoảng cho
  * phép: gốc là người đơn thì thêm ba người đơn, gốc là party thì thêm một party. Nếu chưa đủ
  * người thì xét gốc kế tiếp. Bốn người chơi đơn được chia sao cho hai đội cân bằng nhất.
- * Hàm chỉ đọc, gọi queueTake để xóa sau khi mở trận.
+ * Hàm chỉ đọc, gọi queueRemove cho từng người sau khi mở được trận.
  *
- * @param[in]  queue         Hàng chờ.
- * @param[in]  mode          Mode cần ghép.
- * @param[out] outSeats      Tài khoản cho bốn ghế.
- * @param[out] outIndexes    Chỉ số các lượt đã chọn.
- * @param[out] outEntryCount Số lượt đã chọn.
+ * @param[in]  queue    Hàng chờ.
+ * @param[in]  mode     Mode cần ghép.
+ * @param[out] outSeats Tài khoản cho bốn ghế.
  * @return true nếu ghép đủ bốn người. Đầu ra chỉ hợp lệ khi trả true.
  */
-bool queuePick(const Queue *queue, Mode mode, UserId outSeats[QUEUE_MATCH_SEATS],
-               size_t outIndexes[QUEUE_MATCH_SEATS], size_t *outEntryCount);
-
-/**
- * @brief Xóa các lượt đã chọn bởi queuePick.
- * @param[in,out] queue   Hàng chờ.
- * @param[in]     mode    Mode của các lượt.
- * @param[in]     indexes Chỉ số trả về từ queuePick. Chỉ số ngoài mảng bị bỏ qua.
- * @param[in]     count   Số phần tử của indexes.
- */
-void queueTake(Queue *queue, Mode mode, const size_t indexes[], size_t count);
+bool queuePickPlayers(const Queue *queue, Mode mode, UserId outSeats[QUEUE_MATCH_SEATS]);
 
 /**
  * @brief Xử lý QUEUE_JOIN và QUEUE_LEAVE.
@@ -116,7 +98,7 @@ void queueTake(Queue *queue, Mode mode, const size_t indexes[], size_t count);
  *
  * @param[in] app      Máy chủ đang chạy.
  * @param[in] conn     Kết nối gửi lệnh.
- * @param[in] user     Tài khoản đã xác thực bởi appOnFrame.
+ * @param[in] user     Tài khoản đã xác thực bởi appHandleCommand.
  * @param[in] envelope Lệnh cần xử lý.
  * @return OK. Lỗi của lệnh được gửi cho client qua ERROR.
  */
@@ -127,7 +109,7 @@ Status queueHandle(App *app, ConnId conn, UserId user, const Envelope *envelope)
  * @param[in] app  Máy chủ đang chạy.
  * @param[in] user Tài khoản rời hàng hoặc mất kết nối.
  */
-void queueUserGone(App *app, UserId user);
+void queueLeave(App *app, UserId user);
 
 /**
  * @brief Gửi lại QUEUE_STATE cho socket mới của người đang chờ.
@@ -137,10 +119,10 @@ void queueUserGone(App *app, UserId user);
 void queueSyncUser(App *app, UserId user);
 
 /**
- * @brief Dọn lượt đã ngắt phiên, nới khoảng ELO và thử ghép lại các mode đến hạn.
+ * @brief Nới khoảng ELO và thử ghép lại các mode đến hạn.
  * @param[in] app   Máy chủ đang chạy.
  * @param[in] nowMs Thời điểm theo đồng hồ đơn điệu.
  */
-void queueTick(App *app, uint64_t nowMs);
+void queueCheckWaiting(App *app, uint64_t nowMs);
 
 #endif

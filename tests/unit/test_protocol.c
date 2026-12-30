@@ -15,9 +15,9 @@ static Status countPing(const Envelope *envelope, void *context) {
 static Status feedBody(const char *body, size_t length, FrameCallback onFrame, void *context) {
     FrameReader reader = {0};
     uint8_t prefix[] = {0, (uint8_t)(length >> 16), (uint8_t)(length >> 8), (uint8_t)length};
-    Status status = frameFeed(&reader, prefix, sizeof prefix, onFrame, context);
+    Status status = frameAssemble(&reader, prefix, sizeof prefix, onFrame, context);
     if (status != OK) return status;
-    return frameFeed(&reader, (const uint8_t *)body, length, onFrame, context);
+    return frameAssemble(&reader, (const uint8_t *)body, length, onFrame, context);
 }
 
 static void testFragmentedAndCoalesced(void) {
@@ -31,16 +31,16 @@ static void testFragmentedAndCoalesced(void) {
     frameReaderReset(&reader);
     int callbacks = 0;
     for (size_t i = 0; i < length; i++)
-        assert(frameFeed(&reader, pair + i, 1, countPing, &callbacks) == OK);
+        assert(frameAssemble(&reader, pair + i, 1, countPing, &callbacks) == OK);
     memcpy(pair + length, pair, length);
-    assert(frameFeed(&reader, pair, 2 * length, countPing, &callbacks) == OK);
+    assert(frameAssemble(&reader, pair, 2 * length, countPing, &callbacks) == OK);
     assert(callbacks == 3);
 }
 
 static bool rejectLength(size_t length) {
     FrameReader reader = {0};
     uint8_t prefix[] = {0, (uint8_t)(length >> 16), (uint8_t)(length >> 8), (uint8_t)length};
-    return frameFeed(&reader, prefix, 4, countPing, NULL) == BAD_REQUEST;
+    return frameAssemble(&reader, prefix, 4, countPing, NULL) == BAD_REQUEST;
 }
 
 static Status observed(const Envelope *envelope, void *context) {
@@ -100,7 +100,7 @@ static void testFixtures(void) {
         assert(frameEncode(&envelope, out, 4, &length) == BAD_REQUEST && length == 0);
         assert(frameEncode(&envelope, out, sizeof out, &length) == OK);
         FrameReader reader = {0};
-        assert(frameFeed(&reader, out, length, matchFixture, fixture) == BUSY);
+        assert(frameAssemble(&reader, out, length, matchFixture, fixture) == BUSY);
     }
     json_object_put(rows);
 }

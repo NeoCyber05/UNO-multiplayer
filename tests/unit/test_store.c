@@ -139,11 +139,11 @@ static void testStoreEventsUniqueness(void) {
     strncpy(batch1.events[1].payload, "{\"count\":1}", sizeof(batch1.events[1].payload) - 1);
 
     /* Insert batch 1 */
-    Status status = storeEvents(store, (const MatchId *)&mid, &batch1);
+    Status status = storeMatchEvents(store, (const MatchId *)&mid, &batch1);
     assert(status == OK);
 
     /* A seq that is already stored is refused, and the whole batch rolls back. */
-    status = storeEvents(store, (const MatchId *)&mid, &batch1);
+    status = storeMatchEvents(store, (const MatchId *)&mid, &batch1);
     assert(status == INVALID_ACTION);
 
     /* Conflicting sequence: same seq=2, but different actor/type/payload -> INVALID_ACTION */
@@ -156,7 +156,7 @@ static void testStoreEventsUniqueness(void) {
     strncpy(batchConflict.events[0].type, "PASS", sizeof(batchConflict.events[0].type) - 1);
     strncpy(batchConflict.events[0].payload, "{}", sizeof(batchConflict.events[0].payload) - 1);
 
-    status = storeEvents(store, (const MatchId *)&mid, &batchConflict);
+    status = storeMatchEvents(store, (const MatchId *)&mid, &batchConflict);
     assert(status == INVALID_ACTION);
 
     /* Conflicting payload on same seq=1 -> INVALID_ACTION */
@@ -167,7 +167,7 @@ static void testStoreEventsUniqueness(void) {
     strncpy(batchConflict.events[0].payload, "{\"card\":\"G5\"}",
             sizeof(batchConflict.events[0].payload) - 1);
 
-    status = storeEvents(store, (const MatchId *)&mid, &batchConflict);
+    status = storeMatchEvents(store, (const MatchId *)&mid, &batchConflict);
     assert(status == INVALID_ACTION);
 
     /* Append next event seq=3 -> OK */
@@ -180,7 +180,7 @@ static void testStoreEventsUniqueness(void) {
     strncpy(batch2.events[0].type, "CARD_PLAYED", sizeof(batch2.events[0].type) - 1);
     strncpy(batch2.events[0].payload, "{\"card\":\"R7\"}", sizeof(batch2.events[0].payload) - 1);
 
-    status = storeEvents(store, (const MatchId *)&mid, &batch2);
+    status = storeMatchEvents(store, (const MatchId *)&mid, &batch2);
     assert(status == OK);
 
     /* Verify count in DB is exactly 3 */
@@ -195,7 +195,7 @@ static void testStoreEventsUniqueness(void) {
 
     /* Events for an unknown match break the foreign key. */
     MatchId fakeMatchId = "99999999-9999-9999-9999-999999999999";
-    status = storeEvents(store, (const MatchId *)&fakeMatchId, &batch2);
+    status = storeMatchEvents(store, (const MatchId *)&fakeMatchId, &batch2);
     assert(status == INVALID_ACTION);
 
     storeClose(store);
@@ -289,7 +289,7 @@ static void testStoreFinalizeNoDoubleElo(void) {
     deltas[1].peakElo = 1500;
 
     /* First finalize -> should succeed */
-    Status status = storeFinalize(store, &res, deltas);
+    Status status = storeMatchResult(store, &res, deltas);
     assert(status == OK);
 
     /* Check ELO and stats after first finalize */
@@ -309,7 +309,7 @@ static void testStoreFinalizeNoDoubleElo(void) {
     sqlite3_finalize(stmt);
 
     /* A second finalize is refused, so ELO is not doubled. */
-    status = storeFinalize(store, &res, deltas);
+    status = storeMatchResult(store, &res, deltas);
     assert(status == INVALID_ACTION);
 
     assert(sqlite3_prepare_v2(db, "SELECT elo FROM accounts WHERE id = 101;", -1, &stmt,
@@ -322,7 +322,7 @@ static void testStoreFinalizeNoDoubleElo(void) {
     /* Second finalize with conflicting result -> INVALID_ACTION */
     MatchResult conflictingResult = res;
     conflictingResult.winnerSeat = 1; /* different winner */
-    status = storeFinalize(store, &conflictingResult, deltas);
+    status = storeMatchResult(store, &conflictingResult, deltas);
     assert(status == INVALID_ACTION);
 
     /* Check that ELO is still 1516 after conflicting finalize attempt */
@@ -372,7 +372,7 @@ static void testCrashRecoveryAborted(void) {
         res.players[i].eloBefore = 1500;
         res.players[i].eloAfter = 1500;
     }
-    assert(storeFinalize(store, &res, NULL) == OK);
+    assert(storeMatchResult(store, &res, NULL) == OK);
 
     /* Close the store abruptly */
     storeClose(store);
@@ -452,8 +452,8 @@ static void testTransactionRollbackOnFailure(void) {
     deltas[0].add.matches = 1;
     deltas[0].add.wins = 1;
 
-    /* storeFinalize should encounter error and rollback entire transaction */
-    Status status = storeFinalize(store, &res, deltas);
+    /* storeMatchResult should encounter error and rollback entire transaction */
+    Status status = storeMatchResult(store, &res, deltas);
     assert(status == STORAGE_ERROR);
 
     /* Verify match status is STILL MATCH_ACTIVE */
@@ -476,7 +476,7 @@ static void testTransactionRollbackOnFailure(void) {
     assert(sqlite3_exec(db, "DROP TRIGGER test_fail_trigger;", NULL, NULL, NULL) == SQLITE_OK);
 
     /* Now finalize should succeed cleanly */
-    status = storeFinalize(store, &res, deltas);
+    status = storeMatchResult(store, &res, deltas);
     assert(status == OK);
 
     assert(sqlite3_prepare_v2(db, "SELECT status FROM matches WHERE match_id = ?;", -1, &stmt,
@@ -584,7 +584,7 @@ static void testProfileStatsFinalizeAccumulationAndOverwrite(void) {
     deltas1[0].peakElo = 1516;
     deltas1[0].unlocked = BADGE_FIRST_WIN;
 
-    assert(storeFinalize(store, &res1, deltas1) == OK);
+    assert(storeMatchResult(store, &res1, deltas1) == OK);
 
     ProfileStats stats;
     assert(storeProfileStats(store, uid, &stats) == OK);
@@ -631,7 +631,7 @@ static void testProfileStatsFinalizeAccumulationAndOverwrite(void) {
     deltas2[0].peakElo = 1516;
     deltas2[0].unlocked = 0;
 
-    assert(storeFinalize(store, &res2, deltas2) == OK);
+    assert(storeMatchResult(store, &res2, deltas2) == OK);
 
     assert(storeProfileStats(store, uid, &stats) == OK);
     assert(stats.matches == 2);
@@ -666,7 +666,7 @@ static void testProfileStatsFinalizeAccumulationAndOverwrite(void) {
     deltas3[0].peakElo = 1805;
     deltas3[0].unlocked = BADGE_DIAMOND;
 
-    assert(storeFinalize(store, &res3, deltas3) == OK);
+    assert(storeMatchResult(store, &res3, deltas3) == OK);
 
     assert(storeProfileStats(store, uid, &stats) == OK);
     assert(stats.matches == 3);
@@ -786,22 +786,22 @@ static void testAbortAtomic(void) {
                         "CREATE TEMP TRIGGER fail_abort_event BEFORE INSERT ON match_events "
                         "BEGIN SELECT RAISE(ABORT, 'forced'); END;",
                         NULL, NULL, NULL) == SQLITE_OK);
-    assert(storeAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == STORAGE_ERROR);
+    assert(storeMatchAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == STORAGE_ERROR);
     assert(matchStatusOf(db, mid) == MATCH_ACTIVE);
     assert(dbQueryInt(db, "SELECT count(*) FROM match_events;") == 0);
     assert(sqlite3_get_autocommit(db) != 0);
     assert(sqlite3_exec(db, "DROP TRIGGER fail_abort_event;", NULL, NULL, NULL) == SQLITE_OK);
 
     /* A second abort is refused and writes nothing more. */
-    assert(storeAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == OK);
-    assert(storeAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == INVALID_ACTION);
+    assert(storeMatchAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == OK);
+    assert(storeMatchAbort(store, (const MatchId *)&mid, &event, ABORT_DURATION_MS) == INVALID_ACTION);
     assert(matchStatusOf(db, mid) == MATCH_ABORTED);
     assert(dbQueryInt(db, "SELECT count(*) FROM match_events "
                             "WHERE type = 'MATCH_ABORTED';") == 1);
     assert(dbQueryInt(db, "SELECT duration_ms FROM matches;") == ABORT_DURATION_MS);
 
     MatchId unknown = "99999999-9999-9999-9999-999999999998";
-    assert(storeAbort(store, (const MatchId *)&unknown, &event, 0) == NOT_FOUND);
+    assert(storeMatchAbort(store, (const MatchId *)&unknown, &event, 0) == NOT_FOUND);
 
     /* A finalized match cannot be turned into an aborted one. */
     MatchId finished = "00000000-0000-0000-0000-000000000021";
@@ -813,8 +813,8 @@ static void testAbortAtomic(void) {
     res.winnerSeat = 0;
     res.winnerTeam = -1;
     res.players[0].userId = 101;
-    assert(storeFinalize(store, &res, NULL) == OK);
-    assert(storeAbort(store, (const MatchId *)&finished, &event, 0) == INVALID_ACTION);
+    assert(storeMatchResult(store, &res, NULL) == OK);
+    assert(storeMatchAbort(store, (const MatchId *)&finished, &event, 0) == INVALID_ACTION);
     assert(matchStatusOf(db, finished) == MATCH_FINALIZED);
     assert(sqlite3_get_autocommit(db) != 0);
 
@@ -870,14 +870,14 @@ static void testRankedFinalizeUpdatesEloOnce(void) {
     res.players[1].eloAfter = RANKED_LOSER_ELO;
 
     Account account;
-    assert(storeFinalize(store, &res, NULL) == OK);
+    assert(storeMatchResult(store, &res, NULL) == OK);
     assert(storeAccountGetById(store, winner, &account) == OK);
     assert(account.elo == RANKED_WINNER_ELO);
     assert(storeAccountGetById(store, loser, &account) == OK);
     assert(account.elo == RANKED_LOSER_ELO);
 
     /* Replaying the same finalize must not apply ELO twice. */
-    assert(storeFinalize(store, &res, NULL) == INVALID_ACTION);
+    assert(storeMatchResult(store, &res, NULL) == INVALID_ACTION);
     assert(storeAccountGetById(store, winner, &account) == OK);
     assert(account.elo == RANKED_WINNER_ELO);
     assert(storeAccountGetById(store, loser, &account) == OK);
@@ -1029,6 +1029,7 @@ static void testFriendReplyAcceptAndReject(void) {
 
     /* No pending request at all. */
     assert(storeFriendReply(store, bob, alice, true) == NOT_FOUND);
+    assert(dbQueryInt(storeGetDb(store), "SELECT count(*) FROM achievements;") == 0);
     assert(storeFriendReply(store, bob, alice, false) == NOT_FOUND);
 
     assert(storeFriendRequest(store, alice, bob) == OK);
@@ -1043,6 +1044,11 @@ static void testFriendReplyAcceptAndReject(void) {
     /* Reject removes the row, so the list is empty and a new request works. */
     assert(storeFriendRequest(store, carol, alice) == OK);
     assert(storeFriendReply(store, alice, carol, false) == OK);
+    /* Only the accepted pair unlocked the friend badge, not the rejected sender. */
+    Profile profile;
+    assert(storeProfileGet(store, alice, &profile) == OK && profile.badges == BADGE_FRIEND);
+    assert(storeProfileGet(store, bob, &profile) == OK && profile.badges == BADGE_FRIEND);
+    assert(storeProfileGet(store, carol, &profile) == OK && profile.badges == 0);
     FriendRow rows[STORE_FRIEND_MAX];
     size_t count = 99;
     assert(storeFriendList(store, carol, rows, &count) == OK);
@@ -1080,6 +1086,8 @@ static void testFriendRemove(void) {
     assert(storeFriendRequest(store, carol, alice) == OK);
     assert(storeFriendReply(store, alice, carol, true) == OK);
     assert(storeFriendRemove(store, bob, alice) == OK);
+    /* Alice's second friend keeps the same badge row, and removing a friend keeps the badge. */
+    assert(dbQueryInt(storeGetDb(store), "SELECT count(*) FROM achievements;") == 3);
     assert(linkOf(store, alice, bob) == FRIEND_NONE);
     assert(linkOf(store, bob, alice) == FRIEND_NONE);
     assert(linkOf(store, alice, carol) == FRIEND_ACCEPTED);
@@ -1226,7 +1234,7 @@ static void testProfileGetAfterMatches(void) {
     deltas[1].add.matches = 1;
     deltas[1].streak = -1;
     deltas[1].peakElo = PROFILE_ELO_BEFORE;
-    assert(storeFinalize(store, &ranked, deltas) == OK);
+    assert(storeMatchResult(store, &ranked, deltas) == OK);
 
     /* Unranked TWO_V_TWO where Alice (seat 1, team 1) loses to team 0. */
     const UserId teamSeats[4] = {bob, alice, 0, 0};
@@ -1236,13 +1244,13 @@ static void testProfileGetAfterMatches(void) {
     team.winnerSeat = 0;
     team.winnerTeam = 0;
     for (int i = 0; i < 4; i++) team.players[i].team = i % 2;
-    assert(storeFinalize(store, &team, NULL) == OK);
+    assert(storeMatchResult(store, &team, NULL) == OK);
 
     /* An aborted and an active match never reach the profile. */
     const char *abortedId = "00000000-0000-0000-0000-000000000032";
     startHumanMatch(store, abortedId, DRAFT, classicSeats);
     MatchEvent event = abortEvent();
-    assert(storeAbort(store, (const MatchId *)abortedId, &event, 0) == OK);
+    assert(storeMatchAbort(store, (const MatchId *)abortedId, &event, 0) == OK);
     startHumanMatch(store, "00000000-0000-0000-0000-000000000033", SIDE, classicSeats);
 
     assert(storeProfileGet(store, alice, &profile) == OK);
@@ -1296,7 +1304,7 @@ static void testProfileHistoryNewestTwenty(void) {
         startHumanMatch(store, matchId, DRAFT, seats);
         MatchResult res = finishedResult(matchId, DRAFT, seats);
         res.winnerSeat = 0;
-        assert(storeFinalize(store, &res, NULL) == OK);
+        assert(storeMatchResult(store, &res, NULL) == OK);
     }
 
     Profile profile;
@@ -1359,7 +1367,7 @@ static void testFriendAndProfileSurviveReopen(void) {
     MatchResult res = finishedResult(matchId, CLASSIC, seats);
     res.winnerSeat = 0;
     res.players[0].eloAfter = PROFILE_ELO_BEFORE + PROFILE_ELO_GAIN;
-    assert(storeFinalize(store, &res, NULL) == OK);
+    assert(storeMatchResult(store, &res, NULL) == OK);
     storeClose(store);
 
     store = NULL;

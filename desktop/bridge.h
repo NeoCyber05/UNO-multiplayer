@@ -55,9 +55,9 @@ Status bridgeInit(WebKitWebView *webView, Client **clientSlot);
  * @param[out] outJsId Id của yêu cầu để báo lỗi về đúng chỗ, bằng 0 nếu tin không hợp lệ.
  * @return OK, BAD_REQUEST nếu tin sai, BUSY nếu chưa kết nối/thiếu bộ nhớ, hoặc lỗi của clientSend.
  */
-Status bridgeDispatch(Client *client, const char *jsonText, size_t length, int32_t *outJsId);
+Status bridgeHandleUiMessage(Client *client, const char *jsonText, size_t length, int32_t *outJsId);
 /** @brief Gửi một tin tới JS. Bỏ qua khi webView hoặc envelope là NULL. */
-void bridgeEmit(WebKitWebView *webView, const Envelope *envelope);
+void bridgeSendToUi(WebKitWebView *webView, const Envelope *envelope);
 /**
  * @brief Tạo đoạn JavaScript phát sự kiện "uno:message".
  * @return Chuỗi mới, nơi gọi phải g_free. NULL nếu lỗi.

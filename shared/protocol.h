@@ -20,7 +20,7 @@ typedef struct {
     struct json_object *payload;
 } Envelope;
 
-/* Callback mượn envelope trong lúc chạy. Trả khác OK thì frameFeed dừng. */
+/* Callback mượn envelope trong lúc chạy. Trả khác OK thì frameAssemble dừng. */
 typedef Status (*FrameCallback)(const Envelope *, void *);
 
 /**
@@ -34,7 +34,7 @@ void frameReaderReset(FrameReader *reader);
  * Envelope, chuỗi type và payload chỉ có hiệu lực trong lúc callback chạy. Trả BAD_REQUEST khi
  * frame sai, hoặc mã lỗi callback. Nơi gọi nên đóng kết nối khi lỗi.
  */
-Status frameFeed(FrameReader *reader, const uint8_t *data, size_t length, FrameCallback onFrame,
+Status frameAssemble(FrameReader *reader, const uint8_t *data, size_t length, FrameCallback onFrame,
                   void *context);
 
 /**

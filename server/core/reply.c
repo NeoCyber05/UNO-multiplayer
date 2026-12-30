@@ -2,14 +2,15 @@
  * Gửi tin từ server về client.
  *
  *   appReplyOk / appReplyStatus / appReplyError   trả lời một yêu cầu, mang id của yêu cầu đó
- *   appPush                                       thông báo chủ động cho một tài khoản, id 0
- *   appSendRoomFrame                              gửi một envelope đã dựng sẵn
+ *   appPushToUser                                 thông báo chủ động cho một tài khoản, id 0
+ *   appSendToConn                                 gửi một envelope đã dựng sẵn
  *
  * Tất cả đều đi qua sendEnvelope: xếp vào bộ đệm rồi gửi ngay phần gửi được.
  */
 
 #include "server/app.h"
 #include "server/auth/accounts.h"
+#include "server/core/log.h"
 #include "server/core/util.h"
 #include <string.h>
 
@@ -49,19 +50,19 @@ static Status sendEnvelope(AppConnSlot *slot, const Envelope *envelope) {
     return connFlush(&slot->conn);
 }
 
-Status appPush(App *app, UserId user, const char *type, json_object *payload) {
+Status appPushToUser(App *app, UserId user, const char *type, json_object *payload) {
     if (!app || !user || !type || !payload) return BAD_REQUEST;
     ConnId conn;
     if (sessionsFindConn(app, user, &conn) != OK) return NOT_FOUND;
-    AppConnSlot *slot = appLiveSlot(app, conn);
+    AppConnSlot *slot = appFindLiveSlot(app, conn);
     if (!slot) return NOT_FOUND;
     /* Giao thức dành id 0 cho thông báo chủ động để client phân biệt với phản hồi. */
     Envelope push = {0, type, payload};
     return sendEnvelope(slot, &push);
 }
 
-void appSendRoomFrame(App *app, ConnId conn, const Envelope *envelope) {
-    AppConnSlot *slot = appLiveSlot(app, conn);
+void appSendToConn(App *app, ConnId conn, const Envelope *envelope) {
+    AppConnSlot *slot = appFindLiveSlot(app, conn);
     /* Lỗi gửi đã bật cờ closing, vòng poll sẽ đóng socket. */
     if (slot) (void)sendEnvelope(slot, envelope);
 }
@@ -69,7 +70,7 @@ void appSendRoomFrame(App *app, ConnId conn, const Envelope *envelope) {
 void appReplyOk(App *app, ConnId conn, int32_t id, json_object *payload) {
     if (!payload) return;
     Envelope reply = {id, "OK", payload};
-    appSendRoomFrame(app, conn, &reply);
+    appSendToConn(app, conn, &reply);
 }
 
 void appReplyError(App *app, ConnId conn, int32_t id, Status status, const char *message) {
@@ -78,7 +79,7 @@ void appReplyError(App *app, ConnId conn, int32_t id, Status status, const char 
     json_object_object_add(payload, "code", json_object_new_string(statusCode(status)));
     json_object_object_add(payload, "message", json_object_new_string(message));
     Envelope reply = {id, "ERROR", payload};
-    appSendRoomFrame(app, conn, &reply);
+    appSendToConn(app, conn, &reply);
     json_object_put(payload);
 }
 

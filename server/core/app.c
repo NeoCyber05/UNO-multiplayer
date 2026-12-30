@@ -37,23 +37,13 @@ static void handleStopSignal(int signalNumber) {
     gStopRequested = 1;
 }
 
-static void installSignals(void) {
-    /* Bỏ qua SIGPIPE để mất kết nối trong lúc gửi không làm dừng cả máy chủ. */
-    signal(SIGPIPE, SIG_IGN);
-    struct sigaction stopAction;
-    memset(&stopAction, 0, sizeof(stopAction));
-    stopAction.sa_handler = handleStopSignal;
-    sigaction(SIGINT, &stopAction, NULL);
-    sigaction(SIGTERM, &stopAction, NULL);
-}
-
 bool appStopRequested(void) {
     return gStopRequested != 0;
 }
 
 static void onMatchPush(void *context, UserId userId, const char *type, json_object *payload) {
     /* Ghế mất kết nối nhận lại trạng thái hiện tại qua RESUME. */
-    (void)appPush((App *)context, userId, type, payload);
+    (void)appPushToUser((App *)context, userId, type, payload);
 }
 
 static void onMatchEnded(void *context, const char *roomId, const MatchResult *result) {
@@ -66,7 +56,7 @@ static void onMatchEnded(void *context, const char *roomId, const MatchResult *r
         UserId user = result->players[seat].userId; /* Bằng 0 nếu là bot. */
         /* Phiên người đang rời vẫn còn gắn với socket. Đợi appUserLeave
          * ngắt phiên và gửi trạng thái offline để tránh báo online thoáng qua. */
-        if (user && user != app->leavingUser) socialPresence(app, user);
+        if (user && user != app->leavingUser) socialBroadcastPresence(app, user);
     }
 }
 
@@ -76,7 +66,8 @@ static Status onMatchStart(App *app, const RoomStart *roomStart, MatchId *outMat
     if (started != OK) return started;
     /* Cả phòng và hàng chờ báo in_match tại đây để bạn bè không nhận tin trùng. */
     for (int seat = 0; seat < ROOM_MAX_SEATS; seat++) {
-        if (!roomStart->players[seat].isBot) socialPresence(app, roomStart->players[seat].userId);
+        const PlayerSpec *player = &roomStart->players[seat];
+        if (!player->isBot) socialBroadcastPresence(app, player->userId);
     }
     return OK;
 }
@@ -86,14 +77,14 @@ void appUserLeave(App *app, ConnId conn, UserId user) {
     /* Báo mất kết nối cho trận khi phiên còn gắn. Ghế trong trận đang chạy
      * được giữ để người chơi vào lại qua RESUME hoặc LOGIN. */
     app->leavingUser = user;
-    (void)matchesConnected(app->matches, user, false, appNowMs());
+    (void)matchesSetConnected(app->matches, user, false, appNowMs());
     /* Rút cả nhóm khỏi hàng chờ khi còn tra được thành viên, trước khi rời nhóm. */
-    queueUserGone(app, user);
+    queueLeave(app, user);
     roomsDisconnect(app, user);
     sessionsDisconnect(app, conn);
     app->leavingUser = 0;
     /* Đợi ngắt phiên để trạng thái gửi cho bạn bè phản ánh việc mất kết nối. */
-    if (app->running) socialPresence(app, user);
+    if (app->running) socialBroadcastPresence(app, user);
 }
 
 Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath) {
@@ -109,7 +100,14 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath) 
     Status status = queueInit(&app->queue);
     if (status != OK) return status;
 
-    installSignals();
+    /* Bỏ qua SIGPIPE để mất kết nối trong lúc gửi không làm dừng cả máy chủ. */
+    signal(SIGPIPE, SIG_IGN);
+    struct sigaction stopAction;
+    memset(&stopAction, 0, sizeof(stopAction));
+    stopAction.sa_handler = handleStopSignal;
+    sigaction(SIGINT, &stopAction, NULL);
+    sigaction(SIGTERM, &stopAction, NULL);
+
     status = appListen(app, bindIp ? bindIp : "0.0.0.0", port);
     if (status != OK) return status;
 
@@ -122,21 +120,6 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath) 
     if (!app->matches) return BUSY;
     app->running = true;
     return OK;
-}
-
-/* Báo SERVER_SHUTDOWN trước khi đóng socket để client biết lý do mất kết nối. */
-static void announceShutdown(App *app) {
-    json_object *payload = json_object_new_object();
-    if (!payload) return;
-    for (int index = 0; index < APP_MAX_CONNS; index++) {
-        ConnId conn = {(uint32_t)index, app->slots[index].generation};
-        UserId userId = 0;
-        /* sessionsUser cũng loại các ô trống và kết nối chưa đăng nhập. */
-        if (sessionsUser(app, conn, &userId) == OK) {
-            (void)appPush(app, userId, "SERVER_SHUTDOWN", payload);
-        }
-    }
-    json_object_put(payload);
 }
 
 void appCleanup(App *app) {
@@ -181,7 +164,18 @@ int appRun(const char *bindIp, uint16_t port, const char *dbPath, int heartbeatM
         printf("PORT %u\n", app->boundPort);
         fflush(stdout);
         appPollLoop(app);
-        announceShutdown(app);
+
+        /* Báo SERVER_SHUTDOWN trước khi đóng socket để client biết lý do mất kết nối. */
+        json_object *payload = json_object_new_object();
+        for (int index = 0; index < APP_MAX_CONNS; index++) {
+            ConnId conn = {(uint32_t)index, app->slots[index].generation};
+            UserId userId = 0;
+            /* sessionsFindUser cũng loại các ô trống và kết nối chưa đăng nhập. */
+            if (sessionsFindUser(app, conn, &userId) == OK) {
+                (void)appPushToUser(app, userId, "SERVER_SHUTDOWN", payload);
+            }
+        }
+        json_object_put(payload);
     } else {
         fprintf(stderr, "Failed to initialize server (error %d)\n", status);
     }

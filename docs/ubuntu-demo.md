@@ -105,6 +105,18 @@ build/uno-server --bind 0.0.0.0 --port 9090 --db runtime/uno.db --log
 
 `#3` là số thứ tự kết nối, `UNO#4` là tài khoản. Log không in nội dung bản tin nên không lộ mật khẩu, token hay bài. PING không được in vì đến liên tục, xem bằng Wireshark. Muốn gọn hơn thì lọc: thêm `| grep -v SEND` vào cuối lệnh.
 
+### Log trận đấu
+
+Thêm `--match-log runtime/matches` để mỗi trận có một file `<mã trận>.txt`, ghi bài được chia, từng nước đi kèm giờ và kết quả:
+
+```
+21:05:12 --- Lượt 7: Bách
+21:05:14 Bách đánh đổi màu +4, chọn màu đỏ
+21:05:14 Sơn nhận 5 vàng
+```
+
+Xem trận mới nhất bằng `cat "$(ls -t runtime/matches/*.txt | head -1)"`. File có bài của mọi người chơi nên chỉ để trên máy chạy server. Code của cả hai loại log nằm trong `server/core/log.c`.
+
 ### Wireshark
 
 Cài một lần. Khi được hỏi có cho người dùng thường bắt gói tin không, chọn **Yes**. Không chạy Wireshark bằng `sudo` vì khi đó plugin không được nạp.

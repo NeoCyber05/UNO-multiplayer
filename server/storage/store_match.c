@@ -66,7 +66,7 @@ static sqlite3_stmt *prepareEventInsert(Store *store) {
                           "VALUES (?, ?, ?, ?, ?, ?);");
 }
 
-Status storeEvents(Store *store, const MatchId *matchId, const EventBatch *batch) {
+Status storeMatchEvents(Store *store, const MatchId *matchId, const EventBatch *batch) {
     if (!store || !matchId || !batch) return BAD_REQUEST;
     if (batch->count == 0) return OK;
     const char *id = (const char *)matchId;
@@ -102,23 +102,7 @@ static Status applyProfileDelta(Store *store, UserId userId, const char *matchId
     sqlite3_bind_int64(stmt, 8, delta->bestStreak);
     sqlite3_bind_int(stmt, 9, delta->peakElo);
     if (storeStepAndFinalize(stmt) != SQLITE_DONE) return STORAGE_ERROR;
-
-    /* Mỗi bit huy hiệu mới tương ứng một dòng trong bảng achievements. */
-    stmt = storePrepare(store, "INSERT OR IGNORE INTO achievements (user_id, badge, unlocked_at, "
-                          "match_id) VALUES (?, ?, ?, ?);");
-    int resultCode = SQLITE_DONE;
-    for (int bitIndex = 0; bitIndex < 32 && resultCode == SQLITE_DONE; bitIndex++) {
-        uint32_t bit = 1u << bitIndex;
-        if (!(delta->unlocked & bit)) continue;
-        sqlite3_reset(stmt);
-        sqlite3_bind_int64(stmt, 1, (sqlite3_int64)userId);
-        sqlite3_bind_int64(stmt, 2, bit);
-        sqlite3_bind_int64(stmt, 3, (sqlite3_int64)time(NULL));
-        sqlite3_bind_text(stmt, 4, matchId, -1, SQLITE_STATIC);
-        resultCode = sqlite3_step(stmt);
-    }
-    sqlite3_finalize(stmt);
-    return resultCode == SQLITE_DONE ? OK : STORAGE_ERROR;
+    return storeBadgesUnlock(store, userId, delta->unlocked, matchId);
 }
 
 static int updateSeat(sqlite3_stmt *stmt, const char *matchId, int seat,
@@ -153,8 +137,8 @@ static sqlite3_stmt *prepareSeatUpdate(Store *store) {
         "WHERE match_id = ? AND seat = ?;");
 }
 
-Status storeForfeit(Store *store, const MatchResult *result, int seat, const MatchEvent *event,
-                    const ProfileDelta *delta) {
+Status storeMatchForfeit(Store *store, const MatchResult *result, int seat, const MatchEvent *event,
+                         const ProfileDelta *delta) {
     if (!store || !result || !event || !delta || seat < 0 || seat >= 4) return BAD_REQUEST;
     const PlayerResult *player = &result->players[seat];
     const char *id = (const char *)result->matchId;
@@ -181,7 +165,7 @@ Status storeForfeit(Store *store, const MatchResult *result, int seat, const Mat
     return storeCommit(store);
 }
 
-Status storeFinalize(Store *store, const MatchResult *result, const ProfileDelta deltas[4]) {
+Status storeMatchResult(Store *store, const MatchResult *result, const ProfileDelta deltas[4]) {
     if (!store || !result) return BAD_REQUEST;
     const char *id = (const char *)result->matchId;
 
@@ -206,7 +190,7 @@ Status storeFinalize(Store *store, const MatchResult *result, const ProfileDelta
     stmt = prepareSeatUpdate(store);
     for (int seat = 0; seat < 4 && status == OK; seat++) {
         const PlayerResult *player = &result->players[seat];
-        if (player->left) continue; /* storeForfeit đã ghi lúc rời trận. */
+        if (player->left) continue; /* storeMatchForfeit đã ghi lúc rời trận. */
         if (updateSeat(stmt, id, seat, player) != SQLITE_DONE) status = STORAGE_ERROR;
         if (player->userId == 0) continue;
         if (status == OK && result->ranked) status = updateElo(store, player->userId, player->eloAfter);
@@ -217,8 +201,8 @@ Status storeFinalize(Store *store, const MatchResult *result, const ProfileDelta
     return storeCommit(store);
 }
 
-Status storeAbort(Store *store, const MatchId *matchId, const MatchEvent *event,
-                  uint64_t durationMs) {
+Status storeMatchAbort(Store *store, const MatchId *matchId, const MatchEvent *event,
+                       uint64_t durationMs) {
     if (!store || !matchId || !event) return BAD_REQUEST;
     const char *id = (const char *)matchId;
 

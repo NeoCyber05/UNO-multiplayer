@@ -31,16 +31,6 @@ Party *partyFindByCode(Rooms *rooms, const char *code) {
     return NULL;
 }
 
-/* Gửi kèm tên và avatar vì người vào bằng mã có thể không nằm trong danh sách bạn bè. */
-static json_object *partyMemberJson(App *app, UserId user) {
-    Account account = roomLoadIdentity(app, user);
-    json_object *member = json_object_new_object();
-    json_object_object_add(member, "userId", jsonUserId(user));
-    json_object_object_add(member, "name", json_object_new_string(account.name));
-    json_object_object_add(member, "avatar", json_object_new_string(account.avatar));
-    return member;
-}
-
 static json_object *partyStateJson(App *app, const Party *party) {
     struct json_object *payload = json_object_new_object();
     json_object_object_add(payload, "partyId", json_object_new_int((int)party->partyId));
@@ -51,7 +41,13 @@ static json_object *partyStateJson(App *app, const Party *party) {
 
     struct json_object *membersJson = json_object_new_array();
     for (size_t i = 0; i < party->memberCount; i++) {
-        json_object_array_add(membersJson, partyMemberJson(app, party->members[i]));
+        /* Gửi kèm tên và avatar vì người vào bằng mã có thể không nằm trong danh sách bạn bè. */
+        Account account = roomLoadIdentity(app, party->members[i]);
+        json_object *member = json_object_new_object();
+        json_object_object_add(member, "userId", jsonUserId(party->members[i]));
+        json_object_object_add(member, "name", json_object_new_string(account.name));
+        json_object_object_add(member, "avatar", json_object_new_string(account.avatar));
+        json_object_array_add(membersJson, member);
     }
     json_object_object_add(payload, "members", membersJson);
     return payload;
@@ -62,7 +58,7 @@ void partyBroadcastState(App *app, const Party *party) {
 
     json_object *payload = partyStateJson(app, party);
     for (size_t i = 0; i < party->memberCount; i++) {
-        (void)appPush(app, party->members[i], "PARTY_STATE", payload);
+        (void)appPushToUser(app, party->members[i], "PARTY_STATE", payload);
     }
     json_object_put(payload);
 }
@@ -71,7 +67,7 @@ void partySyncUser(App *app, UserId user) {
     const Party *party = partyFindByUser(app->rooms, user);
     if (!party) return;
     json_object *payload = partyStateJson(app, party);
-    (void)appPush(app, user, "PARTY_STATE", payload);
+    (void)appPushToUser(app, user, "PARTY_STATE", payload);
     json_object_put(payload);
 }
 
@@ -84,7 +80,7 @@ void partyLeave(Rooms *rooms, UserId userId) {
     if (app) {
         Party left = {.partyId = party->partyId, .mode = party->mode, .revision = party->revision};
         json_object *payload = partyStateJson(app, &left);
-        (void)appPush(app, userId, "PARTY_STATE", payload);
+        (void)appPushToUser(app, userId, "PARTY_STATE", payload);
         json_object_put(payload);
     }
 
@@ -100,8 +96,8 @@ void partyLeave(Rooms *rooms, UserId userId) {
         memset(party, 0, sizeof *party);
     }
     if (app && app->running) {
-        if (userId != app->leavingUser) socialPresence(app, userId);
-        if (remaining) socialPresence(app, remaining);
+        if (userId != app->leavingUser) socialBroadcastPresence(app, userId);
+        if (remaining) socialBroadcastPresence(app, remaining);
     }
 }
 
@@ -118,7 +114,7 @@ Party *partyCreate(Rooms *rooms, UserId leaderId, Mode mode) {
     return NULL;
 }
 
-bool partyAdd(const RoomRequest *request, Party *party) {
+bool partyAddMember(const RoomRequest *request, Party *party) {
     App *app = request->app;
     if (party->memberCount >= PARTY_MAX_MEMBERS) {
         roomReplyError(request, ROOM_FULL, "Party is full");
@@ -130,7 +126,7 @@ bool partyAdd(const RoomRequest *request, Party *party) {
         roomReplyError(request, BUSY, "Party is in matchmaking or a match");
         return false;
     }
-    if (!roomLeaveAlone(request)) return false;
+    if (!roomLeaveIfAlone(request)) return false;
     party->members[party->memberCount++] = request->user;
     party->revision++;
     partyBroadcastState(app, party);
@@ -150,10 +146,10 @@ void partyJoinByCode(const RoomRequest *request, Party *party) {
         roomReplyError(request, BUSY, "Already in this party");
         return;
     }
-    if (!partyAdd(request, party)) return;
+    if (!partyAddMember(request, party)) return;
     replyParty(request, party);
-    socialPresence(request->app, party->leaderId);
-    socialPresence(request->app, request->user);
+    socialBroadcastPresence(request->app, party->leaderId);
+    socialBroadcastPresence(request->app, request->user);
 }
 
 void handlePartyCreate(const RoomRequest *request) {
@@ -163,11 +159,11 @@ void handlePartyCreate(const RoomRequest *request) {
         roomReplyError(request, BAD_REQUEST, "Party mode must be 2v2 or side");
         return;
     }
-    if (roomRejectUnavailable(request)) return;
+    if (roomRejectIfBusy(request)) return;
     /* Sau trận, hai người vẫn chung nhóm nên quay về phòng cũ thay vì tạo nhóm mới. */
     Party *party = partyFindByUser(app->rooms, request->user);
     if (!party || party->mode != mode) {
-        if (!roomLeaveAlone(request)) return;
+        if (!roomLeaveIfAlone(request)) return;
         party = partyCreate(app->rooms, request->user, mode);
         if (!party) {
             roomReplyError(request, SERVER_FULL, "Server party capacity reached");
@@ -177,13 +173,13 @@ void handlePartyCreate(const RoomRequest *request) {
     /* Trạng thái đi trước phản hồi để client đã có phòng khi chuyển trang. */
     partyBroadcastState(app, party);
     replyParty(request, party);
-    socialPresence(app, request->user);
+    socialBroadcastPresence(app, request->user);
 }
 
 void handlePartyLeave(const RoomRequest *request) {
     App *app = request->app;
     /* Rút entry khi còn tra được thành viên, để hàng chờ báo cho cả hai. */
-    if (partyFindByUser(app->rooms, request->user)) queueUserGone(app, request->user);
+    if (partyFindByUser(app->rooms, request->user)) queueLeave(app, request->user);
     partyLeave(app->rooms, request->user);
     roomReplyOk(request, NULL);
 }
@@ -199,7 +195,7 @@ void handlePartyKick(const RoomRequest *request) {
         roomReplyError(request, FORBIDDEN, "Only the leader can remove a teammate");
         return;
     }
-    if (roomRejectUnavailable(request)) return;
+    if (roomRejectIfBusy(request)) return;
     UserId kicked = party->members[0] == request->user ? party->members[1] : party->members[0];
     partyLeave(app->rooms, kicked);
     roomPushKicked(app, kicked);

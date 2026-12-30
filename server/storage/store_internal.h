@@ -54,4 +54,14 @@ Status storeRollback(Store *store, Status status);
  */
 Status storeCommit(Store *store);
 
+/**
+ * @brief Lưu các thành tựu vừa mở, bỏ qua thành tựu đã có. Gọi trong một giao dịch đang mở.
+ * @param[in] store   Kho dữ liệu.
+ * @param[in] userId  Người mở thành tựu.
+ * @param[in] badges  Các bit BadgeBit.
+ * @param[in] matchId Trận mở thành tựu, chuỗi rỗng nếu không phải do trận đấu.
+ * @return OK, hoặc STORAGE_ERROR.
+ */
+Status storeBadgesUnlock(Store *store, UserId userId, uint32_t badges, const char *matchId);
+
 #endif

@@ -7,17 +7,6 @@ enum {
     LENGTH_PREFIX_SIZE = 4
 };
 
-static struct json_object *parseJson(const uint8_t *body, size_t length) {
-    struct json_tokener *tokener = json_tokener_new();
-    if (!tokener) return NULL;
-    struct json_object *root = json_tokener_parse_ex(tokener, (const char *)body, (int)length);
-    bool parsed = json_tokener_get_error(tokener) == json_tokener_success;
-    json_tokener_free(tokener);
-    if (parsed) return root;
-    json_object_put(root);
-    return NULL;
-}
-
 /**
  * @brief Kiểm tra và đọc các trường của envelope.
  * @param[in]  root Đối tượng JSON gốc của frame.
@@ -50,10 +39,17 @@ static bool readEnvelope(struct json_object *root, Envelope *out) {
  * @param[in] context Đối số truyền lại cho callback.
  * @return Mã của callback, hoặc BAD_REQUEST nếu frame sai.
  */
-static Status decode(const uint8_t *body, size_t length, FrameCallback onFrame, void *context) {
-    struct json_object *root = parseJson(body, length);
+static Status decodeFrame(const uint8_t *body, size_t length, FrameCallback onFrame,
+                          void *context) {
+    struct json_tokener *tokener = json_tokener_new();
+    if (!tokener) return BAD_REQUEST;
+    struct json_object *root = json_tokener_parse_ex(tokener, (const char *)body, (int)length);
+    bool parsed = json_tokener_get_error(tokener) == json_tokener_success;
+    json_tokener_free(tokener);
+
     Envelope envelope;
-    Status status = readEnvelope(root, &envelope) ? onFrame(&envelope, context) : BAD_REQUEST;
+    Status status = BAD_REQUEST;
+    if (parsed && readEnvelope(root, &envelope)) status = onFrame(&envelope, context);
     json_object_put(root);
     return status;
 }
@@ -68,8 +64,8 @@ static Status decode(const uint8_t *body, size_t length, FrameCallback onFrame, 
  * @param[in]     targetLength Số byte cần có trong buffer.
  * @return true nếu buffer đã đủ targetLength byte.
  */
-static bool fillReader(FrameReader *reader, const uint8_t **data, size_t *length,
-                       size_t targetLength) {
+static bool fillFrameBuffer(FrameReader *reader, const uint8_t **data, size_t *length,
+                            size_t targetLength) {
     size_t take = targetLength - reader->used;
     if (take > *length) take = *length;
     memcpy(reader->buffer + reader->used, *data, take);
@@ -83,13 +79,13 @@ void frameReaderReset(FrameReader *reader) {
     reader->used = 0;
 }
 
-Status frameFeed(FrameReader *reader, const uint8_t *data, size_t length, FrameCallback onFrame,
+Status frameAssemble(FrameReader *reader, const uint8_t *data, size_t length, FrameCallback onFrame,
                   void *context) {
     if (!reader || (!data && length) || !onFrame) return BAD_REQUEST;
     while (length) {
         /* TCP có thể chia nhỏ cả tiền tố độ dài, nên giữ từng phần đã đọc. */
         if (reader->used < LENGTH_PREFIX_SIZE &&
-            !fillReader(reader, &data, &length, LENGTH_PREFIX_SIZE)) {
+            !fillFrameBuffer(reader, &data, &length, LENGTH_PREFIX_SIZE)) {
             return OK;
         }
         /* Đổi tiền tố từ thứ tự byte mạng sang thứ tự byte của máy. */
@@ -97,9 +93,10 @@ Status frameFeed(FrameReader *reader, const uint8_t *data, size_t length, FrameC
         memcpy(&bodyLength, reader->buffer, LENGTH_PREFIX_SIZE);
         bodyLength = ntohl(bodyLength);
         if (!bodyLength || bodyLength > FRAME_MAX_JSON) return BAD_REQUEST;
-        if (!fillReader(reader, &data, &length, LENGTH_PREFIX_SIZE + bodyLength)) return OK;
+        if (!fillFrameBuffer(reader, &data, &length, LENGTH_PREFIX_SIZE + bodyLength)) return OK;
         reader->used = 0;
-        Status status = decode(reader->buffer + LENGTH_PREFIX_SIZE, bodyLength, onFrame, context);
+        Status status = decodeFrame(reader->buffer + LENGTH_PREFIX_SIZE, bodyLength, onFrame,
+                                    context);
         if (status != OK) return status;
     }
     return OK;

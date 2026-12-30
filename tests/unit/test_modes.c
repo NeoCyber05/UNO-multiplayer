@@ -19,7 +19,7 @@ static void testTeams(Mode mode, const int expected[4]) {
         Intent intent = {
             .kind = PLAY, .turnNo = end.turnNo, .color = card.color == WILD_COLOR ? RED : NO_COLOR};
         strcpy(intent.cardId, card.id);
-        assert(gameApply(&end, seat, &intent, &events) == OK && end.phase == FINISHED);
+        assert(gameApplyMove(&end, seat, &intent, &events) == OK && end.phase == FINISHED);
         assert(end.winnerSeat == seat && end.winnerTeam == expected[seat]);
     }
 }
@@ -56,15 +56,15 @@ int main(void) {
         inventory(&game);
         Game before = game;
         Intent intent = {.kind = PLAY, .turnNo = game.turnNo};
-        assert(gameApply(&game, seat, &intent, &events) == INVALID_ACTION);
-        assert(gameTimeout(&game, game.turnNo, &events) == INVALID_ACTION);
+        assert(gameApplyMove(&game, seat, &intent, &events) == INVALID_ACTION);
+        assert(gameTurnTimeout(&game, game.turnNo, &events) == INVALID_ACTION);
         assert(gameDraftTimeout(&game, draftTurn + 1, &events) == STALE_TURN);
         intent = (Intent){.kind = DRAFT_PICK, .draftTurn = draftTurn + 1, .index = 0};
-        assert(gameApply(&game, seat, &intent, &events) == STALE_TURN);
+        assert(gameApplyMove(&game, seat, &intent, &events) == STALE_TURN);
         intent.draftTurn = draftTurn;
-        assert(gameApply(&game, (seat + 1) % 4, &intent, &events) == NOT_YOUR_TURN);
+        assert(gameApplyMove(&game, (seat + 1) % 4, &intent, &events) == NOT_YOUR_TURN);
         intent.index = -1;
-        assert(gameApply(&game, seat, &intent, &events) == INVALID_ACTION);
+        assert(gameApplyMove(&game, seat, &intent, &events) == INVALID_ACTION);
         int low = 0, high = 3;
         while (!game.draft.offers[low].occupied)
             low++;
@@ -73,7 +73,7 @@ int main(void) {
         for (int i = 0; i < 4; i++) {
             if (!game.draft.offers[i].occupied) {
                 intent.index = i;
-                assert(gameApply(&game, seat, &intent, &events) == INVALID_ACTION);
+                assert(gameApplyMove(&game, seat, &intent, &events) == INVALID_ACTION);
             }
         }
         assert(!memcmp(&before, &game, sizeof game));
@@ -82,7 +82,7 @@ int main(void) {
         if (draftTurn % 2)
             assert(gameDraftTimeout(&game, draftTurn, &events) == OK);
         else
-            assert(gameApply(&game, seat, &intent, &events) == OK);
+            assert(gameApplyMove(&game, seat, &intent, &events) == OK);
         assert(game.hands[seat].count == before.hands[seat].count + 1);
         assert(!strcmp(game.hands[seat].cards[game.hands[seat].count - 1].id, picked.id));
     }

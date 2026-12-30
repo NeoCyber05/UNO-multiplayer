@@ -42,7 +42,7 @@ static bool isTeamMode(Mode mode) {
     return mode == TWO_V_TWO || mode == SIDE;
 }
 
-static int teamAverage(const MatchResult *result, bool winners) {
+static int teamAverageElo(const MatchResult *result, bool winners) {
     int total = 0;
     int count = 0;
     for (int seat = 0; seat < RATING_SEAT_COUNT; seat++) {
@@ -54,13 +54,13 @@ static int teamAverage(const MatchResult *result, bool winners) {
 }
 
 /* Dùng điểm trung bình của đội để hai đồng đội luôn thay đổi như nhau. */
-static int teamDelta(const MatchResult *result, int seat) {
-    int points = ratingPoints(teamAverage(result, true), teamAverage(result, false));
+static int teamEloChange(const MatchResult *result, int seat) {
+    int points = ratingPoints(teamAverageElo(result, true), teamAverageElo(result, false));
     int total = points * RATING_TEAM_OPPONENTS;
     return result->players[seat].team == result->winnerTeam ? total : -total;
 }
 
-static int soloDelta(const MatchResult *result, int seat) {
+static int soloEloChange(const MatchResult *result, int seat) {
     if (result->winnerSeat < 0) return 0;
     int winnerElo = result->players[result->winnerSeat].eloBefore;
     if (seat != result->winnerSeat) {
@@ -111,7 +111,8 @@ void ratingApply(MatchResult *result, const bool isBot[4]) {
             player->eloAfter = player->eloBefore;
             continue;
         }
-        int delta = isTeamMode(result->mode) ? teamDelta(result, seat) : soloDelta(result, seat);
+        int delta = isTeamMode(result->mode) ? teamEloChange(result, seat)
+                                             : soloEloChange(result, seat);
         player->eloAfter = clampElo(player->eloBefore + delta);
     }
 }

@@ -11,7 +11,7 @@ CFLAGS += -std=c11 -Wall -Wextra -Wpedantic -Werror -pthread
 LDLIBS += $(shell pkg-config --libs json-c sqlite3) -lcrypt
 
 shared := $(wildcard shared/*.c)
-server_dirs := server server/core server/auth server/game server/lobby server/storage
+server_dirs := server server/core server/auth server/game server/bot server/lobby server/storage
 modules := $(filter-out server/main.c,$(wildcard $(addsuffix /*.c,$(server_dirs))))
 desktop_modules := $(filter-out desktop/main.c,$(wildcard desktop/*.c))
 headers := $(wildcard shared/*.h $(addsuffix /*.h,$(server_dirs)) desktop/*.h)

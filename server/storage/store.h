@@ -56,31 +56,32 @@ Status storeMatchStart(Store *store, const MatchId *matchId, const PlayerSpec pl
  *
  * Lô rỗng thành công. Mã trận lạ hoặc số thứ tự đã lưu trả INVALID_ACTION.
  */
-Status storeEvents(Store *store, const MatchId *matchId, const EventBatch *batch);
+Status storeMatchEvents(Store *store, const MatchId *matchId, const EventBatch *batch);
 
 /**
  * @brief Chốt kết quả, ghế, ELO và hồ sơ trong một giao dịch.
  *
- * Điền eloAfter trước khi gọi. deltas có thể là NULL. Bỏ qua người đã được storeForfeit xử thua,
+ * Điền eloAfter trước khi gọi. deltas có thể là NULL. Bỏ qua người đã được storeMatchForfeit xử thua,
  * vì họ có thể đang chơi trận khác với ELO mới. Trận chưa tồn tại trả NOT_FOUND, trận đã xử
  * lý trả INVALID_ACTION.
  */
-Status storeFinalize(Store *store, const MatchResult *result, const ProfileDelta deltas[4]);
+Status storeMatchResult(Store *store, const MatchResult *result, const ProfileDelta deltas[4]);
 
 /**
  * @brief Xử thua người bỏ trận: ghi sự kiện, ghế, ELO và hồ sơ trong một giao dịch.
  *
  * Trận vẫn ACTIVE cho những người còn lại. Trận không còn ACTIVE trả INVALID_ACTION.
  */
-Status storeForfeit(Store *store, const MatchResult *result, int seat, const MatchEvent *event,
-                    const ProfileDelta *delta);
+Status storeMatchForfeit(Store *store, const MatchResult *result, int seat, const MatchEvent *event,
+                         const ProfileDelta *delta);
 
 /**
  * @brief Đánh dấu ABORTED và ghi sự kiện hủy trong một giao dịch.
  *
  * Trận không còn ACTIVE trả INVALID_ACTION.
  */
-Status storeAbort(Store *store, const MatchId *id, const MatchEvent *event, uint64_t durationMs);
+Status storeMatchAbort(Store *store, const MatchId *id, const MatchEvent *event,
+                       uint64_t durationMs);
 
 enum { STORE_LEADERBOARD_MAX = 20 };
 
@@ -116,6 +117,7 @@ Status storeFriendRequest(Store *store, UserId from, UserId to);
 /**
  * @brief Chấp nhận hoặc xóa lời mời đang chờ gửi từ requester đến me.
  *
+ * Chấp nhận thì cả hai cùng mở thành tựu BADGE_FRIEND nếu chưa có.
  * Trả NOT_FOUND nếu lời mời không còn hoặc sai chiều.
  */
 Status storeFriendReply(Store *store, UserId me, UserId requester, bool accept);

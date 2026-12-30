@@ -217,6 +217,20 @@ class TestSocial(unittest.TestCase):
             finally:
                 close_all([alice, bob])
 
+    def test_first_friend_unlocks_badge_for_both(self):
+        with ServerProcess() as server:
+            alice, bob = login_many(server, 2)
+            try:
+                def badges(client):
+                    return assert_ok(self, client.request("PROFILE_GET", {}))["profile"]["badges"]
+
+                self.assertEqual(badges(alice), [])
+                make_friends(self, alice, bob)
+                self.assertEqual(badges(alice), ["first-friend"])
+                self.assertEqual(badges(bob), ["first-friend"])
+            finally:
+                close_all([alice, bob])
+
     def test_profile_privacy(self):
         with ServerProcess() as server:
             alice, bob = login_many(server, 2)

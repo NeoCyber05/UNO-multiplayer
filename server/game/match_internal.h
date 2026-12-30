@@ -14,7 +14,7 @@
  * @param[out] intent  Lệnh đã kiểm tra kiểu và phạm vi.
  * @return true nếu payload hợp lệ.
  */
-bool matchReadIntent(const Envelope *request, Intent *intent);
+bool matchReadCommand(const Envelope *request, Intent *intent);
 
 /**
  * @brief Tạo kết quả trận từ trạng thái ván cuối.

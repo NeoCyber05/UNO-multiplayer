@@ -1,4 +1,4 @@
-#include "server/game/bot.h"
+#include "server/bot/bot.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -11,8 +11,8 @@ static Intent choose(Game *game, BotLevel level, uint64_t *randomState) {
     assert(viewBuild(game, game->turn, &view) == OK);
     uint64_t copy = *randomState;
     Intent intent, repeatedIntent;
-    assert(botChoose(&view, level, randomState, &intent) == OK);
-    assert(botChoose(&view, level, &copy, &repeatedIntent) == OK && *randomState == copy);
+    assert(botChooseMove(&view, level, randomState, &intent) == OK);
+    assert(botChooseMove(&view, level, &copy, &repeatedIntent) == OK && *randomState == copy);
     assert(intent.kind == repeatedIntent.kind && intent.index == repeatedIntent.index &&
            intent.color == repeatedIntent.color && !strcmp(intent.cardId, repeatedIntent.cardId));
     return intent;
@@ -44,8 +44,8 @@ static void testTactics(void) {
     assert(viewBuild(&game, 0, &view) == OK);
     view.canDraw = false;
     view.canPass = true;
-    assert(botChoose(&view, EASY, &randomState, &intent) == OK && intent.kind == PASS);
-    assert(viewBuild(&game, 1, &view) == OK && botChoose(&view, HARD, &randomState, &intent) != OK);
+    assert(botChooseMove(&view, EASY, &randomState, &intent) == OK && intent.kind == PASS);
+    assert(viewBuild(&game, 1, &view) == OK && botChooseMove(&view, HARD, &randomState, &intent) != OK);
 }
 
 /* Lấy đúng lá này khỏi chồng rút để ván vẫn đủ 112 lá khác nhau. */
@@ -151,7 +151,7 @@ int main(void) {
             int steps = 0;
             while (game.phase != FINISHED && steps++ < 2000) {
                 Intent intent = choose(&game, level, &randomState);
-                assert(gameApply(&game, game.turn, &intent, &events) == OK);
+                assert(gameApplyMove(&game, game.turn, &intent, &events) == OK);
                 uno |= intent.kind == SAY_UNO;
                 draft |= intent.kind == DRAFT_PICK;
                 wild |= intent.kind == PLAY && intent.color != NO_COLOR;

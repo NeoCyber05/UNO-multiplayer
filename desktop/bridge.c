@@ -1,8 +1,8 @@
 /*
  * Chuyển tin giữa JavaScript và server. Xem bridge.h để biết định dạng tin.
  *
- *   Gửi đi:   JS -> onScriptMessageUno -> bridgeDispatch -> clientSend -> server
- *   Nhận về:  server -> connection.c -> bridgeEmit -> sự kiện "uno:message" -> JS
+ *   Gửi đi:   JS -> onMessageFromUi -> bridgeHandleUiMessage -> clientSend -> server
+ *   Nhận về:  server -> connection.c -> bridgeSendToUi -> sự kiện "uno:message" -> JS
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -30,11 +30,6 @@ void bridgeSetDisconnectCallback(BridgeDisconnectCallback callback, void *contex
 void bridgeSetReadyCallback(BridgeReadyCallback callback, void *context) {
     gReadyCallback = callback;
     gReadyContext = context;
-}
-
-/* Phân biệt kết nối đã hỏng với lỗi chỉ của một yêu cầu, ví dụ tin quá dài. */
-static bool clientIsBroken(const Client *client) {
-    return client->conn.fd < 0 || client->conn.closing;
 }
 
 /*
@@ -69,7 +64,8 @@ static Status parseBridgeRequest(const char *text, size_t length, json_object **
     return OK;
 }
 
-Status bridgeDispatch(Client *client, const char *jsonText, size_t length, int32_t *outJsId) {
+Status bridgeHandleUiMessage(Client *client, const char *jsonText, size_t length,
+                             int32_t *outJsId) {
     if (outJsId) *outJsId = 0;
     json_object *root = NULL;
     Envelope request;
@@ -104,8 +100,10 @@ Status bridgeDispatch(Client *client, const char *jsonText, size_t length, int32
 /* Mọi nhánh đều về đây để root luôn được giải phóng đúng một lần. */
 done:
     json_object_put(root);
-    /* Gọi sau cùng vì callback này giải phóng client. */
-    if (sentToClient && status != OK && clientIsBroken(client) && gDisconnectCallback) {
+    /* Chỉ báo mất kết nối khi socket đã hỏng, không báo khi lỗi của riêng một yêu cầu, ví dụ
+     * tin quá dài. Gọi sau cùng vì callback này giải phóng client. */
+    if (sentToClient && status != OK && (client->conn.fd < 0 || client->conn.closing) &&
+        gDisconnectCallback) {
         gDisconnectCallback(gDisconnectContext);
     }
     return status;
@@ -137,7 +135,7 @@ char *bridgeFormatEmitScript(const Envelope *envelope) {
     return script;
 }
 
-void bridgeEmit(WebKitWebView *webView, const Envelope *envelope) {
+void bridgeSendToUi(WebKitWebView *webView, const Envelope *envelope) {
     if (!webView || !envelope) return;
 
     gchar *script = bridgeFormatEmitScript(envelope);
@@ -157,22 +155,10 @@ typedef struct {
     Client **clientSlot;
 } BridgeState;
 
-/* Trả ERROR mang đúng id của yêu cầu, để phía JS không phải chờ phản hồi không bao giờ tới. */
-static void emitRequestError(WebKitWebView *webView, int32_t jsId, const char *code,
-                               const char *message) {
-    struct json_object *payload = json_object_new_object();
-    if (!payload) return;
-    json_object_object_add(payload, "code", json_object_new_string(code));
-    json_object_object_add(payload, "message", json_object_new_string(message));
-    Envelope error = {jsId, "ERROR", payload};
-    bridgeEmit(webView, &error);
-    json_object_put(payload);
-}
-
 /* WebKit gọi hàm này mỗi khi JS gọi messageHandlers.uno.postMessage(). */
-static void onScriptMessageUno(WebKitUserContentManager *manager,
-                               WebKitJavascriptResult *result,
-                               gpointer userData) {
+static void onMessageFromUi(WebKitUserContentManager *manager,
+                            WebKitJavascriptResult *result,
+                            gpointer userData) {
     (void)manager;
     BridgeState *state = (BridgeState *)userData;
     if (!state) return;
@@ -184,16 +170,24 @@ static void onScriptMessageUno(WebKitUserContentManager *manager,
 
     int32_t jsId = 0;
     Client *client = *state->clientSlot;
-    Status status = bridgeDispatch(client, jsonText, strlen(jsonText), &jsId);
+    Status status = bridgeHandleUiMessage(client, jsonText, strlen(jsonText), &jsId);
     g_free(jsonText);
 
     /* Gửi thành công thì chờ server trả lời. Không có id thì không biết báo lỗi cho yêu cầu nào. */
     if (status == OK || jsId <= 0) return;
 
-    /* Đọc lại clientSlot vì bridgeDispatch có thể vừa đóng client. NULL nghĩa là mất kết nối. */
+    /* Đọc lại clientSlot vì bridgeHandleUiMessage có thể vừa đóng client.
+     * NULL nghĩa là mất kết nối. */
     const char *code = *state->clientSlot == NULL ? "DISCONNECTED" : statusCode(status);
     const char *message = *state->clientSlot == NULL ? DISCONNECTED_MESSAGE : REJECTED_MESSAGE;
-    emitRequestError(state->webView, jsId, code, message);
+    /* Trả ERROR mang đúng id của yêu cầu, để phía JS không phải chờ phản hồi không bao giờ tới. */
+    json_object *payload = json_object_new_object();
+    if (!payload) return;
+    json_object_object_add(payload, "code", json_object_new_string(code));
+    json_object_object_add(payload, "message", json_object_new_string(message));
+    Envelope error = {jsId, "ERROR", payload};
+    bridgeSendToUi(state->webView, &error);
+    json_object_put(payload);
 }
 
 Status bridgeInit(WebKitWebView *webView, Client **clientSlot) {
@@ -212,7 +206,7 @@ Status bridgeInit(WebKitWebView *webView, Client **clientSlot) {
 
     /* Nối tín hiệu trước khi đăng ký kênh "uno" để không lỡ tin nào. */
     g_signal_connect(manager, "script-message-received::uno",
-                     G_CALLBACK(onScriptMessageUno), state);
+                     G_CALLBACK(onMessageFromUi), state);
     webkit_user_content_manager_register_script_message_handler(manager, "uno");
 
     return OK;
