@@ -13,10 +13,12 @@ typedef struct {
     int elo;
 } QueueSeat;
 
+/* Chặn mode ngoài phạm vi trước khi dùng làm chỉ số mảng. */
 static bool validMode(Mode mode) {
     return (unsigned)mode < QUEUE_MODE_COUNT;
 }
 
+/* Hai chế độ này chia đội nên nhận party và cần cân bằng ELO giữa hai đội. */
 static bool isTeamMode(Mode mode) {
     return mode == TWO_V_TWO || mode == SIDE;
 }
@@ -89,12 +91,14 @@ bool queueRemove(Queue *queue, UserId user, Mode *outMode, QueueEntry *removed) 
     return false;
 }
 
+/* Đổi người ở hai ghế, dùng để thử các cách chia đội. */
 static void swapSeats(QueueSeat seats[], Seat first, Seat second) {
     QueueSeat held = seats[first];
     seats[first] = seats[second];
     seats[second] = held;
 }
 
+/* Chênh lệch tổng ELO giữa hai đội. Càng nhỏ thì trận càng cân. */
 static int teamGap(const QueueSeat seats[], const Seat (*teams)[TEAM_SIZE]) {
     return abs(seats[teams[0][0]].elo + seats[teams[0][1]].elo -
                seats[teams[1][0]].elo - seats[teams[1][1]].elo);

@@ -3,6 +3,7 @@
 #include "server/core/util.h"
 #include <stdio.h>
 
+/* Payload của ROOM_STATE: toàn bộ phòng và bốn ghế, để client vẽ lại từ đầu. */
 static json_object *roomStateJson(const Room *room) {
     static const char *const levelNames[] = {"easy", "normal", "hard"};
     json_object *payload = json_object_new_object();

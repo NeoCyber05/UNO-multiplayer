@@ -12,6 +12,7 @@
 
 static const char *const MODE_NAMES[QUEUE_MODE_COUNT] = {"classic", "2v2", "side", "draft"};
 
+/* Một người chơi trong QUEUE_STATE. elo là điểm của cả lượt chờ, với party là điểm trung bình. */
 static json_object *playerJson(App *app, UserId user, int elo) {
     Account account;
     memset(&account, 0, sizeof account);
@@ -83,6 +84,7 @@ static void broadcastMode(App *app, Mode mode, const bool only[]) {
     }
 }
 
+/* Tài khoản đang có phiên gắn với một kết nối. */
 static bool isOnline(App *app, UserId user) {
     ConnId conn;
     return sessionsFindConn(app, user, &conn) == OK;
@@ -178,6 +180,7 @@ void queueTick(App *app, uint64_t nowMs) {
     }
 }
 
+/* QUEUE_JOIN: kiểm tra người gửi và đồng đội, xếp vào hàng chờ rồi thử ghép trận ngay. */
 static void handleJoin(App *app, ConnId conn, const Envelope *envelope, UserId user) {
     const char *modeName = jsonStringField(envelope->payload, "mode");
     int modeIndex = 0;

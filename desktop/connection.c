@@ -53,6 +53,7 @@ static guint gConnectTimeoutId = NO_SOURCE;
 
 static gboolean onSocketIo(GIOChannel *source, GIOCondition condition, gpointer data);
 
+/* Thời gian hiện tại theo mili giây, chỉ dùng để đo khoảng cách giữa hai thời điểm. */
 static gint64 monotonicNowMs(void) {
     /* Đồng hồ monotonic giúp việc chỉnh giờ không ảnh hưởng timeout. */
     return g_get_monotonic_time() / G_TIME_SPAN_MILLISECOND;
@@ -96,6 +97,7 @@ static void updateSocketWatch(void) {
     gIoWatchId = g_io_add_watch(gIoChannel, cond, onSocketIo, NULL);
 }
 
+/* Ngừng theo dõi socket và bỏ channel. Không đóng socket, việc đó của clientClose. */
 static void stopSocketWatch(void) {
     removeSource(&gIoWatchId);
     if (gIoChannel) {
@@ -194,6 +196,7 @@ static int detachConnectAttempt(void) {
     return connectionSocket;
 }
 
+/* Bỏ lần kết nối đang chờ và đóng socket của nó. Không có lần nào thì không làm gì. */
 static void cancelConnectAttempt(void) {
     clientConnectAbort(detachConnectAttempt());
 }
@@ -236,6 +239,7 @@ static void finishConnect(int connectionSocket) {
     emitStatus("connected");
 }
 
+/* GTK gọi khi connect() đã có kết quả, thành công hoặc thất bại. */
 static gboolean onConnectReady(GIOChannel *source, GIOCondition condition, gpointer data) {
     (void)source;
     (void)condition;
@@ -245,6 +249,7 @@ static gboolean onConnectReady(GIOChannel *source, GIOCondition condition, gpoin
     return G_SOURCE_REMOVE;
 }
 
+/* Quá CONNECT_TIMEOUT_MS mà server chưa trả lời: bỏ lần này và hẹn thử lại. */
 static gboolean onConnectTimeout(gpointer data) {
     (void)data;
     /* Timer này sẽ tự gỡ khi callback trả G_SOURCE_REMOVE. */
@@ -276,6 +281,7 @@ static void startConnectAttempt(void) {
     gConnectTimeoutId = g_timeout_add(CONNECT_TIMEOUT_MS, onConnectTimeout, NULL);
 }
 
+/* Hết thời gian chờ thì thử kết nối lại. */
 static gboolean onReconnectTimer(gpointer data) {
     (void)data;
     gReconnectTimerId = NO_SOURCE;

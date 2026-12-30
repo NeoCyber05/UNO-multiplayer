@@ -235,6 +235,7 @@ static void serviceSlot(App *app, int slotIndex, short events) {
     if (events & (POLLERR | POLLHUP | POLLNVAL)) appCloseSlot(app, slotIndex);
 }
 
+/* Đóng các kết nối bị đánh dấu hỏng khi gửi tin, sau khi đã xử lý xong mọi client của vòng này. */
 static void closeFlaggedSlots(App *app) {
     /* Push giữa các lượt đọc có thể đánh dấu một socket chậm cần đóng. */
     for (int i = 0; i < APP_MAX_CONNS; i++) {

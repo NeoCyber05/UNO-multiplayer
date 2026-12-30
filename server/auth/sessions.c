@@ -36,6 +36,7 @@ Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token) {
     return OK;
 }
 
+/* So cả generation, để kết nối mới dùng lại ô cũ không bị nhầm với phiên trước. */
 static bool sessionUsesConn(const SessionEntry *entry, ConnId conn) {
     return entry->inUse && entry->connId.slot == conn.slot &&
            entry->connId.generation == conn.generation;
@@ -72,6 +73,7 @@ Status sessionsFindConn(App *app, UserId userId, ConnId *outConn) {
 
 enum { TOKEN_HEX_LENGTH = SESSION_TOKEN_SIZE - 1 };
 
+/* Tìm phiên theo token, kể cả phiên đang mất kết nối. Trả NULL nếu token sai hoặc đã đăng xuất. */
 static SessionEntry *findLiveToken(Sessions *sessions, const char *token) {
     if (!token || strlen(token) != TOKEN_HEX_LENGTH) return NULL;
     for (size_t index = 0; index < MAX_SESSIONS; index++) {

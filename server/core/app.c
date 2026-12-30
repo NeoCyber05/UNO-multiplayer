@@ -41,11 +41,13 @@ bool appStopRequested(void) {
     return gStopRequested != 0;
 }
 
+/* Module trận gọi hàm này để gửi tin cho người chơi mà không cần biết về socket. */
 static void onMatchPush(void *context, UserId userId, const char *type, json_object *payload) {
     /* Ghế mất kết nối nhận lại trạng thái hiện tại qua RESUME. */
     (void)appPush((App *)context, userId, type, payload);
 }
 
+/* Module trận gọi khi trận kết thúc: giải phóng phòng và báo bạn bè là người chơi đã rảnh. */
 static void onMatchEnded(void *context, const char *roomId, const MatchResult *result) {
     App *app = (App *)context;
     /* Bộ điều phối đã nhả trận để các thành viên có thể vào phòng ngay. */
@@ -60,6 +62,7 @@ static void onMatchEnded(void *context, const char *roomId, const MatchResult *r
     }
 }
 
+/* Phòng và hàng chờ gọi khi đủ bốn người: mở trận và báo bạn bè là người chơi đang trong trận. */
 static Status onMatchStart(App *app, const RoomStart *roomStart, MatchId *outMatchId) {
     if (!app || !app->matches) return BUSY;
     Status started = matchesStart(app->matches, roomStart, appNowMs(), outMatchId);

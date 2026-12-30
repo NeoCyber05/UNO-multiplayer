@@ -19,6 +19,7 @@ void accountsFormatTag(UserId userId, char outTag[ACCOUNT_TAG_SIZE]) {
     snprintf(outTag, ACCOUNT_TAG_SIZE, "UNO#%llu", (unsigned long long)userId);
 }
 
+/* Thông tin của chính người đăng nhập, trả kèm LOGIN và RESUME. Không có email và mật khẩu băm. */
 static json_object *meJson(UserId userId, const Account *account) {
     char tagText[ACCOUNT_TAG_SIZE];
     accountsFormatTag(userId, tagText);
@@ -31,6 +32,7 @@ static json_object *meJson(UserId userId, const Account *account) {
     return me;
 }
 
+/* Trả OK rồi giải phóng payload, nơi gọi không được dùng payload nữa. */
 static void replyPayload(App *app, ConnId conn, int32_t id, json_object *payload) {
     appReplyOk(app, conn, id, payload);
     json_object_put(payload);
@@ -49,6 +51,7 @@ static void releaseOtherAccount(App *app, ConnId conn, UserId incoming) {
     sessionsLogout(app, conn);
 }
 
+/* REGISTER: kiểm tra thông tin, băm mật khẩu rồi tạo tài khoản. Chưa đăng nhập luôn. */
 static void handleRegister(App *app, ConnId conn, const Envelope *envelope) {
     json_object *payload = envelope->payload;
     const char *email = readAccountText(payload, "email");
@@ -93,6 +96,7 @@ static void syncAfterLogin(App *app, UserId userId) {
     socialPresence(app, userId);
 }
 
+/* LOGIN: kiểm tra mật khẩu, ngắt thiết bị đang dùng tài khoản này rồi cấp token cho phiên mới. */
 static void handleLogin(App *app, ConnId conn, const Envelope *envelope) {
     json_object *payload = envelope->payload;
     const char *email = readAccountText(payload, "email");
@@ -135,6 +139,7 @@ static void handleLogin(App *app, ConnId conn, const Envelope *envelope) {
     syncAfterLogin(app, account.id);
 }
 
+/* RESUME: dùng token đã cấp để vào lại phiên cũ sau khi mất kết nối, không cần mật khẩu. */
 static void handleResume(App *app, ConnId conn, const Envelope *envelope) {
     const char *token = readAccountText(envelope->payload, "token");
     if (!token) {
@@ -165,6 +170,7 @@ static void handleResume(App *app, ConnId conn, const Envelope *envelope) {
     syncAfterLogin(app, userId);
 }
 
+/* LOGOUT: rời phòng và hàng chờ rồi xóa phiên. Token cũ không dùng lại được, socket vẫn mở. */
 static void handleLogout(App *app, ConnId conn, const Envelope *envelope) {
     UserId userId = 0;
     /* Socket còn gắn phiên để người rời nhận được các thông báo dọn trạng thái. */

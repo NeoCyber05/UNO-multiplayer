@@ -35,6 +35,7 @@ static void requestQuit(void) {
     gtk_main_quit();
 }
 
+/* GTK gọi khi người dùng đóng cửa sổ. */
 static void onWindowDestroy(GtkWidget *widget, gpointer data) {
     (void)widget;
     (void)data;

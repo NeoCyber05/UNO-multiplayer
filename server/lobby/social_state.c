@@ -51,6 +51,7 @@ static void addIdentity(json_object *object, UserId user, const char *name,
     json_object_object_add(object, "elo", json_object_new_int(elo));
 }
 
+/* Mảng friends của FRIEND_STATE, gồm cả bạn bè lẫn lời mời đang chờ. */
 static json_object *friendsArrayJson(App *app, const FriendRow rows[], size_t count) {
     json_object *friends = json_object_new_array();
     for (size_t index = 0; index < count; index++) {
