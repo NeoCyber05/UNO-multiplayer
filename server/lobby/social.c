@@ -93,6 +93,22 @@ static void handleFriendReply(App *app, ConnId conn, const Envelope *envelope, U
     socialPushFriendState(app, requester);
 }
 
+/* Dùng cho cả xóa bạn và thu hồi lời mời đã gửi. */
+static void handleFriendRemove(App *app, ConnId conn, const Envelope *envelope, UserId me) {
+    json_object *userObj = NULL;
+    UserId target = 0;
+    if (!json_object_object_get_ex(envelope->payload, "userId", &userObj) ||
+        !parseUserIdValue(userObj, &target)) {
+        appReplyStatus(app, conn, envelope->id, BAD_REQUEST);
+        return;
+    }
+    Status status = storeFriendRemove(app->store, me, target);
+    appReplyStatus(app, conn, envelope->id, status);
+    if (status != OK) return;
+    socialPushFriendState(app, me);
+    socialPushFriendState(app, target);
+}
+
 static void replyProfile(App *app, ConnId conn, int32_t id, json_object *profile) {
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "profile", profile);
@@ -186,6 +202,8 @@ Status socialHandle(App *app, ConnId conn, UserId me, const Envelope *envelope) 
                     "FRIEND_REQUEST") == 0) handleFriendRequest(app, conn, envelope, me);
     else if (strcmp(envelope->type,
                     "FRIEND_REPLY") == 0) handleFriendReply(app, conn, envelope, me);
+    else if (strcmp(envelope->type,
+                    "FRIEND_REMOVE") == 0) handleFriendRemove(app, conn, envelope, me);
     else if (strcmp(envelope->type, "PROFILE_GET") == 0) handleProfileGet(app, conn, envelope, me);
     else if (strcmp(envelope->type,
                     "PROFILE_UPDATE") == 0) handleProfileUpdate(app, conn, envelope, me);

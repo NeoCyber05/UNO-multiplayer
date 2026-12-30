@@ -34,6 +34,7 @@ export function useSocial() {
   const sendFriendRequest = (person) => session.request('FRIEND_REQUEST', {
     tag: person.tag ?? `UNO#${person.id}`,
   });
+  const removeFriend = (person) => session.request('FRIEND_REMOVE', { userId: person.id });
   const updateProfile = async ({ name = me.name, avatar = me.avatar }) => {
     const displayName = name === me.name ? name : name.trim();
     // Giữ nguyên tên cũ khi người chơi chỉ đổi avatar.
@@ -46,5 +47,5 @@ export function useSocial() {
       if (updated.profile ?? updated.userId) session.receive('PROFILE_STATE', updated.profile ?? updated);
     }
   };
-  return { me, friends, friendState, sendFriendRequest, updateProfile };
+  return { me, friends, friendState, sendFriendRequest, removeFriend, updateProfile };
 }

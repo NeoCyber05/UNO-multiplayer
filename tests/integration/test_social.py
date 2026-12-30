@@ -136,6 +136,44 @@ class TestSocial(unittest.TestCase):
             finally:
                 close_all([alice, bob])
 
+    def test_friend_remove(self):
+        with ServerProcess() as server:
+            alice, bob = login_many(server, 2)
+            try:
+                make_friends(self, alice, bob)
+                # Bob received the request, yet he can end the friendship too.
+                assert_ok(self, bob.request("FRIEND_REMOVE", {"userId": alice.me["userId"]}))
+                for client, other in ((alice, bob), (bob, alice)):
+                    recv_until(client, "FRIEND_STATE",
+                               lambda payload: friend_row(payload, other.me["userId"]) is None)
+                    listed = assert_ok(self, client.request("FRIEND_LIST", {}))
+                    self.assertEqual(listed["friends"], [])
+
+                self.assertEqual(error_code(alice.request(
+                    "FRIEND_REMOVE", {"userId": bob.me["userId"]})), "NOT_FOUND")
+                for payload in ({}, {"userId": "abc"}, {"userId": alice.me["userId"]}):
+                    self.assertEqual(error_code(alice.request(
+                        "FRIEND_REMOVE", payload)), "BAD_REQUEST", payload)
+
+                make_friends(self, alice, bob)
+            finally:
+                close_all([alice, bob])
+
+    def test_friend_remove_withdraws_request(self):
+        with ServerProcess() as server:
+            alice, bob = login_many(server, 2)
+            try:
+                assert_ok(self, alice.request("FRIEND_REQUEST", {"tag": bob.me["tag"]}))
+                wait_friend(bob, alice.me["userId"], lambda row: row["pending"])
+                assert_ok(self, alice.request("FRIEND_REMOVE", {"userId": bob.me["userId"]}))
+                recv_until(bob, "FRIEND_STATE",
+                           lambda payload: friend_row(payload, alice.me["userId"]) is None)
+                self.assertEqual(error_code(bob.request("FRIEND_REPLY", {
+                    "requestId": alice.me["userId"], "accept": True
+                })), "NOT_FOUND")
+            finally:
+                close_all([alice, bob])
+
     def test_presence_updates(self):
         with ServerProcess() as server:
             alice, bob = login_many(server, 2)

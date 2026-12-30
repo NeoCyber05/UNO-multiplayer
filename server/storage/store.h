@@ -121,6 +121,13 @@ Status storeFriendRequest(Store *store, UserId from, UserId to);
 Status storeFriendReply(Store *store, UserId me, UserId requester, bool accept);
 
 /**
+ * @brief Xóa liên kết giữa hai tài khoản: bạn bè hoặc lời mời đang chờ, theo cả hai chiều.
+ *
+ * Trả NOT_FOUND nếu hai tài khoản không có liên kết.
+ */
+Status storeFriendRemove(Store *store, UserId me, UserId other);
+
+/**
  * @brief Lấy cả bạn bè và lời mời.
  *
  * Bạn đã chấp nhận xếp trước, trong mỗi nhóm theo ID. Giữ nguyên count nếu SQLite báo lỗi.

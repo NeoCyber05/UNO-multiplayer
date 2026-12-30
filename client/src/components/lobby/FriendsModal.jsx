@@ -40,8 +40,43 @@ function InviteHistory({ invites, friends }) {
   );
 }
 
+/** Các nút của một dòng bạn bè. Xóa bạn phải bấm hai lần để không xóa nhầm. */
+export function FriendActions({ friend, invited, disabled, onInvite, onReply, onRemove }) {
+  const [confirming, setConfirming] = useState(false);
+  const small = 'btn btn--sm btn--ghost';
+
+  if (confirming) {
+    return (
+      <>
+        <button type="button" className="btn btn--sm btn--danger" disabled={disabled}
+          onClick={() => { setConfirming(false); onRemove(); }}>Xóa bạn</button>
+        {/* Huỷ nằm đúng chỗ nút × vừa bấm để bấm đúp không xóa luôn. key tạo nút mới thì autoFocus mới chạy. */}
+        <button key="cancel" type="button" className={small} autoFocus onClick={() => setConfirming(false)}>Huỷ</button>
+      </>
+    );
+  }
+  if (friend.incoming) {
+    return friend.requestId && [true, false].map((accept) => (
+      <button key={String(accept)} type="button" className={small}
+        onClick={() => onReply(accept)}>{accept ? 'Chấp nhận' : 'Từ chối'}</button>
+    ));
+  }
+  if (friend.pending) {
+    return <button type="button" className={small} disabled={disabled} onClick={onRemove}>Thu hồi</button>;
+  }
+  return (
+    <>
+      {friend.online && (
+        <button type="button" className={small} disabled={invited} onClick={onInvite}>{invited ? 'Đã mời' : 'Mời'}</button>
+      )}
+      <button type="button" className={small} disabled={disabled} title="Xóa bạn"
+        aria-label={`Xóa bạn ${friend.name}`} onClick={() => setConfirming(true)}><IconClose size={14} /></button>
+    </>
+  );
+}
+
 export default function FriendsModal({ open, onClose, notify, onInvite }) {
-  const { friends: list, sendFriendRequest } = useSocial();
+  const { friends: list, sendFriendRequest, removeFriend } = useSocial();
   const { request, connection } = useSession();
   const { invites, isInvited } = useInvites();
   const [tab, setTab] = useState('friends');
@@ -57,6 +92,18 @@ export default function FriendsModal({ open, onClose, notify, onInvite }) {
       await sendFriendRequest({ tag });
       notify(`Đã gửi lời mời kết bạn tới ${tag}`);
       setAddValue('');
+    } catch (error) {
+      notify(error.message);
+    }
+  };
+
+  const reply = (f, accept) => request('FRIEND_REPLY', { requestId: f.requestId, accept })
+    .catch((error) => notify(error.message));
+
+  const remove = async (f) => {
+    try {
+      await removeFriend(f);
+      notify(f.pending ? `Đã thu hồi lời mời gửi tới ${f.name}` : `Đã xóa ${f.name} khỏi danh sách bạn`);
     } catch (error) {
       notify(error.message);
     }
@@ -108,15 +155,14 @@ export default function FriendsModal({ open, onClose, notify, onInvite }) {
                   <div style={{ fontWeight: 700, fontSize: 14 }}>{f.name}</div>
                   <div className="muted friend__sub">{f.status}</div>
                 </div>
-                {f.online && !f.pending && (
-                  <button type="button" className="btn btn--sm btn--ghost" disabled={isInvited(f.id)}
-                    onClick={() => invite(f)}>{isInvited(f.id) ? 'Đã mời' : 'Mời'}</button>
-                )}
-                {f.requestId && f.incoming && [true, false].map((accept) => (
-                  <button key={String(accept)} type="button" className="btn btn--sm btn--ghost" onClick={() => {
-                    request('FRIEND_REPLY', { requestId: f.requestId, accept }).catch((error) => notify(error.message));
-                  }}>{accept ? 'Chấp nhận' : 'Từ chối'}</button>
-                ))}
+                <FriendActions
+                  friend={f}
+                  invited={isInvited(f.id)}
+                  disabled={connection !== 'connected'}
+                  onInvite={() => invite(f)}
+                  onReply={(accept) => reply(f, accept)}
+                  onRemove={() => remove(f)}
+                />
               </div>
             ))}
           </div>

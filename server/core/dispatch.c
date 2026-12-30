@@ -91,6 +91,7 @@ static const Command COMMANDS[] = {
     {"FRIEND_LIST", true, socialHandle},
     {"FRIEND_REQUEST", true, socialHandle},
     {"FRIEND_REPLY", true, socialHandle},
+    {"FRIEND_REMOVE", true, socialHandle},
     {"PROFILE_GET", true, socialHandle},
     {"PROFILE_UPDATE", true, socialHandle},
     {"LEADERBOARD_GET", true, socialHandle},

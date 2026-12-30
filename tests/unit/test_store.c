@@ -1061,6 +1061,39 @@ static void testFriendReplyAcceptAndReject(void) {
     cleanupFile(dbPath);
 }
 
+static void testFriendRemove(void) {
+    const char *dbPath = "/tmp/test_uno_store_friend_remove.db";
+    cleanupFile(dbPath);
+
+    Store *store = NULL;
+    assert(storeOpen(&store, dbPath) == OK);
+    UserId alice = createAccount(store, "alice@test.com", "Alice");
+    UserId bob = createAccount(store, "bob@test.com", "Bob");
+    UserId carol = createAccount(store, "carol@test.com", "Carol");
+
+    assert(storeFriendRemove(store, alice, bob) == NOT_FOUND);
+    assert(storeFriendRemove(store, alice, alice) == BAD_REQUEST);
+
+    /* Either side can remove, whoever sent the original request. */
+    assert(storeFriendRequest(store, alice, bob) == OK);
+    assert(storeFriendReply(store, bob, alice, true) == OK);
+    assert(storeFriendRequest(store, carol, alice) == OK);
+    assert(storeFriendReply(store, alice, carol, true) == OK);
+    assert(storeFriendRemove(store, bob, alice) == OK);
+    assert(linkOf(store, alice, bob) == FRIEND_NONE);
+    assert(linkOf(store, bob, alice) == FRIEND_NONE);
+    assert(linkOf(store, alice, carol) == FRIEND_ACCEPTED);
+    assert(storeFriendRemove(store, alice, bob) == NOT_FOUND);
+
+    /* Friends can reconnect, and the sender can withdraw a pending request. */
+    assert(storeFriendRequest(store, alice, bob) == OK);
+    assert(storeFriendRemove(store, alice, bob) == OK);
+    assert(linkOf(store, bob, alice) == FRIEND_NONE);
+
+    storeClose(store);
+    cleanupFile(dbPath);
+}
+
 enum { FRIEND_FLOOD_EXTRA = 6 };
 
 static void testFriendListAcceptedBeforePending(void) {
@@ -1350,6 +1383,7 @@ static void testFriendAndProfileSurviveReopen(void) {
 int main(void) {
     testFriendRequestRules();
     testFriendReplyAcceptAndReject();
+    testFriendRemove();
     testFriendListAcceptedBeforePending();
     testStartEloOnOldFile();
     testProfileGetAfterMatches();

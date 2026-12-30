@@ -85,6 +85,19 @@ Status storeFriendReply(Store *store, UserId me, UserId requester, bool accept) 
     return sqlite3_changes(storeGetDb(store)) == 1 ? OK : NOT_FOUND;
 }
 
+Status storeFriendRemove(Store *store, UserId me, UserId other) {
+    if (!store || me == other) return BAD_REQUEST;
+
+    /* Mỗi cặp chỉ có một dòng theo chiều người gửi lời mời, nên phải khớp cả hai chiều. */
+    sqlite3_stmt *stmt = storePrepare(store,
+        "DELETE FROM friends WHERE (user_id = ?1 AND friend_id = ?2) "
+        "OR (user_id = ?2 AND friend_id = ?1);");
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)me);
+    sqlite3_bind_int64(stmt, 2, (sqlite3_int64)other);
+    if (storeStepAndFinalize(stmt) != SQLITE_DONE) return STORAGE_ERROR;
+    return sqlite3_changes(storeGetDb(store)) == 1 ? OK : NOT_FOUND;
+}
+
 Status storeFriendList(Store *store, UserId me, FriendRow out[STORE_FRIEND_MAX], size_t *count) {
     if (!store || !out || !count) return BAD_REQUEST;
 
