@@ -38,10 +38,12 @@ const char *ratingRankKey(Rank rank) {
     }
 }
 
+/* Hai chế độ đánh đội tính ELO theo điểm trung bình của đội. */
 static bool isTeamMode(Mode mode) {
     return mode == TWO_V_TWO || mode == SIDE;
 }
 
+/* ELO trung bình trước trận của đội thắng (winners = true) hoặc của những người thua. */
 static int teamAverageElo(const MatchResult *result, bool winners) {
     int total = 0;
     int count = 0;
@@ -73,6 +75,7 @@ static int soloEloChange(const MatchResult *result, int seat) {
     return total;
 }
 
+/* Không để ELO xuống dưới mức sàn. */
 static int clampElo(int elo) {
     return elo < RATING_ELO_FLOOR ? RATING_ELO_FLOOR : elo;
 }

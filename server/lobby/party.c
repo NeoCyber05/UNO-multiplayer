@@ -31,6 +31,7 @@ Party *partyFindByCode(Rooms *rooms, const char *code) {
     return NULL;
 }
 
+/* Payload của PARTY_STATE. Party không có thành viên nghĩa là người nhận đã rời nhóm. */
 static json_object *partyStateJson(App *app, const Party *party) {
     struct json_object *payload = json_object_new_object();
     json_object_object_add(payload, "partyId", json_object_new_int((int)party->partyId));
@@ -101,7 +102,7 @@ void partyLeave(Rooms *rooms, UserId userId) {
     }
 }
 
-Party *partyCreate(Rooms *rooms, UserId leaderId, Mode mode) {
+static Party *partyCreate(Rooms *rooms, UserId leaderId, Mode mode) {
     for (size_t i = 0; i < MAX_PARTIES; i++) {
         Party *party = &rooms->parties[i];
         if (party->active) continue;
@@ -133,6 +134,7 @@ bool partyAddMember(const RoomRequest *request, Party *party) {
     return true;
 }
 
+/* Trả OK kèm mã nhóm, dùng chung cho lúc tạo nhóm và lúc vào bằng mã. */
 static void replyParty(const RoomRequest *request, const Party *party) {
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "partyId", json_object_new_int((int)party->partyId));

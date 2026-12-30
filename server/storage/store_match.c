@@ -2,6 +2,7 @@
 
 #include <time.h>
 
+/* Đọc trạng thái đã lưu của trận, để không kết thúc hay hủy một trận hai lần. */
 static Status readMatchStatus(Store *store, const char *matchId, MatchStatus *out) {
     sqlite3_stmt *stmt = storePrepare(store, "SELECT status FROM matches WHERE match_id = ?;");
     sqlite3_bind_text(stmt, 1, matchId, -1, SQLITE_STATIC);
@@ -50,6 +51,7 @@ Status storeMatchStart(Store *store, const MatchId *matchId, const PlayerSpec pl
     return storeCommit(store);
 }
 
+/* Ghi một diễn biến bằng câu lệnh đã chuẩn bị sẵn. Trả mã SQLite, SQLITE_DONE là thành công. */
 static int insertEvent(sqlite3_stmt *stmt, const char *matchId, const MatchEvent *event) {
     sqlite3_reset(stmt);
     sqlite3_bind_text(stmt, 1, matchId, -1, SQLITE_STATIC);
@@ -61,6 +63,7 @@ static int insertEvent(sqlite3_stmt *stmt, const char *matchId, const MatchEvent
     return sqlite3_step(stmt);
 }
 
+/* Chuẩn bị câu INSERT một lần để dùng lại cho nhiều diễn biến. */
 static sqlite3_stmt *prepareEventInsert(Store *store) {
     return storePrepare(store, "INSERT INTO match_events (match_id, seq, revision, actor, type, payload) "
                           "VALUES (?, ?, ?, ?, ?, ?);");
@@ -84,6 +87,7 @@ Status storeMatchEvents(Store *store, const MatchId *matchId, const EventBatch *
     return storeCommit(store);
 }
 
+/* Cộng kết quả trận vào thống kê của người chơi và lưu huy hiệu mới mở. */
 static Status applyProfileDelta(Store *store, UserId userId, const char *matchId,
                                 const ProfileDelta *delta) {
     sqlite3_stmt *stmt = storePrepare(store,
@@ -105,6 +109,7 @@ static Status applyProfileDelta(Store *store, UserId userId, const char *matchId
     return storeBadgesUnlock(store, userId, delta->unlocked, matchId);
 }
 
+/* Lưu kết quả của một ghế. Trả mã SQLite, SQLITE_DONE là thành công. */
 static int updateSeat(sqlite3_stmt *stmt, const char *matchId, int seat,
                       const PlayerResult *player) {
     sqlite3_reset(stmt);
@@ -123,6 +128,7 @@ static int updateSeat(sqlite3_stmt *stmt, const char *matchId, int seat,
     return sqlite3_step(stmt);
 }
 
+/* Ghi điểm ELO mới vào tài khoản. */
 static Status updateElo(Store *store, UserId userId, int elo) {
     sqlite3_stmt *stmt = storePrepare(store, "UPDATE accounts SET elo = ? WHERE id = ?;");
     sqlite3_bind_int(stmt, 1, elo);
@@ -130,6 +136,7 @@ static Status updateElo(Store *store, UserId userId, int elo) {
     return storeStepAndFinalize(stmt) == SQLITE_DONE ? OK : STORAGE_ERROR;
 }
 
+/* Chuẩn bị câu UPDATE cho updateSeat. Thứ tự tham số phải khớp với updateSeat. */
 static sqlite3_stmt *prepareSeatUpdate(Store *store) {
     return storePrepare(store,
         "UPDATE match_players SET team = ?, points = ?, elo_before = ?, elo_after = ?, "

@@ -205,6 +205,7 @@ static void handleResume(App *app, ConnId conn, const Envelope *envelope) {
     resendStateAfterLogin(app, userId);
 }
 
+/* LOGOUT: rời phòng và hàng chờ rồi xóa phiên. Token cũ không dùng lại được, socket vẫn mở. */
 static void handleLogout(App *app, ConnId conn, const Envelope *envelope) {
     UserId userId = 0;
     /* Socket còn gắn phiên để người rời nhận được các thông báo dọn trạng thái. */

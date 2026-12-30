@@ -181,6 +181,7 @@ void queueCheckWaiting(App *app, uint64_t nowMs) {
     }
 }
 
+/* QUEUE_JOIN: kiểm tra người gửi và đồng đội, xếp vào hàng chờ rồi thử ghép trận ngay. */
 static void handleQueueJoin(App *app, ConnId conn, const Envelope *envelope, UserId user) {
     /* Bước 1. Đọc chế độ chơi. */
     const char *modeName = jsonStringField(envelope->payload, "mode");

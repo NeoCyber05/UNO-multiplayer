@@ -16,15 +16,6 @@ enum {
     ROOM_CODE_LENGTH = ROOM_CODE_SIZE - 1
 };
 
-/* Dành Q và 5 chữ số cho hàng chờ để kết thúc trận không xóa nhầm phòng. */
-static bool isQueueRoomId(const char *code) {
-    if (code[0] != QUEUE_ROOM_PREFIX) return false;
-    for (int i = 1; i < ROOM_CODE_LENGTH; i++) {
-        if (code[i] < '0' || code[i] > '9') return false;
-    }
-    return true;
-}
-
 void roomsGenerateCode(Rooms *rooms, char outCode[ROOM_CODE_SIZE]) {
     /* Sáu ký tự đủ ngắn để đọc mã. Sinh lại khi trùng phòng hoặc mã hàng chờ. */
     static const char codeAlphabet[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -39,8 +30,11 @@ void roomsGenerateCode(Rooms *rooms, char outCode[ROOM_CODE_SIZE]) {
         }
         candidate[ROOM_CODE_LENGTH] = '\0';
 
+        /* Dành Q và 5 chữ số cho hàng chờ để kết thúc trận không xóa nhầm phòng. */
+        bool queueRoomId = candidate[0] == QUEUE_ROOM_PREFIX &&
+                           strspn(candidate + 1, "0123456789") == ROOM_CODE_LENGTH - 1;
         /* Phòng đang tạo chưa active nên không tự trùng với chính nó. */
-        bool collision = isQueueRoomId(candidate) || roomsFindByCode(rooms, candidate) != NULL ||
+        bool collision = queueRoomId || roomsFindByCode(rooms, candidate) != NULL ||
                          partyFindByCode(rooms, candidate) != NULL;
         if (!collision) {
             memcpy(outCode, candidate, ROOM_CODE_SIZE);

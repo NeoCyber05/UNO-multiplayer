@@ -4,6 +4,7 @@
 #include "server/core/util.h"
 #include <stdio.h>
 
+/* Trả số ghế của người chơi, hoặc -1 nếu không ngồi trong phòng này. */
 static int seatOfUser(const Room *room, UserId user) {
     for (int i = 0; i < ROOM_MAX_SEATS; i++) {
         const RoomSeat *seat = &room->seats[i];
@@ -18,10 +19,12 @@ static void cancelPendingSwap(RoomSeat *seat) {
     if (!seat->swap.declined) seat->swap = (SwapRequest){0};
 }
 
+/* Đặt lại tên bot theo số ghế. Bỏ qua nếu ghế là người thật. */
 static void renameBot(RoomSeat *seat, int index) {
     if (seat->isBot) snprintf(seat->name, sizeof seat->name, "Bot %d", index + 1);
 }
 
+/* Đổi chỗ hai ghế, hủy yêu cầu đang chờ của cả hai, sửa tên bot và quyền chủ phòng cho khớp. */
 static void swapSeats(Room *room, int first, int second) {
     RoomSeat moved = room->seats[first];
     room->seats[first] = room->seats[second];
@@ -38,6 +41,8 @@ static void swapSeats(Room *room, int first, int second) {
     room->revision++;
 }
 
+/* Yêu cầu đổi chỗ còn chờ trả lời: chưa bị từ chối, chưa hết hạn và người được hỏi còn trong
+ * phòng. */
 static bool swapPending(const Room *room, const SwapRequest *swap, uint64_t nowMs) {
     return swap->targetId != 0 && !swap->declined && seatOfUser(room, swap->targetId) >= 0 &&
            nowMs - swap->atMs <= SWAP_TIMEOUT_MS;
@@ -88,6 +93,7 @@ Status roomsAnswerSwap(Rooms *rooms, UserId userId, UserId requesterId, bool acc
     return OK;
 }
 
+/* Đổi lỗi đổi chỗ thành câu thông báo cho người chơi. */
 static void replySwapError(const RoomRequest *request, Status status) {
     const char *message = "Could not swap seats";
     if (status == RATE_LIMITED) message = "Seat swap was requested recently";

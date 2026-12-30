@@ -26,17 +26,20 @@ typedef struct {
     CommandHandler handle;
 } Command;
 
+/* PING chỉ cần trả OK. Thời điểm nhận frame đã được appHandleCommand ghi lại. */
 static Status handlePing(App *app, ConnId conn, UserId user, const Envelope *envelope) {
     (void)user;
     appReplyStatus(app, conn, envelope->id, OK);
     return OK;
 }
 
+/* Bọc accountsHandle cho khớp kiểu CommandHandler, vì các lệnh tài khoản không cần user. */
 static Status handleAccount(App *app, ConnId conn, UserId user, const Envelope *envelope) {
     (void)user;
     return accountsHandle(app, conn, envelope);
 }
 
+/* Chuyển lệnh trong trận cho module trận rồi trả kết quả về client. */
 static Status handleMatch(App *app, ConnId conn, UserId user, const Envelope *envelope) {
     /* matchesHandle có thể phát GAME_STATE trước phản hồi mang id yêu cầu. */
     Status result = matchesHandle(app->matches, user, envelope, appNowMs());
@@ -44,6 +47,7 @@ static Status handleMatch(App *app, ConnId conn, UserId user, const Envelope *en
     return OK;
 }
 
+/* MATCH_LEAVE: bỏ trận và chịu thua, rời phòng rồi trả điểm ELO sau khi bị trừ. */
 static Status handleMatchLeave(App *app, ConnId conn, UserId user, const Envelope *envelope) {
     Status result = matchesHandle(app->matches, user, envelope, appNowMs());
     if (result != OK) {

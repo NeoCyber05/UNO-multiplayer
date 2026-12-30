@@ -11,12 +11,14 @@
 #include <string.h>
 #include <strings.h>
 
+/* Lời mời còn chờ trả lời và chưa quá INVITE_TIMEOUT_MS. */
 static bool invitePending(const Invite *invite, uint64_t nowMs) {
     bool expired = nowMs > invite->createdAtMs &&
                    nowMs - invite->createdAtMs > INVITE_TIMEOUT_MS;
     return invite->active && !expired;
 }
 
+/* Vừa bị từ chối, chưa được mời lại người này cho đến hết thời gian chờ. */
 static bool inviteCoolingDown(const Invite *invite, uint64_t nowMs) {
     return invite->declinedAtMs != 0 &&
            nowMs - invite->declinedAtMs < INVITE_DECLINE_COOLDOWN_MS;
@@ -55,7 +57,7 @@ Invite *roomsInviteCreate(Rooms *rooms, UserId senderId, UserId recipientId, boo
     return invite;
 }
 
-Invite *roomsFindInvite(Rooms *rooms, const char *inviteId) {
+static Invite *roomsFindInvite(Rooms *rooms, const char *inviteId) {
     if (!rooms || !inviteId) return NULL;
     for (size_t i = 0; i < MAX_INVITES; i++) {
         Invite *invite = &rooms->invites[i];

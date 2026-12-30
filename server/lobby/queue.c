@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Hai chế độ này chia đội nên nhận party và cần cân bằng ELO giữa hai đội. */
 static bool isTeamMode(Mode mode) {
     return mode == TWO_V_TWO || mode == SIDE;
 }

@@ -45,6 +45,7 @@ bool roomRejectIfBusy(const RoomRequest *request) {
     return false;
 }
 
+/* Đọc mode dạng số hoặc tên. Thiếu mode thì mặc định CLASSIC, sai thì trả false. */
 static bool parseMode(json_object *value, Mode *mode) {
     if (!value) {
         *mode = CLASSIC;
@@ -91,6 +92,7 @@ static bool parseBotLevel(json_object *value, BotLevel *level) {
     return true;
 }
 
+/* Phần chung của phản hồi tạo phòng và vào phòng. roomId và code là cùng một mã. */
 static json_object *roomCodeJson(const char *code) {
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "roomId", json_object_new_string(code));
@@ -98,6 +100,7 @@ static json_object *roomCodeJson(const char *code) {
     return payload;
 }
 
+/* Phát ROOM_STATE theo mã. Bỏ qua nếu phòng vừa đóng vì người cuối cùng đã rời. */
 static void broadcastRoomByCode(App *app, const char *code) {
     Room *room = roomsFindByCode(app->rooms, code);
     if (room) roomsBroadcastState(app, room);
@@ -132,6 +135,7 @@ void roomPushKicked(App *app, UserId user) {
     json_object_put(payload);
 }
 
+/* Đổi lỗi vào phòng thành câu thông báo cho người chơi. */
 static void replyJoinError(const RoomRequest *request, Status status) {
     switch (status) {
         case BUSY: roomReplyError(request, status, "User already in a room"); break;
@@ -171,6 +175,7 @@ Status roomJoinByCode(const RoomRequest *request, const char *code) {
     return OK;
 }
 
+/* Đổi lỗi của các lệnh chỉ chủ phòng được dùng thành câu thông báo cho người chơi. */
 static void replyHostError(const RoomRequest *request, Status status,
                            const char *forbiddenMessage, const char *failureMessage) {
     if (status == FORBIDDEN) roomReplyError(request, status, forbiddenMessage);
@@ -178,6 +183,7 @@ static void replyHostError(const RoomRequest *request, Status status,
     else roomReplyError(request, INVALID_ACTION, failureMessage);
 }
 
+/* ROOM_CREATE: tạo phòng riêng, người gửi làm chủ phòng ở ghế 0. */
 static void handleRoomCreate(const RoomRequest *request) {
     if (roomRejectIfBusy(request)) return;
     Mode mode = CLASSIC;
@@ -210,6 +216,7 @@ static void handleRoomCreate(const RoomRequest *request) {
     socialBroadcastPresence(request->app, request->user);
 }
 
+/* ROOM_JOIN: vào bằng mã. Phòng và party dùng chung ô nhập mã nên phải thử cả hai. */
 static void handleRoomJoin(const RoomRequest *request) {
     json_object *codeValue = NULL;
     if (!json_object_object_get_ex(request->envelope->payload, "code", &codeValue)) {
@@ -224,6 +231,7 @@ static void handleRoomJoin(const RoomRequest *request) {
     else (void)roomJoinByCode(request, code);
 }
 
+/* ROOM_LEAVE: rời phòng rồi báo cho người còn lại. Không ở phòng nào vẫn trả OK. */
 static void handleRoomLeave(const RoomRequest *request) {
     App *app = request->app;
     Room *room = roomsFindByUser(app->rooms, request->user);
@@ -240,6 +248,7 @@ static void handleRoomLeave(const RoomRequest *request) {
     }
 }
 
+/* ROOM_MODE: chủ phòng đổi chế độ chơi. */
 static void handleRoomMode(const RoomRequest *request) {
     json_object *modeValue = NULL;
     if (!json_object_object_get_ex(request->envelope->payload, "mode", &modeValue)) {
@@ -264,6 +273,7 @@ static void handleRoomMode(const RoomRequest *request) {
     if (room) roomsBroadcastState(app, room);
 }
 
+/* Đọc số ghế trong lệnh. Trả -1 nếu sai, khi đó đã gửi ERROR và nơi gọi chỉ cần dừng. */
 static int requestSeat(const RoomRequest *request, json_object *seatValue) {
     int seat = json_object_get_int(seatValue);
     if (seat >= 0 && seat < ROOM_MAX_SEATS) return seat;
@@ -271,6 +281,7 @@ static int requestSeat(const RoomRequest *request, json_object *seatValue) {
     return -1;
 }
 
+/* ROOM_BOT: chủ phòng thêm bot vào ghế trống hoặc đổi độ khó của bot đang ngồi. */
 static void handleRoomBot(const RoomRequest *request) {
     json_object *seatValue = NULL, *levelValue = NULL;
     json_object *body = request->envelope->payload;
@@ -301,6 +312,7 @@ static void handleRoomBot(const RoomRequest *request) {
     if (room) roomsBroadcastState(app, room);
 }
 
+/* ROOM_KICK: chủ phòng mời một người ra hoặc bỏ một bot. */
 static void handleRoomKick(const RoomRequest *request) {
     json_object *seatValue = NULL;
     if (!json_object_object_get_ex(request->envelope->payload, "seat", &seatValue)) {
@@ -333,6 +345,7 @@ static void handleRoomKick(const RoomRequest *request) {
     }
 }
 
+/* ROOM_START: chủ phòng bắt đầu trận khi đủ bốn ghế. */
 static void handleRoomStart(const RoomRequest *request) {
     App *app = request->app;
     Room *room = NULL;

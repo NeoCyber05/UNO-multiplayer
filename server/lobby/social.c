@@ -45,6 +45,7 @@ static bool parseUserIdValue(json_object *value, UserId *outUserId) {
     return false;
 }
 
+/* FRIEND_LIST: trả danh sách bạn bè và lời mời kết bạn. */
 static void handleFriendList(App *app, ConnId conn, const Envelope *envelope, UserId me) {
     json_object *state = NULL;
     Status status = socialFriendStateJson(app, me, &state);
@@ -56,6 +57,7 @@ static void handleFriendList(App *app, ConnId conn, const Envelope *envelope, Us
     json_object_put(state);
 }
 
+/* FRIEND_REQUEST: gửi lời mời kết bạn theo tag UNO#<id>, rồi cập nhật danh sách của cả hai. */
 static void handleFriendRequest(App *app, ConnId conn, const Envelope *envelope, UserId me) {
     UserId target = 0;
     if (!socialParseTag(jsonStringField(envelope->payload, "tag"), &target) || target == me) {
@@ -69,6 +71,7 @@ static void handleFriendRequest(App *app, ConnId conn, const Envelope *envelope,
     socialPushFriendState(app, target);
 }
 
+/* FRIEND_REPLY: đồng ý hoặc từ chối lời mời. requestId chính là id của người gửi lời mời. */
 static void handleFriendReply(App *app, ConnId conn, const Envelope *envelope, UserId me) {
     json_object *requestObj = NULL;
     json_object *acceptObj = NULL;
@@ -105,6 +108,7 @@ static void handleFriendRemove(App *app, ConnId conn, const Envelope *envelope, 
     socialPushFriendState(app, target);
 }
 
+/* Trả OK kèm hồ sơ. Hàm nhận quyền sở hữu profile. */
 static void replyProfile(App *app, ConnId conn, int32_t id, json_object *profile) {
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "profile", profile);
@@ -112,6 +116,7 @@ static void replyProfile(App *app, ConnId conn, int32_t id, json_object *profile
     json_object_put(payload);
 }
 
+/* PROFILE_GET: xem hồ sơ của một người, thiếu userId thì xem của chính mình. */
 static void handleProfileGet(App *app, ConnId conn, const Envelope *envelope, UserId me) {
     UserId target = me;
     json_object *userObj = NULL;
@@ -179,6 +184,7 @@ static void handleProfileUpdate(App *app, ConnId conn, const Envelope *envelope,
     replyProfile(app, conn, envelope->id, profile);
 }
 
+/* LEADERBOARD_GET: trả bảng xếp hạng theo ELO. */
 static void handleLeaderboard(App *app, ConnId conn, const Envelope *envelope) {
     json_object *entries = NULL;
     Status status = socialLeaderboardJson(app, &entries);
