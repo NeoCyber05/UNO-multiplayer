@@ -30,8 +30,7 @@ static void pushCard(Pile *pile, Card card) {
     pile->cards[pile->count++] = card;
 }
 
-/* Fisher–Yates dùng trạng thái riêng của ván để cùng seed cho cùng thứ tự bài. */
-static void shuffleDeck(Game *game) {
+void gameShuffleDeck(Game *game) {
     for (int i = game->deck.count - 1; i > 0; i--) {
         int j = (int)(gameRandom(&game->rng) % (i + 1));
         Card card = game->deck.cards[i];
@@ -51,20 +50,25 @@ static void dealOffers(Game *game) {
         game->draft.offers[i] = (Offer){.occupied = true, .card = popCard(&game->deck)};
 }
 
-static void dealOpeningCards(Game *game) {
+void gameBuildDeck(Pile *deck) {
+    deck->count = 0;
     for (Color color = RED; color <= BLUE; color++) {
-        addCard(&game->deck, color, ZERO);
+        addCard(deck, color, ZERO);
         for (Value value = ONE; value <= DRAW_TWO; value++) {
-            addCard(&game->deck, color, value);
-            addCard(&game->deck, color, value);
+            addCard(deck, color, value);
+            addCard(deck, color, value);
         }
-        addCard(&game->deck, color, DISCARD_ALL);
+        addCard(deck, color, DISCARD_ALL);
     }
     for (int i = 0; i < WILD_COPIES_PER_VALUE; i++) {
-        addCard(&game->deck, WILD_COLOR, WILD);
-        addCard(&game->deck, WILD_COLOR, WILD_FOUR);
+        addCard(deck, WILD_COLOR, WILD);
+        addCard(deck, WILD_COLOR, WILD_FOUR);
     }
-    shuffleDeck(game);
+}
+
+static void dealOpeningCards(Game *game) {
+    gameBuildDeck(&game->deck);
+    gameShuffleDeck(game);
     int openingHandSize = game->mode == DRAFT ? DRAFT_OPENING_HAND_SIZE : OPENING_HAND_SIZE;
     for (int round = 0; round < openingHandSize; round++) {
         for (Seat seat = 0; seat < SEAT_COUNT; seat++) {
@@ -164,7 +168,7 @@ static void drawCards(Game *game, Seat seat, int count, EventBatch *out) {
             game->deck = game->discard;
             game->discard.count = 0;
             pushCard(&game->discard, top);
-            shuffleDeck(game);
+            gameShuffleDeck(game);
         }
         Card card = popCard(&game->deck);
         pushCard(&game->hands[seat], card);

@@ -6,6 +6,7 @@
 /**
  * @brief Chọn nước đi cho ghế bot.
  *
+ * EASY bỏ lá điểm cao nhất, NORMAL chấm điểm theo chiến thuật, HARD chơi thử từng nước tới hết ván.
  * Bot chỉ nhận GameView của ghế mình nên không nhìn được bài của người khác.
  *
  * @param[in]     view        Trạng thái ván nhìn từ ghế bot.

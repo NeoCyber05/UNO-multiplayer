@@ -79,6 +79,16 @@ typedef struct {
 Status gameInit(Game *game, Mode mode, const PlayerSpec players[SEAT_COUNT], uint64_t seed);
 
 /**
+ * @brief Xếp đủ 112 lá của bộ bài theo thứ tự mã, chưa xáo.
+ */
+void gameBuildDeck(Pile *deck);
+
+/**
+ * @brief Xáo chồng rút bằng Fisher–Yates theo rng của ván, để cùng seed cho cùng thứ tự bài.
+ */
+void gameShuffleDeck(Game *game);
+
+/**
  * @brief Áp dụng nước đi lên trạng thái dự kiến và trả các sự kiện để bộ điều phối lưu.
  */
 Status gameApply(Game *game, Seat actor, const Intent *intent, EventBatch *out);

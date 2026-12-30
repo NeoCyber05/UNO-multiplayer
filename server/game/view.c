@@ -19,6 +19,8 @@ Status viewBuild(const Game *game, Seat viewer, GameView *view) {
                        .currentColor = game->currentColor,
                        .topCard = game->discard.cards[game->discard.count - 1],
                        .canSayUno = gameCanSayUno(game, viewer)};
+    view->discard.count = game->discard.count;
+    memcpy(view->discard.cards, game->discard.cards, (size_t)game->discard.count * sizeof(Card));
     if (game->phase == DRAFTING) view->draft = game->draft;
     if (viewer == game->turn && game->phase == PLAYING) {
         view->canPass = game->drawnCardId[0] != 0;

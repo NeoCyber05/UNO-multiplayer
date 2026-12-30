@@ -20,6 +20,7 @@ typedef struct {
     uint64_t revision;
     Color currentColor;
     Card topCard;
+    Pile discard; /* Các lá đã đánh vốn công khai. Chỉ bot dùng, không gửi cho client. */
     DraftState draft;
     PlayerView players[SEAT_COUNT];
     bool legal[CARD_COUNT]; /* Dùng cùng chỉ số với các lá trong tay người xem. */
