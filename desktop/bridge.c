@@ -32,50 +32,34 @@ void bridgeSetReadyCallback(BridgeReadyCallback callback, void *context) {
     gReadyContext = context;
 }
 
-/* Phân biệt kết nối đã hỏng với lỗi chỉ của một yêu cầu, ví dụ tin quá dài. */
-static bool clientIsBroken(const Client *client) {
-    return client->conn.fd < 0 || client->conn.closing;
-}
-
-/*
- * Phân tích và kiểm tra tin từ JS: id nguyên dương, type khác rỗng, payload là object.
- * request chỉ mượn dữ liệu trong root, nên chỉ được giải phóng root sau khi dùng xong request.
- * root có thể đã được gán cả khi hàm trả lỗi, nơi gọi luôn phải giải phóng.
- */
-static Status parseBridgeRequest(const char *text, size_t length, json_object **root,
-                                 Envelope *request) {
-    if (!text || length == 0) return BAD_REQUEST;
+Status bridgeDispatch(Client *client, const char *jsonText, size_t length, int32_t *outJsId) {
+    if (outJsId) *outJsId = 0;
+    if (!jsonText || length == 0) return BAD_REQUEST;
     struct json_tokener *tokener = json_tokener_new();
     if (!tokener) return BUSY;
-
-    *root = json_tokener_parse_ex(tokener, text, (int)length);
+    json_object *root = json_tokener_parse_ex(tokener, jsonText, (int)length);
     enum json_tokener_error parseError = json_tokener_get_error(tokener);
     json_tokener_free(tokener);
-    if (parseError != json_tokener_success || !json_object_is_type(*root, json_type_object)) {
-        return BAD_REQUEST;
+
+    bool sentToClient = false;
+    Status status = BAD_REQUEST;
+    if (parseError != json_tokener_success || !json_object_is_type(root, json_type_object)) {
+        goto done;
     }
 
-    json_object *id = json_object_object_get(*root, "id");
-    json_object *type = json_object_object_get(*root, "type");
-    json_object *payload = json_object_object_get(*root, "payload");
+    /* Tin từ JS phải có id nguyên dương, type khác rỗng và payload là object. */
+    json_object *id = json_object_object_get(root, "id");
+    json_object *type = json_object_object_get(root, "type");
+    json_object *payload = json_object_object_get(root, "payload");
     if (!json_object_is_type(id, json_type_int) || json_object_get_int(id) <= 0 ||
         !json_object_is_type(type, json_type_string) ||
         json_object_get_string_len(type) == 0 ||
         !json_object_is_type(payload, json_type_object)) {
-        return BAD_REQUEST;
+        goto done;
     }
-
-    *request = (Envelope){json_object_get_int(id), json_object_get_string(type), payload};
-    return OK;
-}
-
-Status bridgeDispatch(Client *client, const char *jsonText, size_t length, int32_t *outJsId) {
-    if (outJsId) *outJsId = 0;
-    json_object *root = NULL;
-    Envelope request;
-    bool sentToClient = false;
-    Status status = parseBridgeRequest(jsonText, length, &root, &request);
-    if (status != OK) goto done;
+    /* request chỉ mượn dữ liệu trong root, nên root được giải phóng sau cùng. */
+    Envelope request = {json_object_get_int(id), json_object_get_string(type), payload};
+    status = OK;
 
     if (outJsId) *outJsId = request.id;
     if (strcmp(request.type, "SPIKE_DONE") == 0) {
@@ -104,8 +88,10 @@ Status bridgeDispatch(Client *client, const char *jsonText, size_t length, int32
 /* Mọi nhánh đều về đây để root luôn được giải phóng đúng một lần. */
 done:
     json_object_put(root);
-    /* Gọi sau cùng vì callback này giải phóng client. */
-    if (sentToClient && status != OK && clientIsBroken(client) && gDisconnectCallback) {
+    /* Chỉ báo mất kết nối khi socket đã hỏng, không phải khi một yêu cầu bị lỗi, ví dụ tin quá dài.
+     * Gọi sau cùng vì callback này giải phóng client. */
+    if (sentToClient && status != OK && (client->conn.fd < 0 || client->conn.closing) &&
+        gDisconnectCallback) {
         gDisconnectCallback(gDisconnectContext);
     }
     return status;
@@ -157,18 +143,6 @@ typedef struct {
     Client **clientSlot;
 } BridgeState;
 
-/* Trả ERROR mang đúng id của yêu cầu, để phía JS không phải chờ phản hồi không bao giờ tới. */
-static void emitRequestError(WebKitWebView *webView, int32_t jsId, const char *code,
-                               const char *message) {
-    struct json_object *payload = json_object_new_object();
-    if (!payload) return;
-    json_object_object_add(payload, "code", json_object_new_string(code));
-    json_object_object_add(payload, "message", json_object_new_string(message));
-    Envelope error = {jsId, "ERROR", payload};
-    bridgeEmit(webView, &error);
-    json_object_put(payload);
-}
-
 /* WebKit gọi hàm này mỗi khi JS gọi messageHandlers.uno.postMessage(). */
 static void onScriptMessageUno(WebKitUserContentManager *manager,
                                WebKitJavascriptResult *result,
@@ -193,7 +167,14 @@ static void onScriptMessageUno(WebKitUserContentManager *manager,
     /* Đọc lại clientSlot vì bridgeDispatch có thể vừa đóng client. NULL nghĩa là mất kết nối. */
     const char *code = *state->clientSlot == NULL ? "DISCONNECTED" : statusCode(status);
     const char *message = *state->clientSlot == NULL ? DISCONNECTED_MESSAGE : REJECTED_MESSAGE;
-    emitRequestError(state->webView, jsId, code, message);
+    /* Trả ERROR mang đúng id của yêu cầu, để phía JS không phải chờ phản hồi không bao giờ tới. */
+    json_object *payload = json_object_new_object();
+    if (!payload) return;
+    json_object_object_add(payload, "code", json_object_new_string(code));
+    json_object_object_add(payload, "message", json_object_new_string(message));
+    Envelope error = {jsId, "ERROR", payload};
+    bridgeEmit(state->webView, &error);
+    json_object_put(payload);
 }
 
 Status bridgeInit(WebKitWebView *webView, Client **clientSlot) {

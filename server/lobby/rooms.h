@@ -266,18 +266,4 @@ void partyLeave(Rooms *rooms, UserId userId);
  */
 Party *partyFindByCode(Rooms *rooms, const char *code);
 
-/**
- * @brief Tạo party một người và sinh mã cho người khác vào.
- *
- * Trả NULL nếu hết chỗ.
- */
-Party *partyCreate(Rooms *rooms, UserId leaderId, Mode mode);
-
-/**
- * @brief Tìm lời mời đang hoạt động.
- *
- * Con trỏ mượn từ bộ quản lý phòng.
- */
-Invite *roomsFindInvite(Rooms *rooms, const char *inviteId);
-
 #endif

@@ -137,52 +137,6 @@ static sqlite3_stmt *prepareProfileQuery(Store *store, const char *sql, UserId i
     return stmt;
 }
 
-static Status readProfileBadges(Store *store, UserId id, uint32_t *badges) {
-    sqlite3_stmt *stmt = storePrepare(store, "SELECT badge FROM achievements WHERE user_id = ?;");
-    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)id);
-    int resultCode;
-    while ((resultCode = sqlite3_step(stmt)) == SQLITE_ROW) {
-        *badges |= (uint32_t)sqlite3_column_int64(stmt, 0);
-    }
-    sqlite3_finalize(stmt);
-    return resultCode == SQLITE_DONE ? OK : STORAGE_ERROR;
-}
-
-static Status readProfileModes(Store *store, UserId id, Profile *out) {
-    sqlite3_stmt *stmt = prepareProfileQuery(store,
-        "SELECT m.mode, count(*), sum(" PROFILE_WON_SQL ")" PROFILE_MATCHES_SQL " GROUP BY m.mode;",
-        id);
-    int resultCode;
-    while ((resultCode = sqlite3_step(stmt)) == SQLITE_ROW) {
-        int mode = sqlite3_column_int(stmt, 0);
-        if (mode < 0 || mode >= STORE_MODE_COUNT) continue;
-        out->modes[mode].matches = (uint32_t)sqlite3_column_int64(stmt, 1);
-        out->modes[mode].wins = (uint32_t)sqlite3_column_int64(stmt, 2);
-    }
-    sqlite3_finalize(stmt);
-    return resultCode == SQLITE_DONE ? OK : STORAGE_ERROR;
-}
-
-static Status readProfileHistory(Store *store, UserId id, Profile *out) {
-    /* Dùng rowid để sắp thứ tự các trận kết thúc cùng một giây. */
-    sqlite3_stmt *stmt = prepareProfileQuery(store,
-        "SELECT m.match_id, m.mode, " PROFILE_WON_SQL ", mp.elo_after - mp.elo_before, "
-        PROFILE_ENDED_SQL " AS ended, m.ranked" PROFILE_MATCHES_SQL " ORDER BY ended DESC, m.rowid DESC LIMIT ?5;", id);
-    sqlite3_bind_int(stmt, 5, STORE_HISTORY_MAX);
-    int resultCode;
-    while ((resultCode = sqlite3_step(stmt)) == SQLITE_ROW && out->historyCount < STORE_HISTORY_MAX) {
-        HistoryRow *row = &out->history[out->historyCount++];
-        storeCopyColumn(row->matchId, sizeof row->matchId, stmt, 0);
-        row->mode = (Mode)sqlite3_column_int(stmt, 1);
-        row->won = sqlite3_column_int(stmt, 2) != 0;
-        row->eloDelta = sqlite3_column_int(stmt, 3);
-        row->endedAt = (int64_t)sqlite3_column_int64(stmt, 4);
-        row->ranked = sqlite3_column_int(stmt, 5) != 0;
-    }
-    sqlite3_finalize(stmt);
-    return resultCode == SQLITE_DONE ? OK : STORAGE_ERROR;
-}
-
 Status storeProfileGet(Store *store, UserId id, Profile *out) {
     if (!store || !out) return BAD_REQUEST;
 
@@ -198,11 +152,47 @@ Status storeProfileGet(Store *store, UserId id, Profile *out) {
     out->elo = account.elo;
 
     status = storeProfileStats(store, id, &out->stats);
-    if (status == NOT_FOUND) status = OK; /* Tài khoản chưa có thống kê. */
-    if (status == OK) status = readProfileBadges(store, id, &out->badges);
-    if (status == OK) status = readProfileModes(store, id, out);
-    if (status == OK) status = readProfileHistory(store, id, out);
-    return status;
+    /* NOT_FOUND nghĩa là tài khoản chưa có thống kê. */
+    if (status != OK && status != NOT_FOUND) return status;
+
+    sqlite3_stmt *stmt = storePrepare(store, "SELECT badge FROM achievements WHERE user_id = ?;");
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)id);
+    int resultCode;
+    while ((resultCode = sqlite3_step(stmt)) == SQLITE_ROW) {
+        out->badges |= (uint32_t)sqlite3_column_int64(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    if (resultCode != SQLITE_DONE) return STORAGE_ERROR;
+
+    /* Số trận và số trận thắng theo từng chế độ. */
+    stmt = prepareProfileQuery(store,
+        "SELECT m.mode, count(*), sum(" PROFILE_WON_SQL ")" PROFILE_MATCHES_SQL " GROUP BY m.mode;",
+        id);
+    while ((resultCode = sqlite3_step(stmt)) == SQLITE_ROW) {
+        int mode = sqlite3_column_int(stmt, 0);
+        if (mode < 0 || mode >= STORE_MODE_COUNT) continue;
+        out->modes[mode].matches = (uint32_t)sqlite3_column_int64(stmt, 1);
+        out->modes[mode].wins = (uint32_t)sqlite3_column_int64(stmt, 2);
+    }
+    sqlite3_finalize(stmt);
+    if (resultCode != SQLITE_DONE) return STORAGE_ERROR;
+
+    /* Lịch sử đấu. Dùng rowid để sắp thứ tự các trận kết thúc cùng một giây. */
+    stmt = prepareProfileQuery(store,
+        "SELECT m.match_id, m.mode, " PROFILE_WON_SQL ", mp.elo_after - mp.elo_before, "
+        PROFILE_ENDED_SQL " AS ended, m.ranked" PROFILE_MATCHES_SQL " ORDER BY ended DESC, m.rowid DESC LIMIT ?5;", id);
+    sqlite3_bind_int(stmt, 5, STORE_HISTORY_MAX);
+    while ((resultCode = sqlite3_step(stmt)) == SQLITE_ROW && out->historyCount < STORE_HISTORY_MAX) {
+        HistoryRow *row = &out->history[out->historyCount++];
+        storeCopyColumn(row->matchId, sizeof row->matchId, stmt, 0);
+        row->mode = (Mode)sqlite3_column_int(stmt, 1);
+        row->won = sqlite3_column_int(stmt, 2) != 0;
+        row->eloDelta = sqlite3_column_int(stmt, 3);
+        row->endedAt = (int64_t)sqlite3_column_int64(stmt, 4);
+        row->ranked = sqlite3_column_int(stmt, 5) != 0;
+    }
+    sqlite3_finalize(stmt);
+    return resultCode == SQLITE_DONE ? OK : STORAGE_ERROR;
 }
 
 Status storeProfileUpdate(Store *store, UserId id, const char *name, const char *avatar) {

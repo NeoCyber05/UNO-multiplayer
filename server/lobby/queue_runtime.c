@@ -178,59 +178,54 @@ void queueTick(App *app, uint64_t nowMs) {
     }
 }
 
-static bool parseQueueMode(json_object *payload, Mode *outMode) {
-    const char *modeName = jsonStringField(payload, "mode");
-    if (!modeName) return false;
-    for (int mode = 0; mode < QUEUE_MODE_COUNT; mode++) {
-        if (strcmp(modeName, MODE_NAMES[mode]) == 0) {
-            *outMode = (Mode)mode;
-            return true;
-        }
-    }
-    return false;
-}
-
-/* Chỉ tài khoản có phiên và chưa tham gia phòng, trận hay hàng chờ mới được ghép. */
-static bool isFree(App *app, UserId user) {
-    return isOnline(app, user) &&
-           roomsFindByUser(app->rooms, user) == NULL &&
-           !matchesContains(app->matches, user) &&
-           !queueContains(app->queue, user);
-}
-
-/* Lấy thành viên party và ELO từ server để người gửi không thể tự khai. */
-static Status buildEntry(App *app, UserId user, Mode mode, QueueEntry *entry) {
-    memset(entry, 0, sizeof *entry);
-    Party *party = partyFindByUser(app->rooms, user);
-    if (party) {
-        if (party->mode != mode) return INVALID_ACTION;
-        entry->count = party->memberCount;
-        memcpy(entry->users, party->members, entry->count * sizeof entry->users[0]);
-    } else {
-        entry->users[0] = user;
-        entry->count = 1;
-    }
-    for (size_t member = 0; member < entry->count; member++) {
-        if (!isFree(app, entry->users[member])) return BUSY;
-        Account account;
-        Status status = storeAccountGetById(app->store, entry->users[member], &account);
-        if (status != OK) return status;
-        entry->elo += account.elo;
-    }
-    entry->elo /= (int)entry->count;
-    entry->joinedMs = appNowMs();
-    return OK;
-}
-
 static void handleJoin(App *app, ConnId conn, const Envelope *envelope, UserId user) {
-    Mode mode = CLASSIC;
-    if (!parseQueueMode(envelope->payload, &mode)) {
+    const char *modeName = jsonStringField(envelope->payload, "mode");
+    int modeIndex = 0;
+    while (modeName && modeIndex < QUEUE_MODE_COUNT &&
+           strcmp(modeName, MODE_NAMES[modeIndex]) != 0) {
+        modeIndex++;
+    }
+    if (!modeName || modeIndex == QUEUE_MODE_COUNT) {
         appReplyStatus(app, conn, envelope->id, BAD_REQUEST);
         return;
     }
-    QueueEntry entry;
-    Status status = buildEntry(app, user, mode, &entry);
-    if (status == OK) status = queueAdd(app->queue, mode, &entry);
+    Mode mode = (Mode)modeIndex;
+
+    /* Lấy thành viên party và ELO từ server để người gửi không thể tự khai. */
+    QueueEntry entry = {0};
+    const Party *party = partyFindByUser(app->rooms, user);
+    if (party) {
+        if (party->mode != mode) {
+            appReplyStatus(app, conn, envelope->id, INVALID_ACTION);
+            return;
+        }
+        entry.count = party->memberCount;
+        memcpy(entry.users, party->members, entry.count * sizeof entry.users[0]);
+    } else {
+        entry.users[0] = user;
+        entry.count = 1;
+    }
+    Status status;
+    for (size_t i = 0; i < entry.count; i++) {
+        UserId member = entry.users[i];
+        /* Chỉ tài khoản có phiên và chưa tham gia phòng, trận hay hàng chờ mới được ghép. */
+        if (!isOnline(app, member) || roomsFindByUser(app->rooms, member) ||
+            matchesContains(app->matches, member) || queueContains(app->queue, member)) {
+            appReplyStatus(app, conn, envelope->id, BUSY);
+            return;
+        }
+        Account account;
+        status = storeAccountGetById(app->store, member, &account);
+        if (status != OK) {
+            appReplyStatus(app, conn, envelope->id, status);
+            return;
+        }
+        entry.elo += account.elo;
+    }
+    entry.elo /= (int)entry.count;
+    entry.joinedMs = appNowMs();
+
+    status = queueAdd(app->queue, mode, &entry);
     if (status != OK) {
         appReplyStatus(app, conn, envelope->id, status);
         return;

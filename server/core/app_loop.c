@@ -181,13 +181,6 @@ static int buildPollSet(const App *app, struct pollfd pollFds[], int slotByPollI
     return count;
 }
 
-static int findFreeSlot(const App *app) {
-    for (int i = 0; i < APP_MAX_CONNS; i++) {
-        if (!app->slots[i].active) return i;
-    }
-    return -1;
-}
-
 /* Nhận hết các kết nối đang xếp hàng, mỗi kết nối được cấp một ô trống. */
 static void acceptClients(App *app) {
     while (1) {
@@ -199,8 +192,9 @@ static void acceptClients(App *app) {
             /* EAGAIN báo hàng chờ đã cạn. Lỗi khác cũng kết thúc đợt nhận này. */
             return;
         }
-        int slotIndex = findFreeSlot(app);
-        if (slotIndex < 0) {
+        int slotIndex = 0;
+        while (slotIndex < APP_MAX_CONNS && app->slots[slotIndex].active) slotIndex++;
+        if (slotIndex == APP_MAX_CONNS) {
             logLine("CONN", "từ chối %s: hết chỗ", inet_ntoa(peer.sin_addr));
             (void)appRejectConnection(connectionSocket);
             continue;

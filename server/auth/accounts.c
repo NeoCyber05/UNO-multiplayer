@@ -15,20 +15,6 @@ void accountsGenerateToken(char outToken[SESSION_TOKEN_SIZE]) {
     appRandomHex(outToken, (SESSION_TOKEN_SIZE - 1) / 2);
 }
 
-/* Băm SHA-512 bằng crypt() với salt cố định. */
-static bool hashPassword(const char *password, char outHash[PASSWORD_HASH_SIZE]) {
-    const char *hash = crypt(password, "$6$uno_salt$");
-    if (!hash || hash[0] == '*') return false;
-    snprintf(outHash, PASSWORD_HASH_SIZE, "%s", hash);
-    return true;
-}
-
-/* crypt() đọc salt và thuật toán từ chuỗi băm đã lưu. */
-static bool checkPassword(const char *password, const char *storedHash) {
-    const char *hash = crypt(password, storedHash);
-    return hash && strcmp(hash, storedHash) == 0;
-}
-
 void accountsFormatTag(UserId userId, char outTag[ACCOUNT_TAG_SIZE]) {
     snprintf(outTag, ACCOUNT_TAG_SIZE, "UNO#%llu", (unsigned long long)userId);
 }
@@ -80,10 +66,13 @@ static void handleRegister(App *app, ConnId conn, const Envelope *envelope) {
     snprintf(newAccount.email, sizeof newAccount.email, "%s", email);
     snprintf(newAccount.name, sizeof newAccount.name, "%s", name);
     snprintf(newAccount.avatar, sizeof newAccount.avatar, "%s", avatar);
-    if (!hashPassword(password, newAccount.hash)) {
+    /* Băm SHA-512 bằng crypt() với salt cố định. */
+    const char *hash = crypt(password, "$6$uno_salt$");
+    if (!hash || hash[0] == '*') {
         appReplyStatus(app, conn, envelope->id, STORAGE_ERROR);
         return;
     }
+    snprintf(newAccount.hash, sizeof newAccount.hash, "%s", hash);
 
     UserId newUserId = 0;
     Status status = storeAccountCreate(app->store, &newAccount, &newUserId);
@@ -114,8 +103,10 @@ static void handleLogin(App *app, ConnId conn, const Envelope *envelope) {
     }
 
     Account account;
-    if (storeAccountGet(app->store, email, &account) != OK ||
-        !checkPassword(password, account.hash)) {
+    const char *hash = NULL;
+    /* crypt() đọc salt và thuật toán từ chuỗi băm đã lưu. */
+    if (storeAccountGet(app->store, email, &account) == OK) hash = crypt(password, account.hash);
+    if (!hash || strcmp(hash, account.hash) != 0) {
         appReplyStatus(app, conn, envelope->id, UNAUTHENTICATED);
         return;
     }

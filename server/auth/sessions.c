@@ -14,19 +14,18 @@ void sessionsCleanup(App *app) {
     app->sessions = NULL;
 }
 
-static SessionEntry *entryForBind(Sessions *sessions, UserId userId) {
-    SessionEntry *freeEntry = NULL;
-    for (size_t index = 0; index < MAX_SESSIONS; index++) {
-        SessionEntry *entry = &sessions->entries[index];
-        if (entry->inUse && entry->userId == userId) return entry;
-        if (!entry->inUse && !freeEntry) freeEntry = entry;
-    }
-    return freeEntry;
-}
-
 Status sessionsBind(App *app, ConnId connId, UserId userId, const char *token) {
     if (!app || !app->sessions || !token) return BAD_REQUEST;
-    SessionEntry *entry = entryForBind(app->sessions, userId);
+    /* Dùng lại phiên cũ của tài khoản, nếu chưa có thì lấy ô trống đầu tiên. */
+    SessionEntry *entry = NULL;
+    for (size_t index = 0; index < MAX_SESSIONS; index++) {
+        SessionEntry *candidate = &app->sessions->entries[index];
+        if (candidate->inUse && candidate->userId == userId) {
+            entry = candidate;
+            break;
+        }
+        if (!candidate->inUse && !entry) entry = candidate;
+    }
     if (!entry) return BUSY;
 
     entry->inUse = true;

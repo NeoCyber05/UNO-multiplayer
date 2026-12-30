@@ -96,12 +96,7 @@ Status clientSend(Client *client, const Envelope *envelope) {
     if (!client || client->conn.fd < 0 || !envelope) return BAD_REQUEST;
     Status status = connQueue(&client->conn, envelope);
     if (status != OK) return status;
-    return clientFlush(client);
-}
-
-Status clientFlush(Client *client) {
-    if (!client || client->conn.fd < 0) return BAD_REQUEST;
-    Status status = connFlush(&client->conn);
+    status = connFlush(&client->conn);
     /* GUI tự xem outLen/outPos để quyết định có chờ ghi tiếp hay không. */
     if (client->onPendingCb) client->onPendingCb(client->pendingCtx);
     return status;

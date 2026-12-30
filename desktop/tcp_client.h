@@ -58,7 +58,7 @@ void clientConnectAbort(int connectionSocket);
 /**
  * @brief Xếp frame rồi gửi ngay phần có thể.
  *
- * Phần còn lại nằm trong đệm đến khi clientFlush. Trả lỗi mã hóa, lỗi đệm hoặc BAD_REQUEST khi
+ * Phần còn lại nằm trong đệm đến khi connFlush. Trả lỗi mã hóa, lỗi đệm hoặc BAD_REQUEST khi
  * socket hỏng hay chưa kết nối.
  */
 Status clientSend(Client *client, const Envelope *envelope);
@@ -69,11 +69,6 @@ Status clientSend(Client *client, const Envelope *envelope);
  * Xem connRead để biết các mã lỗi.
  */
 Status clientRead(Client *client, FrameCallback callback, void *context);
-
-/**
- * @brief Gửi phần đang chờ đến khi hết hoặc socket tạm đầy.
- */
-Status clientFlush(Client *client);
 
 /**
  * @brief Đặt callback để báo còn dữ liệu chờ gửi.

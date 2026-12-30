@@ -39,44 +39,37 @@ const char *socialPresenceKey(Presence presence) {
     return PRESENCE_KEYS[presence];
 }
 
-static json_object *tagJson(UserId user) {
-    char tag[ACCOUNT_TAG_SIZE];
-    accountsFormatTag(user, tag);
-    return json_object_new_string(tag);
-}
-
 /* Chỉ đưa thông tin công khai vào danh sách bạn, xếp hạng và hồ sơ. */
 static void addIdentity(json_object *object, UserId user, const char *name,
                          const char *avatar, int elo) {
+    char tag[ACCOUNT_TAG_SIZE];
+    accountsFormatTag(user, tag);
     json_object_object_add(object, "userId", jsonUserId(user));
-    json_object_object_add(object, "tag", tagJson(user));
+    json_object_object_add(object, "tag", json_object_new_string(tag));
     json_object_object_add(object, "name", json_object_new_string(name));
     json_object_object_add(object, "avatar", json_object_new_string(avatar));
     json_object_object_add(object, "elo", json_object_new_int(elo));
 }
 
-static json_object *friendRowJson(App *app, const FriendRow *row) {
-    json_object *object = json_object_new_object();
-    bool pending = row->link != FRIEND_ACCEPTED;
-    bool incoming = row->link == FRIEND_PENDING_IN;
-    /* Chỉ bạn bè đã chấp nhận mới thấy trạng thái hiện diện. */
-    Presence presence = pending ? PRESENCE_OFFLINE : socialPresenceOf(app, row->userId);
-    addIdentity(object, row->userId, row->name, row->avatar, row->elo);
-    json_object_object_add(object, "presence",
-                           json_object_new_string(socialPresenceKey(presence)));
-    json_object_object_add(object, "online",
-                           json_object_new_boolean(presence != PRESENCE_OFFLINE));
-    json_object_object_add(object, "pending", json_object_new_boolean(pending));
-    json_object_object_add(object, "incoming", json_object_new_boolean(incoming));
-    /* Chỉ người nhận cần requestId để phản hồi lời mời kết bạn. */
-    if (incoming) json_object_object_add(object, "requestId", jsonUserId(row->userId));
-    return object;
-}
-
 static json_object *friendsArrayJson(App *app, const FriendRow rows[], size_t count) {
     json_object *friends = json_object_new_array();
     for (size_t index = 0; index < count; index++) {
-        json_object_array_add(friends, friendRowJson(app, &rows[index]));
+        const FriendRow *row = &rows[index];
+        json_object *object = json_object_new_object();
+        bool pending = row->link != FRIEND_ACCEPTED;
+        bool incoming = row->link == FRIEND_PENDING_IN;
+        /* Chỉ bạn bè đã chấp nhận mới thấy trạng thái hiện diện. */
+        Presence presence = pending ? PRESENCE_OFFLINE : socialPresenceOf(app, row->userId);
+        addIdentity(object, row->userId, row->name, row->avatar, row->elo);
+        json_object_object_add(object, "presence",
+                               json_object_new_string(socialPresenceKey(presence)));
+        json_object_object_add(object, "online",
+                               json_object_new_boolean(presence != PRESENCE_OFFLINE));
+        json_object_object_add(object, "pending", json_object_new_boolean(pending));
+        json_object_object_add(object, "incoming", json_object_new_boolean(incoming));
+        /* Chỉ người nhận cần requestId để phản hồi lời mời kết bạn. */
+        if (incoming) json_object_object_add(object, "requestId", jsonUserId(row->userId));
+        json_object_array_add(friends, object);
     }
     return friends;
 }
@@ -91,14 +84,6 @@ Status socialFriendStateJson(App *app, UserId user, json_object **outJson) {
     return OK;
 }
 
-static json_object *leaderboardEntryJson(const LeaderboardEntry *entry) {
-    json_object *object = json_object_new_object();
-    addIdentity(object, entry->userId, entry->name, entry->avatar, entry->elo);
-    json_object_object_add(object, "rank",
-                           json_object_new_string(ratingRankKey(ratingRank(entry->elo))));
-    return object;
-}
-
 Status socialLeaderboardJson(App *app, json_object **outJson) {
     LeaderboardEntry entries[STORE_LEADERBOARD_MAX];
     size_t count = 0;
@@ -106,22 +91,14 @@ Status socialLeaderboardJson(App *app, json_object **outJson) {
     if (status != OK) return status;
     *outJson = json_object_new_array();
     for (size_t index = 0; index < count; index++) {
-        json_object_array_add(*outJson, leaderboardEntryJson(&entries[index]));
+        const LeaderboardEntry *entry = &entries[index];
+        json_object *object = json_object_new_object();
+        addIdentity(object, entry->userId, entry->name, entry->avatar, entry->elo);
+        json_object_object_add(object, "rank",
+                               json_object_new_string(ratingRankKey(ratingRank(entry->elo))));
+        json_object_array_add(*outJson, object);
     }
     return OK;
-}
-
-static json_object *statsJson(const ProfileStats *stats) {
-    json_object *object = json_object_new_object();
-    json_object_object_add(object, "matches", json_object_new_int64(stats->matches));
-    json_object_object_add(object, "wins", json_object_new_int64(stats->wins));
-    json_object_object_add(object, "teamWins", json_object_new_int64(stats->teamWins));
-    json_object_object_add(object, "plus4", json_object_new_int64(stats->plus4));
-    json_object_object_add(object, "unoCalls", json_object_new_int64(stats->unoCalls));
-    json_object_object_add(object, "streak", json_object_new_int(stats->streak));
-    json_object_object_add(object, "bestStreak", json_object_new_int64(stats->bestStreak));
-    json_object_object_add(object, "peakElo", json_object_new_int(stats->peakElo));
-    return object;
 }
 
 json_object *socialBadgesJson(uint32_t badges) {
@@ -133,53 +110,6 @@ json_object *socialBadgesJson(uint32_t badges) {
         }
     }
     return keys;
-}
-
-static json_object *modesJson(const Profile *profile) {
-    json_object *modes = json_object_new_array();
-    for (size_t mode = 0; mode < STORE_MODE_COUNT; mode++) {
-        json_object *object = json_object_new_object();
-        json_object_object_add(object, "key", json_object_new_string(MODE_KEYS[mode]));
-        json_object_object_add(object, "matches",
-                               json_object_new_int64(profile->modes[mode].matches));
-        json_object_object_add(object, "wins", json_object_new_int64(profile->modes[mode].wins));
-        json_object_array_add(modes, object);
-    }
-    return modes;
-}
-
-static const char *modeKey(Mode mode) {
-    return (size_t)mode < STORE_MODE_COUNT ? MODE_KEYS[mode] : MODE_KEYS[CLASSIC];
-}
-
-static json_object *historyJson(const Profile *profile) {
-    json_object *history = json_object_new_array();
-    for (size_t index = 0; index < profile->historyCount; index++) {
-        const HistoryRow *row = &profile->history[index];
-        json_object *object = json_object_new_object();
-        json_object_object_add(object, "matchId", json_object_new_string(row->matchId));
-        json_object_object_add(object, "mode", json_object_new_string(modeKey(row->mode)));
-        json_object_object_add(object, "ranked", json_object_new_boolean(row->ranked));
-        json_object_object_add(object, "won", json_object_new_boolean(row->won));
-        json_object_object_add(object, "delta", json_object_new_int(row->eloDelta));
-        /* SQLite lưu giây Unix, giao thức dùng mili giây. */
-        json_object_object_add(object, "when",
-                               json_object_new_int64(row->endedAt * MS_PER_SECOND));
-        json_object_array_add(history, object);
-    }
-    return history;
-}
-
-static json_object *profileJson(const Profile *profile) {
-    json_object *object = json_object_new_object();
-    addIdentity(object, profile->userId, profile->name, profile->avatar, profile->elo);
-    json_object_object_add(object, "rank",
-                           json_object_new_string(ratingRankKey(ratingRank(profile->elo))));
-    json_object_object_add(object, "stats", statsJson(&profile->stats));
-    json_object_object_add(object, "badges", socialBadgesJson(profile->badges));
-    json_object_object_add(object, "modes", modesJson(profile));
-    json_object_object_add(object, "history", historyJson(profile));
-    return object;
 }
 
 void socialPushFriendState(App *app, UserId user) {
@@ -213,6 +143,49 @@ Status socialProfileJson(App *app, UserId user, json_object **outJson) {
     Profile profile;
     Status status = storeProfileGet(app->store, user, &profile);
     if (status != OK) return status;
-    *outJson = profileJson(&profile);
+
+    json_object *stats = json_object_new_object();
+    json_object_object_add(stats, "matches", json_object_new_int64(profile.stats.matches));
+    json_object_object_add(stats, "wins", json_object_new_int64(profile.stats.wins));
+    json_object_object_add(stats, "teamWins", json_object_new_int64(profile.stats.teamWins));
+    json_object_object_add(stats, "plus4", json_object_new_int64(profile.stats.plus4));
+    json_object_object_add(stats, "unoCalls", json_object_new_int64(profile.stats.unoCalls));
+    json_object_object_add(stats, "streak", json_object_new_int(profile.stats.streak));
+    json_object_object_add(stats, "bestStreak", json_object_new_int64(profile.stats.bestStreak));
+    json_object_object_add(stats, "peakElo", json_object_new_int(profile.stats.peakElo));
+
+    json_object *modes = json_object_new_array();
+    for (size_t mode = 0; mode < STORE_MODE_COUNT; mode++) {
+        json_object *item = json_object_new_object();
+        json_object_object_add(item, "key", json_object_new_string(MODE_KEYS[mode]));
+        json_object_object_add(item, "matches", json_object_new_int64(profile.modes[mode].matches));
+        json_object_object_add(item, "wins", json_object_new_int64(profile.modes[mode].wins));
+        json_object_array_add(modes, item);
+    }
+
+    json_object *history = json_object_new_array();
+    for (size_t index = 0; index < profile.historyCount; index++) {
+        const HistoryRow *row = &profile.history[index];
+        size_t mode = (size_t)row->mode < STORE_MODE_COUNT ? (size_t)row->mode : CLASSIC;
+        json_object *item = json_object_new_object();
+        json_object_object_add(item, "matchId", json_object_new_string(row->matchId));
+        json_object_object_add(item, "mode", json_object_new_string(MODE_KEYS[mode]));
+        json_object_object_add(item, "ranked", json_object_new_boolean(row->ranked));
+        json_object_object_add(item, "won", json_object_new_boolean(row->won));
+        json_object_object_add(item, "delta", json_object_new_int(row->eloDelta));
+        /* SQLite lưu giây Unix, giao thức dùng mili giây. */
+        json_object_object_add(item, "when", json_object_new_int64(row->endedAt * MS_PER_SECOND));
+        json_object_array_add(history, item);
+    }
+
+    json_object *object = json_object_new_object();
+    addIdentity(object, profile.userId, profile.name, profile.avatar, profile.elo);
+    json_object_object_add(object, "rank",
+                           json_object_new_string(ratingRankKey(ratingRank(profile.elo))));
+    json_object_object_add(object, "stats", stats);
+    json_object_object_add(object, "badges", socialBadgesJson(profile.badges));
+    json_object_object_add(object, "modes", modes);
+    json_object_object_add(object, "history", history);
+    *outJson = object;
     return OK;
 }

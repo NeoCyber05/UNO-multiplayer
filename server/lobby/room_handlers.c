@@ -71,26 +71,6 @@ static bool parseMode(json_object *value, Mode *mode) {
 
 static const char *const BOT_LEVEL_NAMES[] = {"easy", "normal", "hard"};
 
-static bool parseBotLevel(json_object *value, BotLevel *level) {
-    if (json_object_is_type(value, json_type_int)) {
-        int number = json_object_get_int(value);
-        if (number < EASY || number > HARD) return false;
-        *level = (BotLevel)number;
-        return true;
-    }
-    if (!json_object_is_type(value, json_type_string)) return false;
-    const char *text = json_object_get_string(value);
-    for (BotLevel candidate = EASY; candidate <= HARD; candidate++) {
-        if (strcasecmp(text, BOT_LEVEL_NAMES[candidate]) == 0) {
-            *level = candidate;
-            return true;
-        }
-    }
-    if (strcasecmp(text, "medium") != 0) return false;
-    *level = NORMAL;
-    return true;
-}
-
 static json_object *roomCodeJson(const char *code) {
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "roomId", json_object_new_string(code));
@@ -281,14 +261,24 @@ static void handleBot(const RoomRequest *request) {
     }
     int seat = requestSeat(request, seatValue);
     if (seat < 0) return;
-    BotLevel level = EASY;
-    if (!parseBotLevel(levelValue, &level)) {
+    /* Mức bot nhận cả số lẫn tên. "medium" là tên khác của "normal". */
+    int level = -1;
+    if (json_object_is_type(levelValue, json_type_int)) {
+        level = json_object_get_int(levelValue);
+    } else if (json_object_is_type(levelValue, json_type_string)) {
+        const char *text = json_object_get_string(levelValue);
+        for (int candidate = EASY; candidate <= HARD; candidate++) {
+            if (strcasecmp(text, BOT_LEVEL_NAMES[candidate]) == 0) level = candidate;
+        }
+        if (strcasecmp(text, "medium") == 0) level = NORMAL;
+    }
+    if (level < EASY || level > HARD) {
         roomReplyError(request, BAD_REQUEST, "Invalid bot level");
         return;
     }
 
     App *app = request->app;
-    Status status = roomsSetBot(app->rooms, request->user, seat, level);
+    Status status = roomsSetBot(app->rooms, request->user, seat, (BotLevel)level);
     if (status != OK) {
         replyHostError(request, status, "Only host can configure bots", "Could not configure bot");
         return;

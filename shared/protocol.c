@@ -7,41 +7,6 @@ enum {
     LENGTH_PREFIX_SIZE = 4
 };
 
-static struct json_object *parseJson(const uint8_t *body, size_t length) {
-    struct json_tokener *tokener = json_tokener_new();
-    if (!tokener) return NULL;
-    struct json_object *root = json_tokener_parse_ex(tokener, (const char *)body, (int)length);
-    bool parsed = json_tokener_get_error(tokener) == json_tokener_success;
-    json_tokener_free(tokener);
-    if (parsed) return root;
-    json_object_put(root);
-    return NULL;
-}
-
-/**
- * @brief Kiểm tra và đọc các trường của envelope.
- * @param[in]  root Đối tượng JSON gốc của frame.
- * @param[out] out  Envelope mượn chuỗi type và payload từ root.
- * @return true nếu có đủ id trong [0, INT32_MAX], type khác rỗng và payload là đối tượng.
- */
-static bool readEnvelope(struct json_object *root, Envelope *out) {
-    if (!json_object_is_type(root, json_type_object)) return false;
-    struct json_object *id = json_object_object_get(root, "id");
-    struct json_object *type = json_object_object_get(root, "type");
-    struct json_object *payload = json_object_object_get(root, "payload");
-
-    if (!json_object_is_type(id, json_type_int)) return false;
-    int64_t idValue = json_object_get_int64(id);
-    if (idValue < 0 || idValue > INT32_MAX) return false;
-
-    if (!json_object_is_type(type, json_type_string)) return false;
-    if (json_object_get_string_len(type) == 0) return false;
-
-    if (!json_object_is_type(payload, json_type_object)) return false;
-    *out = (Envelope){(int32_t)idValue, json_object_get_string(type), payload};
-    return true;
-}
-
 /**
  * @brief Giải mã một frame đầy đủ rồi đưa envelope cho callback.
  * @param[in] body    Phần JSON của frame.
@@ -51,9 +16,26 @@ static bool readEnvelope(struct json_object *root, Envelope *out) {
  * @return Mã của callback, hoặc BAD_REQUEST nếu frame sai.
  */
 static Status decode(const uint8_t *body, size_t length, FrameCallback onFrame, void *context) {
-    struct json_object *root = parseJson(body, length);
-    Envelope envelope;
-    Status status = readEnvelope(root, &envelope) ? onFrame(&envelope, context) : BAD_REQUEST;
+    struct json_tokener *tokener = json_tokener_new();
+    if (!tokener) return BAD_REQUEST;
+    struct json_object *root = json_tokener_parse_ex(tokener, (const char *)body, (int)length);
+    bool parsed = json_tokener_get_error(tokener) == json_tokener_success;
+    json_tokener_free(tokener);
+
+    Status status = BAD_REQUEST;
+    if (parsed && json_object_is_type(root, json_type_object)) {
+        struct json_object *id = json_object_object_get(root, "id");
+        struct json_object *type = json_object_object_get(root, "type");
+        struct json_object *payload = json_object_object_get(root, "payload");
+        int64_t idValue = json_object_is_type(id, json_type_int) ? json_object_get_int64(id) : -1;
+        /* Envelope hợp lệ có id trong [0, INT32_MAX], type khác rỗng và payload là đối tượng. */
+        if (idValue >= 0 && idValue <= INT32_MAX && json_object_is_type(type, json_type_string) &&
+            json_object_get_string_len(type) > 0 &&
+            json_object_is_type(payload, json_type_object)) {
+            Envelope envelope = {(int32_t)idValue, json_object_get_string(type), payload};
+            status = onFrame(&envelope, context);
+        }
+    }
     json_object_put(root);
     return status;
 }

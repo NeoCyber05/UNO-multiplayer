@@ -3,22 +3,8 @@
 #include "server/core/util.h"
 #include <stdio.h>
 
-static json_object *roomSeatJson(const RoomSeat *seat, int index) {
-    if (!seat->occupied) return NULL;
-    json_object *state = json_object_new_object();
-    json_object_object_add(state, "seat", json_object_new_int(index));
-    json_object_object_add(state, "isBot", json_object_new_boolean(seat->isBot));
-    if (!seat->isBot) json_object_object_add(state, "userId", jsonUserId(seat->userId));
-    json_object_object_add(state, "name", json_object_new_string(seat->name));
-    json_object_object_add(state, "avatar", json_object_new_string(seat->avatar));
-    if (seat->isBot) {
-        static const char *const levelNames[] = {"easy", "normal", "hard"};
-        json_object_object_add(state, "botLevel", json_object_new_string(levelNames[seat->botLevel]));
-    }
-    return state;
-}
-
 static json_object *roomStateJson(const Room *room) {
+    static const char *const levelNames[] = {"easy", "normal", "hard"};
     json_object *payload = json_object_new_object();
     json_object_object_add(payload, "revision", json_object_new_int64(room->revision));
     json_object_object_add(payload, "roomId", json_object_new_string(room->code));
@@ -29,7 +15,23 @@ static json_object *roomStateJson(const Room *room) {
 
     json_object *seats = json_object_new_array();
     for (int i = 0; i < ROOM_MAX_SEATS; i++) {
-        json_object_array_add(seats, roomSeatJson(&room->seats[i], i));
+        const RoomSeat *seat = &room->seats[i];
+        if (!seat->occupied) {
+            /* Ghế trống gửi null để vị trí trong mảng vẫn khớp số ghế. */
+            json_object_array_add(seats, NULL);
+            continue;
+        }
+        json_object *state = json_object_new_object();
+        json_object_object_add(state, "seat", json_object_new_int(i));
+        json_object_object_add(state, "isBot", json_object_new_boolean(seat->isBot));
+        if (!seat->isBot) json_object_object_add(state, "userId", jsonUserId(seat->userId));
+        json_object_object_add(state, "name", json_object_new_string(seat->name));
+        json_object_object_add(state, "avatar", json_object_new_string(seat->avatar));
+        if (seat->isBot) {
+            json_object_object_add(state, "botLevel",
+                                   json_object_new_string(levelNames[seat->botLevel]));
+        }
+        json_object_array_add(seats, state);
     }
     json_object_object_add(payload, "seats", seats);
     return payload;

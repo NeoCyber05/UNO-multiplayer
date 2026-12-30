@@ -105,13 +105,6 @@ static const Command COMMANDS[] = {
     {"CHAT", true, handleMatch},
 };
 
-static const Command *findCommand(const char *type) {
-    for (size_t i = 0; i < sizeof COMMANDS / sizeof COMMANDS[0]; i++) {
-        if (strcmp(type, COMMANDS[i].type) == 0) return &COMMANDS[i];
-    }
-    return NULL;
-}
-
 Status appOnFrame(const Envelope *envelope, void *context) {
     const AppFrameContext *frame = context;
     App *app = frame->app;
@@ -121,7 +114,13 @@ Status appOnFrame(const Envelope *envelope, void *context) {
     if (!slot) return BAD_REQUEST;
     slot->lastFrameMs = appNowMs();
 
-    const Command *command = findCommand(envelope->type);
+    const Command *command = NULL;
+    for (size_t i = 0; i < sizeof COMMANDS / sizeof COMMANDS[0]; i++) {
+        if (strcmp(envelope->type, COMMANDS[i].type) == 0) {
+            command = &COMMANDS[i];
+            break;
+        }
+    }
     if (!command) {
         /* Không in nguyên chuỗi lạ do client gửi ra terminal. Client vẫn có thể gửi lệnh tiếp. */
         logLine("RECV", "#%u (lệnh lạ) id=%d", conn.slot, (int)envelope->id);

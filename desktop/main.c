@@ -26,43 +26,6 @@ enum {
     WINDOW_HEIGHT = 768
 };
 
-/* Tùy chọn dòng lệnh. Hai chuỗi trỏ thẳng vào argv hoặc hằng chuỗi nên không cần free. */
-typedef struct {
-    const char *host;
-    uint16_t port;
-    const char *assetsDir;
-    int timeoutSec;
-} DesktopOptions;
-
-/*
- * Đọc --host, --port, --assets và --timeout. Tham số lạ hoặc thiếu giá trị bị bỏ qua và giữ
- * mặc định. Port không phải số thành 0 và sẽ bị connectionPrepare từ chối.
- */
-static DesktopOptions parseArgs(int argc, char *argv[]) {
-    DesktopOptions options = {"127.0.0.1", DEFAULT_PORT, "./client/dist", 0};
-    for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--host") == 0 && i + 1 < argc) {
-            options.host = argv[++i];
-        } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
-            options.port = (uint16_t)atoi(argv[++i]);
-        } else if (strcmp(argv[i], "--assets") == 0 && i + 1 < argc) {
-            options.assetsDir = argv[++i];
-        } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
-            options.timeoutSec = atoi(argv[++i]);
-        }
-    }
-    return options;
-}
-
-/* Trên WSL, Mesa mặc định vẽ bằng CPU nên hoạt ảnh rất giật. Biến do người dùng đặt được giữ nguyên. */
-static void preferWslGpu(void) {
-    if (access("/dev/dxg", F_OK) != 0) return;
-    /* Tham số cuối bằng 0 nghĩa là không ghi đè biến đã có sẵn. */
-    setenv("GALLIUM_DRIVER", "d3d12", 0);
-    /* d3d12 vẽ sai góc bo và nét cong, nên GPU chỉ ghép và di chuyển các lớp hình đã vẽ sẵn. */
-    setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
-}
-
 /*
  * gtk_main_quit() chỉ yêu cầu dừng vòng lặp, chưa thoát ngay. Vì vậy phải báo connection ngừng
  * dùng WebView trước, tránh callback đến muộn đụng vào WebView đã bị hủy.
@@ -97,40 +60,47 @@ static gboolean onTimeout(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-/*
- * Tạo cửa sổ chỉ chứa một WebView, vì toàn bộ giao diện là trang web.
- * Cửa sổ sở hữu WebView: cửa sổ bị hủy thì con trỏ outView cũng hết hiệu lực.
- */
-static GtkWidget *createWindow(WebKitWebView **outView) {
+int main(int argc, char *argv[]) {
+    /* Tham số lạ hoặc thiếu giá trị bị bỏ qua và giữ mặc định. Port không phải số thành 0 và sẽ bị
+     * connectionPrepare từ chối. */
+    const char *host = "127.0.0.1";
+    uint16_t port = DEFAULT_PORT;
+    const char *assetsDir = "./client/dist";
+    int timeoutSec = 0;
+    for (int i = 1; i + 1 < argc; i++) {
+        if (strcmp(argv[i], "--host") == 0) host = argv[++i];
+        else if (strcmp(argv[i], "--port") == 0) port = (uint16_t)atoi(argv[++i]);
+        else if (strcmp(argv[i], "--assets") == 0) assetsDir = argv[++i];
+        else if (strcmp(argv[i], "--timeout") == 0) timeoutSec = atoi(argv[++i]);
+    }
+    bridgeSetAssetsDir(assetsDir);
+    bridgeSetDoneCallback(onSpikeDone, NULL);
+
+    /* Địa chỉ sai thì báo lỗi ngay ở terminal, không mở cửa sổ. */
+    if (connectionPrepare(host, port) != OK) {
+        fprintf(stderr, "desktop: invalid IPv4 address or port %s:%u\n", host, port);
+        return 1;
+    }
+
+    /* Trên WSL, Mesa mặc định vẽ bằng CPU nên hoạt ảnh rất giật. Phải đặt biến môi trường trước
+     * gtk_init, vì thư viện đồ họa chỉ đọc chúng lúc khởi tạo. */
+    if (access("/dev/dxg", F_OK) == 0) {
+        /* Tham số cuối bằng 0 nghĩa là không ghi đè biến người dùng đã đặt. */
+        setenv("GALLIUM_DRIVER", "d3d12", 0);
+        /* d3d12 vẽ sai góc bo và nét cong, nên GPU chỉ ghép và di chuyển các lớp hình đã vẽ sẵn. */
+        setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 0);
+    }
+    gtk_init(&argc, &argv);
+
+    /* Cửa sổ chỉ chứa một WebView, vì toàn bộ giao diện là trang web. Cửa sổ sở hữu WebView: cửa sổ
+     * bị hủy thì con trỏ webView cũng hết hiệu lực. */
     GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(window), WINDOW_WIDTH, WINDOW_HEIGHT);
     gtk_window_set_title(GTK_WINDOW(window), "UNO Multiplayer");
     g_signal_connect(window, "destroy", G_CALLBACK(onWindowDestroy), NULL);
-
     GtkWidget *viewWidget = webkit_web_view_new();
     WebKitWebView *webView = WEBKIT_WEB_VIEW(viewWidget);
     gtk_container_add(GTK_CONTAINER(window), viewWidget);
-    *outView = webView;
-    return window;
-}
-
-int main(int argc, char *argv[]) {
-    DesktopOptions options = parseArgs(argc, argv);
-    bridgeSetAssetsDir(options.assetsDir);
-    bridgeSetDoneCallback(onSpikeDone, NULL);
-
-    /* Địa chỉ sai thì báo lỗi ngay ở terminal, không mở cửa sổ. */
-    if (connectionPrepare(options.host, options.port) != OK) {
-        fprintf(stderr, "desktop: invalid IPv4 address or port %s:%u\n", options.host, options.port);
-        return 1;
-    }
-
-    /* Phải đặt biến môi trường trước gtk_init, vì thư viện đồ họa chỉ đọc chúng lúc khởi tạo. */
-    preferWslGpu();
-    gtk_init(&argc, &argv);
-
-    WebKitWebView *webView;
-    GtkWidget *window = createWindow(&webView);
     /* Bridge đăng ký uno:// và kênh nhận tin ở bước này, nên phải chạy trước khi tải trang. */
     Status status = connectionStart(webView);
     if (status != OK) {
@@ -139,8 +109,8 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    if (options.timeoutSec > 0) {
-        g_timeout_add_seconds(options.timeoutSec, onTimeout, NULL);
+    if (timeoutSec > 0) {
+        g_timeout_add_seconds(timeoutSec, onTimeout, NULL);
     }
 
     webkit_web_view_load_uri(webView, "uno://app/index.html");

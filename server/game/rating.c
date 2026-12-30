@@ -53,26 +53,6 @@ static int teamAverage(const MatchResult *result, bool winners) {
     return count ? total / count : 0;
 }
 
-/* Dùng điểm trung bình của đội để hai đồng đội luôn thay đổi như nhau. */
-static int teamDelta(const MatchResult *result, int seat) {
-    int points = ratingPoints(teamAverage(result, true), teamAverage(result, false));
-    int total = points * RATING_TEAM_OPPONENTS;
-    return result->players[seat].team == result->winnerTeam ? total : -total;
-}
-
-static int soloDelta(const MatchResult *result, int seat) {
-    if (result->winnerSeat < 0) return 0;
-    int winnerElo = result->players[result->winnerSeat].eloBefore;
-    if (seat != result->winnerSeat) {
-        return -ratingPoints(winnerElo, result->players[seat].eloBefore);
-    }
-    int total = 0;
-    for (int other = 0; other < RATING_SEAT_COUNT; other++) {
-        if (other != seat) total += ratingPoints(winnerElo, result->players[other].eloBefore);
-    }
-    return total;
-}
-
 static int clampElo(int elo) {
     return elo < RATING_ELO_FLOOR ? RATING_ELO_FLOOR : elo;
 }
@@ -111,7 +91,24 @@ void ratingApply(MatchResult *result, const bool isBot[4]) {
             player->eloAfter = player->eloBefore;
             continue;
         }
-        int delta = isTeamMode(result->mode) ? teamDelta(result, seat) : soloDelta(result, seat);
+        int delta = 0;
+        if (isTeamMode(result->mode)) {
+            /* Dùng điểm trung bình của đội để hai đồng đội luôn thay đổi như nhau. */
+            delta = RATING_TEAM_OPPONENTS *
+                    ratingPoints(teamAverage(result, true), teamAverage(result, false));
+            if (player->team != result->winnerTeam) delta = -delta;
+        } else if (result->winnerSeat >= 0) {
+            int winnerElo = result->players[result->winnerSeat].eloBefore;
+            if (seat != result->winnerSeat) {
+                delta = -ratingPoints(winnerElo, player->eloBefore);
+            } else {
+                /* Người thắng nhận tổng điểm của ba người thua. */
+                for (int other = 0; other < RATING_SEAT_COUNT; other++) {
+                    if (other == seat) continue;
+                    delta += ratingPoints(winnerElo, result->players[other].eloBefore);
+                }
+            }
+        }
         player->eloAfter = clampElo(player->eloBefore + delta);
     }
 }

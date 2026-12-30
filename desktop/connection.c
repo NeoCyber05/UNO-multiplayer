@@ -2,7 +2,7 @@
  * Giữ kết nối tới server và tự nối lại khi mất mạng.
  *
  * Vòng đời kết nối:
- *   startConnectAttempt -> thành công -> attachClient -> "connected"
+ *   startConnectAttempt -> thành công -> finishConnect -> "connected"
  *                       -> thất bại   -> connectFailed -> chờ 2 giây -> thử lại
  *   đang kết nối mà lỗi -> handleDisconnect -> "reconnecting" -> chờ 2 giây -> thử lại
  *
@@ -58,12 +58,6 @@ static gint64 monotonicNowMs(void) {
     return g_get_monotonic_time() / G_TIME_SPAN_MILLISECOND;
 }
 
-/* id = 0 vì đây là sự kiện tự phát, không trả lời yêu cầu nào của JS. */
-static void emitConnectionState(json_object *payload) {
-    Envelope event = {0, "CONNECTION_STATE", payload};
-    bridgeEmit(gWebView, &event);
-}
-
 /* Báo giao diện trạng thái "connecting", "connected" hoặc "reconnecting". */
 static void emitStatus(const char *status) {
     gLastStatus = status;
@@ -72,7 +66,9 @@ static void emitStatus(const char *status) {
         return;
     }
     json_object_object_add(payload, "status", json_object_new_string(status));
-    emitConnectionState(payload);
+    /* id = 0 vì đây là sự kiện tự phát, không trả lời yêu cầu nào của JS. */
+    Envelope event = {0, "CONNECTION_STATE", payload};
+    bridgeEmit(gWebView, &event);
     json_object_put(payload);
 }
 
@@ -138,16 +134,6 @@ static void handleDisconnect(const char *reason) {
     scheduleReconnect();
 }
 
-/* PING vừa cho server biết client còn sống, vừa buộc server trả lời để kiểm tra chiều về. */
-static Status sendPing(void) {
-    json_object *body = json_object_new_object();
-    if (!body) return BUSY;
-    Envelope request = {0, "PING", body};
-    Status status = clientSend(gClient, &request);
-    json_object_put(body);
-    return status;
-}
-
 /* Nhận từng frame đầy đủ từ server. Frame nào cũng chứng tỏ kết nối còn sống. */
 static Status onClientFrame(const Envelope *envelope, void *context) {
     (void)context;
@@ -194,29 +180,6 @@ static gboolean onSocketIo(GIOChannel *source, GIOCondition condition, gpointer 
     return G_SOURCE_CONTINUE;
 }
 
-static void connectFailed(const char *reason);
-
-/* Nhận quyền sở hữu client và khởi động phiên trên kết nối mới. */
-static void attachClient(Client *client) {
-    GIOChannel *channel = g_io_channel_unix_new(clientFd(client));
-    /* Dùng chế độ byte thô và không đệm vì Conn tự ghép frame. */
-    if (g_io_channel_set_encoding(channel, NULL, NULL) != G_IO_STATUS_NORMAL) {
-        g_io_channel_unref(channel);
-        clientClose(client);
-        connectFailed("socket channel setup failed");
-        return;
-    }
-    g_io_channel_set_buffered(channel, FALSE);
-
-    gClient = client;
-    gIoChannel = channel;
-    clientSetPendingCallback(gClient, onClientPendingWrite, NULL);
-    updateSocketWatch();
-    gLastReceiveMs = monotonicNowMs();
-    fprintf(stderr, "desktop: connected to %s:%u\n", gHost, gPort);
-    emitStatus("connected");
-}
-
 /* Hủy theo dõi lần kết nối đang chờ. Nơi gọi nhận fd để hoàn tất hoặc đóng. */
 static int detachConnectAttempt(void) {
     removeSource(&gConnectWatchId);
@@ -245,14 +208,32 @@ static void connectFailed(const char *reason) {
     scheduleReconnect();
 }
 
-/* Lấy kết quả bắt tay TCP. clientConnectFinish tự đóng fd khi lỗi. */
+/* Lấy kết quả bắt tay TCP rồi khởi động phiên trên kết nối mới. clientConnectFinish tự đóng fd
+ * khi lỗi. */
 static void finishConnect(int connectionSocket) {
     Client *client = NULL;
     if (clientConnectFinish(connectionSocket, &client) != OK) {
         connectFailed("refused or unreachable");
         return;
     }
-    attachClient(client);
+
+    GIOChannel *channel = g_io_channel_unix_new(clientFd(client));
+    /* Dùng chế độ byte thô và không đệm vì Conn tự ghép frame. */
+    if (g_io_channel_set_encoding(channel, NULL, NULL) != G_IO_STATUS_NORMAL) {
+        g_io_channel_unref(channel);
+        clientClose(client);
+        connectFailed("socket channel setup failed");
+        return;
+    }
+    g_io_channel_set_buffered(channel, FALSE);
+
+    gClient = client;
+    gIoChannel = channel;
+    clientSetPendingCallback(gClient, onClientPendingWrite, NULL);
+    updateSocketWatch();
+    gLastReceiveMs = monotonicNowMs();
+    fprintf(stderr, "desktop: connected to %s:%u\n", gHost, gPort);
+    emitStatus("connected");
 }
 
 static gboolean onConnectReady(GIOChannel *source, GIOCondition condition, gpointer data) {
@@ -314,9 +295,12 @@ static gboolean onHeartbeat(gpointer data) {
         handleDisconnect("heartbeat timeout");
         return G_SOURCE_CONTINUE;
     }
-    if (sendPing() != OK) {
-        handleDisconnect("PING send failed");
-    }
+    /* PING vừa cho server biết client còn sống, vừa buộc server trả lời để kiểm tra chiều về. */
+    json_object *body = json_object_new_object();
+    Envelope request = {0, "PING", body};
+    Status status = body ? clientSend(gClient, &request) : BUSY;
+    json_object_put(body);
+    if (status != OK) handleDisconnect("PING send failed");
     return G_SOURCE_CONTINUE;
 }
 

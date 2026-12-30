@@ -3,7 +3,7 @@
  *
  *   main -> appRun -> appInit         tạo các module, mở cổng, mở database
  *                  -> appPollLoop     phục vụ client đến khi có Ctrl+C (xem app_loop.c)
- *                  -> announceShutdown báo cho client biết server sắp tắt
+ *                  -> SERVER_SHUTDOWN báo cho client biết server sắp tắt
  *                  -> appCleanup      đóng kết nối và giải phóng bộ nhớ
  *
  * File này cũng nối các module với nhau: phòng/hàng chờ gọi onMatchStart để mở trận, trận gọi
@@ -35,16 +35,6 @@ static volatile sig_atomic_t gStopRequested = 0;
 static void handleStopSignal(int signalNumber) {
     (void)signalNumber;
     gStopRequested = 1;
-}
-
-static void installSignals(void) {
-    /* Bỏ qua SIGPIPE để mất kết nối trong lúc gửi không làm dừng cả máy chủ. */
-    signal(SIGPIPE, SIG_IGN);
-    struct sigaction stopAction;
-    memset(&stopAction, 0, sizeof(stopAction));
-    stopAction.sa_handler = handleStopSignal;
-    sigaction(SIGINT, &stopAction, NULL);
-    sigaction(SIGTERM, &stopAction, NULL);
 }
 
 bool appStopRequested(void) {
@@ -109,7 +99,14 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath) 
     Status status = queueInit(&app->queue);
     if (status != OK) return status;
 
-    installSignals();
+    /* Bỏ qua SIGPIPE để mất kết nối trong lúc gửi không làm dừng cả máy chủ. */
+    signal(SIGPIPE, SIG_IGN);
+    struct sigaction stopAction;
+    memset(&stopAction, 0, sizeof(stopAction));
+    stopAction.sa_handler = handleStopSignal;
+    sigaction(SIGINT, &stopAction, NULL);
+    sigaction(SIGTERM, &stopAction, NULL);
+
     status = appListen(app, bindIp ? bindIp : "0.0.0.0", port);
     if (status != OK) return status;
 
@@ -122,21 +119,6 @@ Status appInit(App *app, const char *bindIp, uint16_t port, const char *dbPath) 
     if (!app->matches) return BUSY;
     app->running = true;
     return OK;
-}
-
-/* Báo SERVER_SHUTDOWN trước khi đóng socket để client biết lý do mất kết nối. */
-static void announceShutdown(App *app) {
-    json_object *payload = json_object_new_object();
-    if (!payload) return;
-    for (int index = 0; index < APP_MAX_CONNS; index++) {
-        ConnId conn = {(uint32_t)index, app->slots[index].generation};
-        UserId userId = 0;
-        /* sessionsUser cũng loại các ô trống và kết nối chưa đăng nhập. */
-        if (sessionsUser(app, conn, &userId) == OK) {
-            (void)appPush(app, userId, "SERVER_SHUTDOWN", payload);
-        }
-    }
-    json_object_put(payload);
 }
 
 void appCleanup(App *app) {
@@ -181,7 +163,18 @@ int appRun(const char *bindIp, uint16_t port, const char *dbPath, int heartbeatM
         printf("PORT %u\n", app->boundPort);
         fflush(stdout);
         appPollLoop(app);
-        announceShutdown(app);
+
+        /* Báo SERVER_SHUTDOWN trước khi đóng socket để client biết lý do mất kết nối. */
+        json_object *payload = json_object_new_object();
+        for (int index = 0; payload && index < APP_MAX_CONNS; index++) {
+            ConnId conn = {(uint32_t)index, app->slots[index].generation};
+            UserId userId = 0;
+            /* sessionsUser cũng loại các ô trống và kết nối chưa đăng nhập. */
+            if (sessionsUser(app, conn, &userId) == OK) {
+                (void)appPush(app, userId, "SERVER_SHUTDOWN", payload);
+            }
+        }
+        json_object_put(payload);
     } else {
         fprintf(stderr, "Failed to initialize server (error %d)\n", status);
     }
